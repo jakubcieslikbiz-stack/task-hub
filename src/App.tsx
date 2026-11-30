@@ -119,10 +119,16 @@ export function App() {
   // Costs state (from JC Studio)
   const [costs, setCosts] = useState<MonthlyCosts>(() => {
     try {
+      const costsVer = localStorage.getItem('taskhub_costs_version');
+      if (costsVer !== '2026-11-30-v1-zero-costs-on-close') {
+        localStorage.setItem('taskhub_costs_version', '2026-11-30-v1-zero-costs-on-close');
+        localStorage.setItem('taskhub_costs', JSON.stringify({ zus: 0, tax: 0 }));
+        return { zus: 0, tax: 0 };
+      }
       const saved = localStorage.getItem('taskhub_costs');
-      return saved ? JSON.parse(saved) : { zus: 1600, tax: 0 };
+      return saved ? JSON.parse(saved) : { zus: 0, tax: 0 };
     } catch {
-      return { zus: 1600, tax: 0 };
+      return { zus: 0, tax: 0 };
     }
   });
 
@@ -649,7 +655,15 @@ export function App() {
             setNotes(notesRow.data);
           }
           if (costsRow && costsRow.data) {
-            setCosts(costsRow.data);
+            const costsVer = localStorage.getItem('taskhub_costs_version');
+            if (costsVer === '2026-11-30-v1-zero-costs-on-close' && !localStorage.getItem('taskhub_costs_cloud_synced')) {
+              // Nowy miesiąc po zamknięciu - wyzeruj koszty również w chmurze
+              setCosts({ zus: 0, tax: 0 });
+              localStorage.setItem('taskhub_costs_cloud_synced', 'true');
+              syncCostsToCloud({ zus: 0, tax: 0 });
+            } else {
+              setCosts(costsRow.data);
+            }
           }
           if (portfolioRow && Array.isArray(portfolioRow.data)) {
             setPortfolioProjects(portfolioRow.data);
@@ -1231,6 +1245,25 @@ export function App() {
       setTasks(updatedTasks);
       await syncTasksToCloud(updatedTasks);
 
+      // 3. Wyzerowanie kosztów na nowy miesiąc
+      const zeroedCosts: MonthlyCosts = { zus: 0, tax: 0 };
+      setCosts(zeroedCosts);
+      localStorage.setItem('taskhub_costs', JSON.stringify(zeroedCosts));
+      localStorage.setItem('taskhub_costs_version', '2026-11-30-v1-zero-costs-on-close');
+      localStorage.setItem('taskhub_costs_cloud_synced', 'true');
+      await syncCostsToCloud(zeroedCosts);
+
+      // 4. Przygotowanie czystego konta na rachunki w nowym miesiącu
+      setMonthlyBills((prev) => {
+        const updated = {
+          ...prev,
+          [nextYm]: {},
+        };
+        saveStoredMonthlyBills(updated);
+        syncMonthlyBillsToCloud(updated);
+        return updated;
+      });
+
       // Konfetti
       confetti({
         particleCount: 90,
@@ -1240,12 +1273,12 @@ export function App() {
       });
 
       setAutoReportNotice(
-        `Miesiąc ${report.monthName} został pomyślnie zamknięty! Wyczyszczono ${cleanedCount} opłaconych/gotowych zleceń, a ${carriedCount} zleceń w toku przeszło na ${POLISH_MONTH_NAMES[nextMonth - 1]} ${nextYear}. 📑`
+        `Miesiąc ${report.monthName} został pomyślnie zamknięty! Wyczyszczono ${cleanedCount} opłaconych/gotowych zleceń, ${carriedCount} zleceń w toku przeszło na ${POLISH_MONTH_NAMES[nextMonth - 1]} ${nextYear}, a koszty zostały wyzerowane na nowy miesiąc. 📑`
       );
 
       return report;
     },
-    [tasks, costs, syncTasksToCloud]
+    [tasks, costs, syncTasksToCloud, syncCostsToCloud, syncMonthlyBillsToCloud]
   );
 
   // Fixed Monthly Bills Actions

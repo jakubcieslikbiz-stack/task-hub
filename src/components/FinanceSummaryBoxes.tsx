@@ -38,6 +38,11 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
   const [showCostSettings, setShowCostSettings] = useState(false);
   const [tempZus, setTempZus] = useState(costs.zus.toString());
   const [tempTax, setTempTax] = useState(costs.tax.toString());
+
+  useEffect(() => {
+    setTempZus(costs.zus.toString());
+    setTempTax(costs.tax.toString());
+  }, [costs.zus, costs.tax]);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [chartZoom, setChartZoom] = useState<'1x' | '1.5x' | '2x'>('1.5x');
   const chartScrollRef = useRef<HTMLDivElement>(null);

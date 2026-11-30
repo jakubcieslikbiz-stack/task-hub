@@ -128,6 +128,9 @@ export const CloseMonthModal: React.FC<CloseMonthModalProps> = ({
           <p>
             3. <strong>Automatyczny rollover:</strong> Zlecenia nieukończone (w toku) automatycznie przejdą na <strong>{nextMonthName} {nextYear}</strong> z zachowaniem pełnej historii.
           </p>
+          <p>
+            4. <strong>Wyzerowanie kosztów:</strong> Koszty stałe i rachunki zostaną wyzerowane na nowy miesiąc (<strong>{nextMonthName} {nextYear}</strong>).
+          </p>
         </div>
 
         {/* Financial Highlights */}
