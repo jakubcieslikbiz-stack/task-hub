@@ -360,6 +360,7 @@ export interface GenerateContractParams {
   revisionsCount?: number;
   includeCopyrightTransfer?: boolean;
   includePortfolioClause?: boolean;
+  includeContactClause?: boolean;
   clientName?: string;
   clientDetails?: string;
   contractorName?: string;
@@ -402,9 +403,10 @@ Kluczowe wymogi prawne i standardy branżowe:
    - § 4. Procedura odbioru i poprawki (uwzględnij ${params.revisionsCount || 2} bezpłatne rundy poprawek w ramach pierwotnego zakresu; zmiany założeń projektowych płatne dodatkowo).
    - § 5. Wynagrodzenie i warunki płatności (zadatek/zaliczka, termin płatności).
    - § 6. Prawa autorskie i licencje (BARDZO WAŻNE: autorskie prawa majątkowe lub licencja przechodzą na Zamawiającego DOPIERO Z CHWILĄ ZAPŁATY 100% CAŁOŚCI WYNAGRODZENIA).
-   - § 7. Prawo do portfolio${params.includePortfolioClause !== false ? ' - Wykonawca ma prawo do umieszczenia dzieła w swoim portfolio JC Studio, na stronie www oraz w materiałach promocyjnych' : ''}.
-   - § 8. Poufność i dane osobowe (RODO).
-   - § 9. Postanowienia końcowe (właściwość sądu, forma pisemna/elektroniczna).
+   - § 7. Komunikacja i forma kontaktu${params.includeContactClause !== false ? ' (BARDZO WAŻNE: oficjalnym i prawnie wiążącym kanałem kontaktu, zgłaszania rund poprawek oraz akceptacji etapów jest wyłącznie poczta elektroniczna e-mail na adresy podane w umowie; telefon i komunikatory mają charakter pomocniczy i wymagają potwierdzenia e-mail; termin odpowiedzi do 2 dni roboczych, a brak odpowiedzi wstrzymuje bieg terminu oddania dzieła)' : ''}.
+   - § 8. Prawo do portfolio${params.includePortfolioClause !== false ? ' - Wykonawca ma prawo do umieszczenia dzieła w swoim portfolio JC Studio, na stronie www oraz w materiałach promocyjnych' : ''}.
+   - § 9. Poufność i dane osobowe (RODO).
+   - § 10. Postanowienia końcowe (właściwość sądu, forma pisemna/elektroniczna).
    - Miejsca na podpisy obu Stron.
 
 Odpowiedz TYLKO I WYŁĄCZNIE poprawnym obiektem JSON w formacie:
@@ -446,6 +448,7 @@ DODATKOWE KLAUZULE I USTALENIA:
 - Etap ujęć wstępnych: ${params.includeInitialPreviewsClause ? 'TAK (po 3-4 dniach roboczych)' : 'Standardowy'}
 - Rundy poprawek w cenie: ${params.revisionsCount || 2}
 - Przejście praw autorskich: ${params.includeCopyrightTransfer !== false ? 'TAK (wyłącznie po 100% zapłacie)' : 'Licencja niewyłączna'}
+- Oficjalna forma kontaktu: ${params.includeContactClause !== false ? 'TAK (wiążące ustalenia, akceptacje i uwagi wyłącznie e-mail w formie dokumentowej)' : 'Dowolna'}
 - Prawo do portfolio JC Studio: ${params.includePortfolioClause !== false ? 'TAK' : 'NIE'}
 ${params.additionalClauses ? `Dodatkowe instrukcje: ${params.additionalClauses}` : ''}
 `;

@@ -93,6 +93,7 @@ const DEFAULT_SAMPLE_CONTRACT: GenerateContractResult = {
     'Termin: 10 dni roboczych od dostarczenia materiałów',
     'Rundy poprawek: 2 bezpłatne serie uwag',
     'Prawa autorskie: przejście praw po wpłacie 100% wynagrodzenia',
+    'Forma kontaktu: wiążące ustalenia i akceptacje wyłącznie e-mail',
   ],
   contractText: `UMOWA O ŚWIADCZENIE USŁUG
 zawarta w Krakowie pomiędzy:
@@ -136,7 +137,12 @@ NIP: [Twój NIP], tel. +48 600 113 078, e-mail: jc.visualization.studio@gmail.co
 2. Do momentu pełnego uregulowania wynagrodzenia prawa majątkowe pozostają własnością Wykonawcy.
 3. Wykonawca zachowuje prawo do prezentacji zrealizowanego projektu we własnym portfolio zawodowym JC Studio.
 
-§ 7. Postanowienia końcowe
+§ 7. Komunikacja i forma kontaktu
+1. Oficjalnym kanałem bieżącej komunikacji, przekazywania wytycznych, zgłaszania rund poprawek oraz akceptacji poszczególnych etapów dzieła jest poczta elektroniczna (e-mail) na adresy wskazane w komparycji umowy.
+2. Ustalenia telefoniczne, ustne lub prowadzone za pośrednictwem komunikatorów mają charakter wyłącznie pomocniczy i dla wywołania skutków prawnych wymagają potwierdzenia w formie wiadomości e-mail.
+3. Strony zobowiązują się do sprawnego kontaktu roboczego – czas odpowiedzi na korespondencję projektową wynosi maksymalnie 2 dni robocze. Brak odpowiedzi ze strony Zamawiającego wstrzymuje bieg terminu realizacji określonego w § 3.
+
+§ 8. Postanowienia końcowe
 1. W sprawach nieuregulowanych niniejszą umową zastosowanie mają przepisy Kodeksu Cywilnego.
 2. Umowę sporządzono w dwóch jednobrzmiących egzemplarzach lub w formie dokumentowej.`,
 };
@@ -225,6 +231,7 @@ export const ContractGeneratorView: React.FC<ContractGeneratorViewProps> = ({ ap
   const [revisionsCount, setRevisionsCount] = useState(2);
   const [includeCopyrightTransfer, setIncludeCopyrightTransfer] = useState(true);
   const [includePortfolioClause, setIncludePortfolioClause] = useState(true);
+  const [includeContactClause, setIncludeContactClause] = useState(true);
 
   // Client info
   const [clientName, setClientName] = useState('');
@@ -361,6 +368,7 @@ export const ContractGeneratorView: React.FC<ContractGeneratorViewProps> = ({ ap
           revisionsCount,
           includeCopyrightTransfer,
           includePortfolioClause,
+          includeContactClause,
           clientName: clientName.trim() || undefined,
           clientDetails: clientDetails.trim() || undefined,
           contractorName: contractorName.trim() || undefined,
@@ -628,6 +636,18 @@ export const ContractGeneratorView: React.FC<ContractGeneratorViewProps> = ({ ap
                 />
                 <span>
                   <strong>Prawo do portfolio:</strong> JC Studio ma prawo do prezentacji wizualizacji w swoim portfolio
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 cursor-pointer hover:text-[#f5ede4] select-none">
+                <input
+                  type="checkbox"
+                  checked={includeContactClause}
+                  onChange={(e) => setIncludeContactClause(e.target.checked)}
+                  className="rounded border-[#382b20] text-[#7ec29a] mt-0.5 focus:ring-0 cursor-pointer accent-[#7ec29a]"
+                />
+                <span>
+                  <strong>Forma kontaktu i akceptacji:</strong> wiążące ustalenia, akceptacje i uwagi <em>wyłącznie drogą mailową (forma dokumentowa)</em>
                 </span>
               </label>
 
@@ -952,6 +972,10 @@ export const ContractGeneratorView: React.FC<ContractGeneratorViewProps> = ({ ap
                       <div className="flex items-baseline gap-2">
                         <span className="font-semibold text-[#181b18] w-36 flex-shrink-0">Prawa autorskie:</span>
                         <span className="text-[#33302c] font-normal">Przeniesienie autorskich praw majątkowych z chwilą zapłaty 100% wynagrodzenia</span>
+                      </div>
+                      <div className="flex items-baseline gap-2">
+                        <span className="font-semibold text-[#181b18] w-36 flex-shrink-0">Forma kontaktu:</span>
+                        <span className="text-[#33302c] font-normal">Wiążące ustalenia, akceptacje i uwagi wyłącznie drogą e-mail (forma dokumentowa)</span>
                       </div>
                     </div>
 
