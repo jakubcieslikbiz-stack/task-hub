@@ -314,32 +314,27 @@ export async function sendTaskReminderEmail(
       ? `${task.price.toLocaleString('pl-PL')} zł`
       : 'Nie określono';
   const formattedDueDate = task.dueDate ? `${task.dueDate}${task.dueTime ? ` godz. ${task.dueTime}` : ''}` : 'Dzisiaj';
-  const priorityLabels: Record<string, string> = {
-    urgent: '🚨 Pilne',
-    high: '⚡ Wysoki',
-    medium: '🔹 Średni',
-    low: '☕ Niski',
+  // Kolory i etykiety priorytetów spójne z panelem TaskHub
+  const priorityStyles: Record<string, { bg: string; border: string; color: string; label: string }> = {
+    urgent: { bg: '#351712', border: '#5a261e', color: '#f87171', label: '🚨 Pilne' },
+    high: { bg: '#2e1c10', border: '#4a2e1c', color: '#d99b5a', label: '⚡ Wysoki' },
+    medium: { bg: '#221b16', border: '#382c23', color: '#c7b8aa', label: '🔹 Średni' },
+    low: { bg: '#1a1511', border: '#2e231c', color: '#8c7b6d', label: '☕ Niski' },
   };
-  const priorityLabel = task.priority ? priorityLabels[task.priority] || task.priority : 'Normalny';
-
-  const scheduledBannerHtml = scheduledAtIso
-    ? `
-      <div style="background-color: #172554; border-left: 4px solid #3b82f6; padding: 12px 16px; border-radius: 8px; margin-bottom: 20px;">
-        <p style="margin: 0; color: #93c5fd; font-size: 13px; line-height: 1.5;">
-          ⏱️ <strong>Zaplanowane przypomnienie:</strong><br/>
-          Wiadomość wysłana zgodnie z Twoim terminem: <strong>${formatScheduledReminder(new Date(scheduledAtIso))}</strong>.
-        </p>
-      </div>
-    `
-    : '';
+  const priorityInfo = (task.priority && priorityStyles[task.priority]) || {
+    bg: '#221b16',
+    border: '#382c23',
+    color: '#d99b5a',
+    label: task.priority || 'Normalny',
+  };
 
   const subtasksHtml =
     task.subtasks && task.subtasks.length > 0
       ? `
-      <div style="margin-top: 18px; padding-top: 14px; border-top: 1px solid #1e293b;">
-        <p style="margin: 0 0 8px 0; font-size: 13px; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px;">Kroki / Etapy:</p>
-        <ul style="margin: 0; padding-left: 20px; color: #cbd5e1; font-size: 14px; line-height: 1.6;">
-          ${task.subtasks.map((s) => `<li>${s}</li>`).join('')}
+      <div style="margin-top: 20px; padding-top: 16px; border-top: 1px solid #2e231c;">
+        <p style="margin: 0 0 10px 0; font-size: 11px; font-weight: 700; color: #8c7b6d; text-transform: uppercase; letter-spacing: 1px;">Kroki / Etapy:</p>
+        <ul style="margin: 0; padding-left: 20px; color: #c7b8aa; font-size: 13px; line-height: 1.6;">
+          ${task.subtasks.map((s) => `<li style="margin-bottom: 4px;">${s}</li>`).join('')}
         </ul>
       </div>
     `
@@ -347,9 +342,11 @@ export async function sendTaskReminderEmail(
 
   const notesHtml = task.notes
     ? `
-      <div style="background-color: #1e1b4b; border-left: 4px solid #6366f1; padding: 12px 16px; border-radius: 8px; margin: 16px 0;">
-        <p style="margin: 0; color: #c7d2fe; font-size: 13px; line-height: 1.5;">
-          <strong>💡 Uwagi klienta:</strong><br/>
+      <div style="background-color: #211710; border: 1px solid #2e231c; border-left: 4px solid #d99b5a; padding: 14px 18px; border-radius: 12px; margin: 20px 0;">
+        <p style="margin: 0 0 4px 0; font-size: 11px; font-weight: 700; color: #d99b5a; text-transform: uppercase; letter-spacing: 0.8px;">
+          💡 Uwagi / Szczegóły:
+        </p>
+        <p style="margin: 0; color: #f5ede4; font-size: 13px; line-height: 1.5;">
           ${task.notes}
         </p>
       </div>
@@ -358,7 +355,7 @@ export async function sendTaskReminderEmail(
 
   const descriptionHtml = task.description
     ? `
-      <p style="color: #94a3b8; font-size: 14px; line-height: 1.5; margin: 8px 0 16px 0;">
+      <p style="color: #a8998b; font-size: 14px; line-height: 1.6; margin: 10px 0 18px 0;">
         ${task.description}
       </p>
     `
@@ -369,21 +366,21 @@ export async function sendTaskReminderEmail(
     <html>
       <head>
         <meta charset="utf-8">
-        <title>Przypomnienie o zadaniu: ${task.title}</title>
+        <title>Przypomnienie: ${task.title}</title>
       </head>
-      <body style="margin: 0; padding: 24px; background-color: #030712; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #f8fafc;">
-        <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 600px; margin: 0 auto; background-color: #0b0f19; border: 1px solid #1e293b; border-radius: 20px; overflow: hidden; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5);">
+      <body style="margin: 0; padding: 24px 12px; background-color: #0b0806; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #f5ede4;">
+        <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 580px; margin: 0 auto; background-color: #140f0c; border: 1px solid #2e231c; border-radius: 20px; overflow: hidden; box-shadow: 0 20px 40px -5px rgba(0, 0, 0, 0.7);">
           <!-- Header -->
           <tr>
-            <td style="padding: 28px 32px; background: linear-gradient(135deg, #1e1b4b 0%, #0f172a 100%); border-bottom: 1px solid #1e293b;">
+            <td style="padding: 26px 30px; background: linear-gradient(135deg, #24160c 0%, #140f0c 100%); border-bottom: 1px solid #2e231c;">
               <table border="0" cellpadding="0" cellspacing="0" width="100%">
                 <tr>
                   <td>
-                    <span style="font-size: 11px; font-weight: 700; color: #818cf8; text-transform: uppercase; letter-spacing: 1.5px; display: block; margin-bottom: 4px;">TaskHub • JC Studio</span>
-                    <h1 style="margin: 0; font-size: 22px; font-weight: 700; color: #ffffff;">🔔 Przypomnienie o zadaniu</h1>
+                    <span style="font-size: 10px; font-weight: 700; color: #d99b5a; text-transform: uppercase; letter-spacing: 1.5px; display: block; margin-bottom: 4px;">TaskHub • JC Studio</span>
+                    <h1 style="margin: 0; font-size: 20px; font-weight: 600; color: #f5ede4; letter-spacing: -0.3px;">🔔 Przypomnienie o zadaniu</h1>
                   </td>
-                  <td align="right">
-                    <span style="background-color: #312e81; color: #c7d2fe; padding: 6px 12px; border-radius: 9999px; font-size: 12px; font-weight: 600;">${priorityLabel}</span>
+                  <td align="right" valign="middle">
+                    <span style="background-color: ${priorityInfo.bg}; color: ${priorityInfo.color}; border: 1px solid ${priorityInfo.border}; padding: 5px 12px; border-radius: 9999px; font-size: 11px; font-weight: 600; white-space: nowrap;">${priorityInfo.label}</span>
                   </td>
                 </tr>
               </table>
@@ -392,33 +389,40 @@ export async function sendTaskReminderEmail(
 
           <!-- Content -->
           <tr>
-            <td style="padding: 32px;">
-              ${scheduledBannerHtml}
-              <h2 style="margin: 0 0 8px 0; font-size: 20px; font-weight: 600; color: #ffffff; line-height: 1.3;">
+            <td style="padding: 28px 30px;">
+              <h2 style="margin: 0; font-size: 22px; font-weight: 600; color: #f5ede4; line-height: 1.35; letter-spacing: -0.3px;">
                 ${task.title}
               </h2>
               ${descriptionHtml}
 
               <!-- Details Box -->
-              <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #0f172a; border: 1px solid #1e293b; border-radius: 12px; margin: 20px 0;">
+              <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #1a130e; border: 1px solid #2e231c; border-radius: 14px; margin: 20px 0; border-collapse: separate; overflow: hidden;">
                 <tr>
-                  <td style="padding: 16px 20px; border-bottom: 1px solid #1e293b; width: 50%;">
-                    <span style="display: block; font-size: 11px; color: #64748b; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Termin (Deadline)</span>
-                    <span style="font-size: 15px; font-weight: 600; color: #f59e0b;">📅 ${formattedDueDate}</span>
+                  <td style="padding: 16px 20px; border-bottom: 1px solid #2e231c; width: 50%;">
+                    <span style="display: block; font-size: 10px; color: #8c7b6d; text-transform: uppercase; font-weight: 700; letter-spacing: 0.8px; margin-bottom: 4px;">Termin (Deadline)</span>
+                    <span style="font-size: 15px; font-weight: 600; color: #f1c38e;">📅 ${formattedDueDate}</span>
                   </td>
-                  <td style="padding: 16px 20px; border-bottom: 1px solid #1e293b; width: 50%;">
-                    <span style="display: block; font-size: 11px; color: #64748b; text-transform: uppercase; font-weight: 600; margin-bottom: 4px;">Kwota zlecenia</span>
-                    <span style="font-size: 15px; font-weight: 700; color: #10b981; font-family: monospace;">💰 ${formattedPrice}</span>
+                  <td style="padding: 16px 20px; border-bottom: 1px solid #2e231c; width: 50%;">
+                    <span style="display: block; font-size: 10px; color: #8c7b6d; text-transform: uppercase; font-weight: 700; letter-spacing: 0.8px; margin-bottom: 4px;">Kwota zlecenia</span>
+                    <span style="font-size: 15px; font-weight: 700; color: #7ec29a; font-family: monospace;">💰 ${formattedPrice}</span>
                   </td>
                 </tr>
+                ${task.category ? `
+                <tr>
+                  <td colspan="2" style="padding: 12px 20px; background-color: #140f0c;">
+                    <span style="font-size: 10px; color: #8c7b6d; text-transform: uppercase; font-weight: 700; letter-spacing: 0.8px;">Kategoria: </span>
+                    <span style="font-size: 12px; color: #c7b8aa; font-weight: 500;">${task.category}</span>
+                  </td>
+                </tr>
+                ` : ''}
               </table>
 
               ${notesHtml}
               ${subtasksHtml}
 
-              <div style="margin-top: 32px; text-align: center;">
-                <p style="color: #64748b; font-size: 12px; margin-bottom: 0;">
-                  Powiadomienie wygenerowane automatycznie przez <strong>TaskHub Cloud</strong>
+              <div style="margin-top: 32px; padding-top: 18px; border-top: 1px solid #221812; text-align: center;">
+                <p style="color: #736356; font-size: 11px; margin: 0; font-weight: 400;">
+                  Powiadomienie wygenerowane automatycznie przez <strong style="color: #d99b5a; font-weight: 600;">TaskHub</strong>
                 </p>
               </div>
             </td>
@@ -428,11 +432,12 @@ export async function sendTaskReminderEmail(
     </html>
   `;
 
-  const subjectPrefix = scheduledAtIso ? '⏰ [Zaplanowane]' : '🔔 [TaskHub]';
+  // Bez prefiksu [Zaplanowane] - czysty, czytelny temat
+  const defaultSubject = `🔔 Przypomnienie: ${task.title}${formattedDueDate ? ` (${formattedDueDate})` : ''}`;
 
   return sendRawEmail({
     to: recipient,
-    subject: task.subject || `${subjectPrefix} Przypomnienie: ${task.title} (${formattedDueDate})`,
+    subject: task.subject || defaultSubject,
     html,
     apiKey,
     scheduledAt: scheduledAtIso,
@@ -469,17 +474,18 @@ export async function sendTestEmail(): Promise<{ success: boolean; id?: string; 
   }
 
   const html = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #0b0f19; color: #f8fafc; padding: 32px; border-radius: 16px; border: 1px solid #1e293b; max-width: 600px; margin: 0 auto;">
-      <h2 style="color: #6366f1; margin: 0 0 16px 0;">🚀 Test powiadomień TaskHub</h2>
-      <p style="color: #cbd5e1; font-size: 15px; line-height: 1.6;">
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #0b0806; color: #f5ede4; padding: 32px; border-radius: 20px; border: 1px solid #2e231c; max-width: 580px; margin: 0 auto; box-shadow: 0 20px 40px -5px rgba(0, 0, 0, 0.7);">
+      <span style="font-size: 10px; font-weight: 700; color: #d99b5a; text-transform: uppercase; letter-spacing: 1.5px; display: block; margin-bottom: 6px;">TaskHub • JC Studio</span>
+      <h2 style="color: #f5ede4; margin: 0 0 16px 0; font-size: 20px; font-weight: 600;">🚀 Test powiadomień TaskHub</h2>
+      <p style="color: #c7b8aa; font-size: 14px; line-height: 1.6;">
         Gratulacje! Twój system powiadomień e-mail w TaskHub działa wzorowo.
       </p>
-      <div style="background-color: #1e1b4b; border-left: 4px solid #6366f1; padding: 12px 16px; border-radius: 8px; margin: 20px 0;">
-        <p style="margin: 0; color: #c7d2fe; font-size: 13px;">
-          Gdy powiesz asystentowi AI np.: <em>"Dodaj projekt z montażem za 1000 zł, przypomnij mailem"</em>, otrzymasz natychmiastowe powiadomienie na ten adres.
+      <div style="background-color: #211710; border: 1px solid #2e231c; border-left: 4px solid #d99b5a; padding: 14px 18px; border-radius: 12px; margin: 20px 0;">
+        <p style="margin: 0; color: #f5ede4; font-size: 13px; line-height: 1.5;">
+          Gdy powiesz asystentowi AI np.: <em>"Dodaj projekt z montażem za 1000 zł, przypomnij mailem"</em>, otrzymasz powiadomienie w eleganckim stylu panelu TaskHub.
         </p>
       </div>
-      <p style="color: #64748b; font-size: 12px; margin: 0;">TaskHub • JC Studio</p>
+      <p style="color: #736356; font-size: 11px; margin: 0;">TaskHub • JC Studio</p>
     </div>
   `;
 
