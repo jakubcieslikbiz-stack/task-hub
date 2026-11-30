@@ -82,9 +82,8 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
   // Modal: Zarejestruj wpłatę / nadpłatę
   const [isAddPaymentOpen, setIsAddPaymentOpen] = useState(false);
   const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [paymentRegular, setPaymentRegular] = useState(String(config.regularInstallment));
   const [paymentOverpayment, setPaymentOverpayment] = useState('4645');
-  const [paymentNotes, setPaymentNotes] = useState('');
+  const [paymentNotes, setPaymentNotes] = useState('Spłata kapitału (nadpłata)');
 
   // Modal: Edycja parametrów kredytu
   const [isEditConfigOpen, setIsEditConfigOpen] = useState(false);
@@ -175,15 +174,11 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
 
   // Live podgląd oszczędności przy wpisywaniu kwoty nadpłaty w modalu
   const previewOverpaymentNum = parseFloat(paymentOverpayment) || 0;
-  const previewRegularNum = parseFloat(paymentRegular) || 0;
   const liveSavingsPreview = useMemo(() => {
-    if (previewOverpaymentNum <= 0 && previewRegularNum <= 0) return null;
+    if (previewOverpaymentNum <= 0) return null;
 
     const currentBal = config.currentRemainingCapital || 568843.28;
-    const monthlyRate = (config.interestRate / 100) / 12;
-    const currentMonthInterest = currentBal * monthlyRate;
-    const regularPrincipal = previewRegularNum > 0 ? Math.max(0, previewRegularNum - currentMonthInterest) : 0;
-    const totalPrincipalDown = previewOverpaymentNum + regularPrincipal;
+    const totalPrincipalDown = previewOverpaymentNum;
     const newBal = Math.max(0, currentBal - totalPrincipalDown);
 
     const simBefore = simulateAmortizationSchedule({
@@ -211,7 +206,7 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
       savedInterest: Math.round(savedFromThisPayment),
       totalSavedProjected: simAfter.totalInterestSaved,
     };
-  }, [config, previewOverpaymentNum, previewRegularNum, sim.requiredMonthlyOverpayment]);
+  }, [config, previewOverpaymentNum, sim.requiredMonthlyOverpayment]);
 
   // Wymagana nadpłata miesięczna do trzymania się terminu
   const requiredMonthlyOverpayment = Math.round(sim.requiredMonthlyOverpayment);
@@ -253,17 +248,14 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
     showToast(`Ustawiono ${requiredMonthlyOverpayment.toLocaleString('pl-PL')} zł/mc jako Twój stały cel nadpłaty!`);
   };
 
-  // Zapis nowej wpłaty z natychmiastowym przeliczeniem kapitału i oszczędności
+  // Zapis nowej nadpłaty z natychmiastowym przeliczeniem kapitału i oszczędności
   const handleAddPayment = (e: React.FormEvent) => {
     e.preventDefault();
-    const regularNum = parseFloat(paymentRegular) || 0;
     const overpaymentNum = parseFloat(paymentOverpayment) || 0;
+    if (overpaymentNum <= 0) return;
 
     const currentBal = config.currentRemainingCapital || 568843.28;
-    const monthlyRate = (config.interestRate / 100) / 12;
-    const currentMonthInterest = currentBal * monthlyRate;
-    const regularPrincipalPart = regularNum > 0 ? Math.max(0, regularNum - currentMonthInterest) : 0;
-    const totalPrincipalReduction = overpaymentNum + regularPrincipalPart;
+    const totalPrincipalReduction = overpaymentNum;
 
     // Przeliczenie oszczędności na odsetkach z tej konkretnej wpłaty
     let interestSavedFromThis = 0;
@@ -292,10 +284,10 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
     const newRecord: MortgagePaymentRecord = {
       id: `pekao-${Date.now()}`,
       date: paymentDate,
-      regularInstallment: regularNum,
+      regularInstallment: 0,
       overpayment: overpaymentNum,
-      totalPaid: regularNum + overpaymentNum,
-      notes: paymentNotes.trim() || undefined,
+      totalPaid: overpaymentNum,
+      notes: paymentNotes.trim() || 'Spłata kapitału (nadpłata)',
       createdAt: new Date().toISOString(),
     };
 
@@ -338,7 +330,7 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
     }
 
     setIsAddPaymentOpen(false);
-    setPaymentNotes('');
+    setPaymentNotes('Spłata kapitału (nadpłata)');
 
     if (overpaymentNum > 0) {
       confetti({
@@ -350,9 +342,9 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
     }
 
     showToast(
-      overpaymentNum > 0 && interestSavedFromThis > 0
+      interestSavedFromThis > 0
         ? `Zarejestrowano nadpłatę ${overpaymentNum.toLocaleString('pl-PL')} zł (zsynchronizowano z Moimi Sprawami)! Oszczędzasz dodatkowo ~${Math.round(interestSavedFromThis).toLocaleString('pl-PL')} zł na odsetkach.`
-        : `Zarejestrowano wpłatę ${(regularNum + overpaymentNum).toLocaleString('pl-PL')} zł!`
+        : `Zarejestrowano nadpłatę ${overpaymentNum.toLocaleString('pl-PL')} zł!`
     );
   };
 
@@ -471,7 +463,6 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
 
             <button
               onClick={() => {
-                setPaymentRegular('0');
                 setPaymentOverpayment(String(requiredMonthlyOverpayment));
                 setPaymentNotes('Spłata kapitału (nadpłata)');
                 setIsAddPaymentOpen(true);
@@ -825,7 +816,6 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setPaymentRegular('0');
                     setPaymentOverpayment(String(pacingStats.catchUpOverpayment));
                     setPaymentNotes(`Nadpłata wyrównująca (powrót na tory do bazy ${baseTarget} zł)`);
                     setIsAddPaymentOpen(true);
@@ -981,7 +971,6 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
             </button>
             <button
               onClick={() => {
-                setPaymentRegular('0');
                 setPaymentOverpayment(String(requiredMonthlyOverpayment));
                 setPaymentNotes('Spłata kapitału (nadpłata)');
                 setIsAddPaymentOpen(true);
@@ -1122,34 +1111,12 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-mono uppercase tracking-wider text-[#9e8f82] mb-1">
-                    Rata banku (zł)
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-mono uppercase tracking-wider text-[#7ec29a]">
+                    Kwota nadpłaty kapitału (zł) *
                   </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={paymentRegular}
-                    onChange={(e) => setPaymentRegular(e.target.value)}
-                    className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-3 py-2 text-xs text-[#f5ede4] outline-none"
-                  />
-                  <span className="text-[10px] text-[#7a6b5e] block mt-0.5">Wpisz 0 dla samej nadpłaty</span>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-mono uppercase tracking-wider text-[#7ec29a] mb-1">
-                    Nadpłata kapitału (zł)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={paymentOverpayment}
-                    onChange={(e) => setPaymentOverpayment(e.target.value)}
-                    className="w-full bg-[#120e0a] border border-[#7ec29a]/40 focus:border-[#7ec29a] rounded-xl px-3 py-2 text-xs text-[#f5ede4] outline-none"
-                  />
-                  <span className="text-[10px] text-[#7a6b5e] block mt-0.5">Wpisz 0 dla samej raty</span>
-                  <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <button
                       type="button"
                       onClick={() => setPaymentOverpayment(String(baseTarget))}
@@ -1170,6 +1137,17 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
                     )}
                   </div>
                 </div>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  value={paymentOverpayment}
+                  onChange={(e) => setPaymentOverpayment(e.target.value)}
+                  placeholder="Wpisz kwotę nadpłaty (np. 4645)"
+                  className="w-full bg-[#120e0a] border border-[#7ec29a]/40 focus:border-[#7ec29a] rounded-xl px-3.5 py-2.5 text-sm font-semibold text-[#f5ede4] outline-none"
+                  required
+                  autoFocus
+                />
               </div>
 
               {/* Dynamiczny podgląd oszczędności w czasie rzeczywistym */}
@@ -1196,19 +1174,6 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-mono uppercase tracking-wider text-[#9e8f82] mb-1">
-                  Notatka (opcjonalnie)
-                </label>
-                <input
-                  type="text"
-                  placeholder="np. Nadpłata kapitału w aplikacji Pekao"
-                  value={paymentNotes}
-                  onChange={(e) => setPaymentNotes(e.target.value)}
-                  className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-3 py-2 text-xs text-[#f5ede4] outline-none"
-                />
-              </div>
-
               <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#2e231c]">
                 <button
                   type="button"
@@ -1221,7 +1186,7 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
                   type="submit"
                   className="px-5 py-2 bg-[#d99b5a] hover:bg-[#e6ab6e] text-[#120e0a] font-semibold text-xs rounded-xl shadow-lg transition-all active:scale-95"
                 >
-                  Zapisz wpłatę
+                  Zapisz nadpłatę
                 </button>
               </div>
             </form>
