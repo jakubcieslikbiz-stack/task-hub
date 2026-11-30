@@ -3,7 +3,6 @@ import type { Task } from '../types';
 import { useAnimatedCounter } from '../hooks/useAnimatedCounter';
 import {
   Target,
-  Cpu,
   ChevronRight
 } from 'lucide-react';
 
@@ -35,18 +34,9 @@ export const RecentActivityAndGoals: React.FC<RecentActivityAndGoalsProps> = ({
   const q4RevenueTarget = 20000;
   const q4RevenueProgress = Math.min(100, Math.round((totalPaidRevenue / q4RevenueTarget) * 100));
 
-  const hardwareFundTarget = 15000;
-  const hardwareFundCurrent = Math.min(hardwareFundTarget, Math.round(totalPaidRevenue * 0.35));
-  const hardwareFundProgress = Math.min(100, Math.round((hardwareFundCurrent / hardwareFundTarget) * 100));
-
-  const averageProgress = Math.round((q4RevenueProgress + hardwareFundProgress) / 2);
-
   // Animated counters for smooth ticking numbers
-  const animAverageProgress = useAnimatedCounter(averageProgress, 1200);
   const animQ4Progress = useAnimatedCounter(q4RevenueProgress, 1200);
   const animTotalPaidRevenue = useAnimatedCounter(totalPaidRevenue, 1200);
-  const animHardwareProgress = useAnimatedCounter(hardwareFundProgress, 1200);
-  const animHardwareCurrent = useAnimatedCounter(hardwareFundCurrent, 1200);
 
   return (
     <div className="mt-5">
@@ -58,16 +48,16 @@ export const RecentActivityAndGoals: React.FC<RecentActivityAndGoalsProps> = ({
               Studio goals
             </span>
             <h3 className="text-base font-medium text-[#f5ede4] mt-0.5">
-              Cele biznesowe JC Studio
+              Cel biznesowy JC Studio
             </h3>
           </div>
           <div className="flex items-center gap-4">
             <div className="text-right">
               <span className="text-[10px] font-mono uppercase text-[#7a6b5e] block">
-                2 aktywne cele
+                Cel miesięczny
               </span>
               <span className="text-sm font-medium text-[#7ec29a] font-mono privacy-mask">
-                {animAverageProgress}% średni postęp
+                {animQ4Progress}% realizacji
               </span>
             </div>
             {onNavigateToFinances && (
@@ -82,68 +72,34 @@ export const RecentActivityAndGoals: React.FC<RecentActivityAndGoalsProps> = ({
           </div>
         </div>
 
-        {/* 2 Goals Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Goal 1: Q4 Bookings / Przychody */}
-          <div className="p-4 rounded-2xl bg-[#140f0c] border border-[#2e231c] hover:border-[#3d2f24] space-y-2.5 flex flex-col justify-between transition-all duration-200 card-hover-lift stagger-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[#f5ede4] font-medium flex items-center gap-1.5">
-                <Target className="w-3.5 h-3.5 text-[#d99b5a]" />
-                Przychód miesięczny
-              </span>
-              <span className="font-mono text-[#d99b5a] font-medium privacy-mask">
-                {animQ4Progress}%
-              </span>
-            </div>
+        {/* Goal Card: Przychód miesięczny */}
+        <div className="p-4 sm:p-5 rounded-2xl bg-[#140f0c] border border-[#2e231c] hover:border-[#3d2f24] space-y-3 transition-all duration-200 card-hover-lift">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-[#f5ede4] font-medium flex items-center gap-1.5">
+              <Target className="w-4 h-4 text-[#d99b5a]" />
+              Przychód miesięczny (opłacone zlecenia)
+            </span>
+            <span className="font-mono text-[#d99b5a] font-medium text-sm privacy-mask">
+              {animQ4Progress}%
+            </span>
+          </div>
 
-            {/* Animated filling progress bar with shimmer sweep */}
-            <div className="w-full h-2.5 rounded-full bg-[#201712] overflow-hidden my-1 relative border border-[#2e231c] privacy-mask">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-[#d99b5a]/70 via-[#f5ede4] to-white shadow-[0_0_12px_rgba(245,237,228,0.45)] relative overflow-hidden"
-                style={{
-                  width: isLoaded ? `${q4RevenueProgress}%` : '0%',
-                  transition: 'width 1.3s cubic-bezier(0.16, 1, 0.3, 1)',
-                }}
-              >
-                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer" />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between text-[11px] text-[#9e8f82] font-mono pt-0.5">
-              <span className="privacy-mask">{animTotalPaidRevenue.toLocaleString('pl-PL')} zł</span>
-              <span className="privacy-mask">cel: {q4RevenueTarget.toLocaleString('pl-PL')} zł</span>
+          {/* Animated filling progress bar with shimmer sweep */}
+          <div className="w-full h-3 rounded-full bg-[#201712] overflow-hidden my-1 relative border border-[#2e231c] privacy-mask">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#d99b5a]/70 via-[#f5ede4] to-white shadow-[0_0_12px_rgba(245,237,228,0.45)] relative overflow-hidden"
+              style={{
+                width: isLoaded ? `${q4RevenueProgress}%` : '0%',
+                transition: 'width 1.3s cubic-bezier(0.16, 1, 0.3, 1)',
+              }}
+            >
+              <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer" />
             </div>
           </div>
 
-          {/* Goal 2: Hardware Fund (GPU RTX / Stacja renderująca) */}
-          <div className="p-4 rounded-2xl bg-[#140f0c] border border-[#2e231c] hover:border-[#3d2f24] space-y-2.5 flex flex-col justify-between transition-all duration-200 card-hover-lift stagger-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[#f5ede4] font-medium flex items-center gap-1.5">
-                <Cpu className="w-3.5 h-3.5 text-[#f1c38e]" />
-                Fundusz sprzętowy (GPU RTX)
-              </span>
-              <span className="font-mono text-[#f1c38e] font-medium privacy-mask">
-                {animHardwareProgress}%
-              </span>
-            </div>
-
-            {/* Animated filling progress bar with shimmer sweep */}
-            <div className="w-full h-2.5 rounded-full bg-[#201712] overflow-hidden my-1 relative border border-[#2e231c] privacy-mask">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-[#8a5223] via-[#d99b5a] to-[#f1c38e] shadow-[0_0_12px_rgba(217,155,90,0.4)] relative overflow-hidden"
-                style={{
-                  width: isLoaded ? `${hardwareFundProgress}%` : '0%',
-                  transition: 'width 1.3s cubic-bezier(0.16, 1, 0.3, 1)',
-                }}
-              >
-                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer" />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between text-[11px] text-[#9e8f82] font-mono pt-0.5">
-              <span className="privacy-mask">{animHardwareCurrent.toLocaleString('pl-PL')} zł</span>
-              <span className="privacy-mask">cel: {hardwareFundTarget.toLocaleString('pl-PL')} zł</span>
-            </div>
+          <div className="flex items-center justify-between text-xs text-[#9e8f82] font-mono pt-0.5">
+            <span className="privacy-mask">Zrealizowano: <strong className="text-[#f5ede4] font-semibold">{animTotalPaidRevenue.toLocaleString('pl-PL')} zł</strong></span>
+            <span className="privacy-mask">Cel: <strong className="text-[#d99b5a] font-semibold">{q4RevenueTarget.toLocaleString('pl-PL')} zł</strong></span>
           </div>
         </div>
 
