@@ -8,7 +8,8 @@ import {
   Settings2,
   Layers,
   ZoomIn,
-  MoveHorizontal
+  MoveHorizontal,
+  Flag
 } from 'lucide-react';
 
 interface FinanceSummaryBoxesProps {
@@ -20,6 +21,7 @@ interface FinanceSummaryBoxesProps {
   onSaveCosts: (costs: MonthlyCosts) => void;
   onOpenFinancesView: () => void;
   onOpenPersonalView?: () => void;
+  onCloseMonth?: () => void;
 }
 
 export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
@@ -31,6 +33,7 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
   onSaveCosts,
   onOpenFinancesView,
   onOpenPersonalView,
+  onCloseMonth,
 }) => {
   const [showCostSettings, setShowCostSettings] = useState(false);
   const [tempZus, setTempZus] = useState(costs.zus.toString());
@@ -683,6 +686,16 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
           </div>
 
           <div className="flex items-center gap-3">
+            {onCloseMonth && (
+              <button
+                onClick={onCloseMonth}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#d99b5a]/15 hover:bg-[#d99b5a]/25 text-[#f1c38e] border border-[#d99b5a]/40 text-[11px] font-semibold transition-all active:scale-95"
+                title="Zakończ miesiąc: czyści gotowe i opłacone zlecenia, przenosi w toku na nowy miesiąc i generuje oficjalny raport"
+              >
+                <Flag className="w-3.5 h-3.5 text-[#d99b5a]" />
+                <span>Zakończ miesiąc</span>
+              </button>
+            )}
             <button
               onClick={onOpenPersonalView || (() => setShowCostSettings(true))}
               className="text-[#d99b5a] hover:text-[#f1c38e] flex items-center gap-1 text-[11px] font-medium transition-colors"

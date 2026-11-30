@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import type { Task, Note, ViewMode, Status, MonthlyCosts, PortfolioProject } from './types';
+import type { Task, Note, ViewMode, Status, MonthlyCosts, PortfolioProject, MonthlyReport } from './types';
+import confetti from 'canvas-confetti';
 import { isTaskPaid } from './types';
 import { INITIAL_TASKS, INITIAL_NOTES, CATEGORIES } from './data/initialData';
 import { INITIAL_PORTFOLIO_PROJECTS } from './data/initialPortfolio';
@@ -52,9 +53,15 @@ import {
 } from './lib/auth';
 import { Cloud, CloudOff, RefreshCw, Table, LayoutGrid, Lock, Loader2, Settings, Bell } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
-import { checkAndAutoGenerateReports } from './lib/monthlyReport';
+import {
+  checkAndAutoGenerateReports,
+  generateMonthlyReport,
+  saveMonthlyReport,
+  POLISH_MONTH_NAMES,
+} from './lib/monthlyReport';
 import { checkAndAutoSendMonthlyBackup, sendBackupEmail } from './lib/backupService';
 import { sortTasksByClosestDeadline } from './utils/taskSort';
+import { CloseMonthModal } from './components/CloseMonthModal';
 
 const DEFAULT_API_KEY = (import.meta.env.VITE_OPENAI_API_KEY as string) || '';
 
@@ -159,6 +166,7 @@ export function App() {
   const [defaultStatusForNewTask, setDefaultStatusForNewTask] = useState<Status>('in_progress');
   const [defaultCategoryForNewTask, setDefaultCategoryForNewTask] = useState<string>('work');
   const [autoReportNotice, setAutoReportNotice] = useState<string | null>(null);
+  const [isCloseMonthModalOpen, setIsCloseMonthModalOpen] = useState(false);
 
   // Authentication & Security state (Haszowane hasło PBKDF2)
   const [authCredentials, setAuthCredentials] = useState<AuthCredentials | null>(() => getStoredCredentials());
@@ -1009,6 +1017,104 @@ export function App() {
     syncCostsToCloud(newCosts);
   };
 
+  // Zakończenie miesiąca: generuje raport, czyści opłacone/gotowe zlecenia, przenosi w toku na nowy miesiąc
+  const handleCloseMonth = useCallback(
+    async (year: number, month: number): Promise<MonthlyReport | null> => {
+      const ym = `${year}-${String(month).padStart(2, '0')}`;
+      let nextYear = year;
+      let nextMonth = month + 1;
+      if (nextMonth > 12) {
+        nextMonth = 1;
+        nextYear += 1;
+      }
+      const nextYm = `${nextYear}-${String(nextMonth).padStart(2, '0')}`;
+
+      // 1. Wygeneruj i zapisz oficjalny raport miesięczny
+      const report = generateMonthlyReport(year, month, tasks, costs, true);
+      saveMonthlyReport(report);
+
+      // 2. Podział zleceń:
+      // - Ukończone i/lub opłacone z tego miesiąca (i wcześniejszych) zostają zarchiwizowane i usunięte z aktywnej listy
+      // - Zlecenia w toku (nieukończone) automatycznie przechodzą na nowy miesiąc
+      // - Zlecenia osobiste (personal) zostają nienaruszone
+      const updatedTasks: Task[] = [];
+      let cleanedCount = 0;
+      let carriedCount = 0;
+
+      for (const t of tasks) {
+        // Sprawy prywatne/osobiste pozostają bez zmian
+        if (t.category === 'personal') {
+          updatedTasks.push(t);
+          continue;
+        }
+
+        const isFinishedOrPaid = t.status === 'done' || Boolean(t.isPaid || t.status === 'paid');
+
+        const createdYm = t.createdAt ? t.createdAt.slice(0, 7) : '';
+        const dueYm = t.dueDate ? t.dueDate.slice(0, 7) : '';
+        const startYm = t.startDate ? t.startDate.slice(0, 7) : '';
+        const compYm = t.completedAt ? t.completedAt.slice(0, 7) : '';
+        const originYm = dueYm || createdYm || startYm || compYm;
+
+        // Czy zlecenie należy do zamykanego miesiąca lub wcześniejszych?
+        const isBelongingToClosedMonthOrPrior = originYm ? originYm <= ym : true;
+
+        if (isBelongingToClosedMonthOrPrior) {
+          if (isFinishedOrPaid) {
+            // Zakończone / opłacone: czyszczone z tabeli (są zachowane w wygenerowanym raporcie!)
+            cleanedCount++;
+            continue;
+          } else {
+            // Nieukończone w toku: automatycznie przechodzi na nowy miesiąc!
+            carriedCount++;
+            const originalDue = t.originalDueDate || t.dueDate;
+
+            // Przelicz termin na nowy miesiąc
+            let newDueDate = t.dueDate;
+            if (t.dueDate) {
+              const [, , d] = t.dueDate.split('-');
+              if (d) {
+                const maxDaysInNextMonth = new Date(nextYear, nextMonth, 0).getDate();
+                const clampedDay = Math.min(parseInt(d, 10), maxDaysInNextMonth);
+                newDueDate = `${nextYear}-${String(nextMonth).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+              }
+            }
+
+            updatedTasks.push({
+              ...t,
+              isCarriedOver: true,
+              carriedOverFromMonth: ym,
+              originalDueDate: originalDue,
+              dueDate: newDueDate || `${nextYm}-15`,
+            });
+            continue;
+          }
+        }
+
+        // Zadania z przyszłych miesięcy pozostają bez zmian
+        updatedTasks.push(t);
+      }
+
+      setTasks(updatedTasks);
+      await syncTasksToCloud(updatedTasks);
+
+      // Konfetti
+      confetti({
+        particleCount: 90,
+        spread: 80,
+        origin: { y: 0.6 },
+        colors: ['#d99b5a', '#7ec29a', '#f5ede4', '#c084fc'],
+      });
+
+      setAutoReportNotice(
+        `Miesiąc ${report.monthName} został pomyślnie zamknięty! Wyczyszczono ${cleanedCount} opłaconych/gotowych zleceń, a ${carriedCount} zleceń w toku przeszło na ${POLISH_MONTH_NAMES[nextMonth - 1]} ${nextYear}. 📑`
+      );
+
+      return report;
+    },
+    [tasks, costs, syncTasksToCloud]
+  );
+
   // Fixed Monthly Bills Actions
   const handleUpdateMonthlyBill = useCallback(
     (
@@ -1408,6 +1514,7 @@ export function App() {
                 onSaveCosts={handleSaveCosts}
                 onOpenFinancesView={() => setCurrentView('finances')}
                 onOpenPersonalView={() => setCurrentView('personal')}
+                onCloseMonth={() => setIsCloseMonthModalOpen(true)}
               />
 
               {/* Active Recurring Bills Reminder Banner on Mój Dzień */}
@@ -1532,6 +1639,7 @@ export function App() {
               costs={costs}
               monthlyBills={monthlyBills}
               onSaveCosts={handleSaveCosts}
+              onCloseMonth={handleCloseMonth}
             />
           ) : currentView === 'mortgage' ? (
             <MortgageView />
@@ -1820,6 +1928,17 @@ export function App() {
             }
           }
         }}
+      />
+
+      {/* Modal procedury zakończenia miesiąca z poziomu pulpitu */}
+      <CloseMonthModal
+        isOpen={isCloseMonthModalOpen}
+        onClose={() => setIsCloseMonthModalOpen(false)}
+        year={new Date().getFullYear()}
+        month={new Date().getMonth() + 1}
+        tasks={tasks}
+        costs={costs}
+        onConfirmCloseMonth={handleCloseMonth}
       />
 
       {/* Floating Pomodoro Widget when working in other views */}

@@ -12,7 +12,8 @@ import {
   FileCheck2,
   Trash2,
   Eye,
-  RotateCcw
+  RotateCcw,
+  Flag
 } from 'lucide-react';
 import {
   generateMonthlyReport,
@@ -23,18 +24,22 @@ import {
 } from '../lib/monthlyReport';
 import { getTaskRolloverInfo } from '../utils/taskRollover';
 import { MonthlyReportModal } from './MonthlyReportModal';
+import { CloseMonthModal } from './CloseMonthModal';
 
 interface FinancesViewProps {
   tasks: Task[];
   costs: MonthlyCosts;
   monthlyBills?: MonthlyBillsData;
   onSaveCosts?: (costs: MonthlyCosts) => void;
+  onCloseMonth?: (year: number, month: number) => Promise<MonthlyReport | null> | MonthlyReport | null;
 }
 
 export const FinancesView: React.FC<FinancesViewProps> = ({
   tasks,
   costs,
   monthlyBills,
+  onSaveCosts: _onSaveCosts,
+  onCloseMonth,
 }) => {
   const now = new Date();
   const [currentYear, setCurrentYear] = useState(now.getFullYear());
@@ -44,6 +49,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
   const [reports, setReports] = useState<MonthlyReport[]>(() => getStoredMonthlyReports());
   const [activeReport, setActiveReport] = useState<MonthlyReport | null>(null);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
+  const [isCloseMonthModalOpen, setIsCloseMonthModalOpen] = useState(false);
 
   useEffect(() => {
     setReports(getStoredMonthlyReports());
@@ -152,6 +158,19 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
     setIsReportModalOpen(true);
   };
 
+  const handleConfirmCloseMonth = async (y: number, m: number) => {
+    if (onCloseMonth) {
+      const rep = await onCloseMonth(y, m);
+      if (rep) {
+        setReports(getStoredMonthlyReports());
+        setActiveReport(rep);
+        setIsReportModalOpen(true);
+      }
+      return rep;
+    }
+    return null;
+  };
+
   const handleDeleteReport = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (window.confirm('Czy na pewno chcesz usunąć ten zarchiwizowany raport?')) {
@@ -215,6 +234,15 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
           >
             <Sparkles className="w-3.5 h-3.5 text-[#d99b5a]" />
             <span>Raport miesięczny</span>
+          </button>
+
+          <button
+            onClick={() => setIsCloseMonthModalOpen(true)}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-gradient-to-r from-[#d99b5a] to-[#e6ab6e] hover:from-[#e6ab6e] hover:to-[#f1c38e] text-[#120e0a] border border-[#f1c38e]/40 text-xs font-semibold shadow-lg shadow-[#d99b5a]/15 ml-1 transition-all active:scale-95"
+            title={`Zakończ miesiąc ${POLISH_MONTH_NAMES[currentMonth]}: czyści opłacone zlecenia, przenosi zlecenia w toku na nowy miesiąc i generuje oficjalny raport`}
+          >
+            <Flag className="w-3.5 h-3.5 text-[#120e0a]" />
+            <span>Zakończ miesiąc</span>
           </button>
         </div>
       </div>
@@ -494,6 +522,17 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
         isOpen={isReportModalOpen}
         onClose={() => setIsReportModalOpen(false)}
         report={activeReport}
+      />
+
+      {/* Procedura zamknięcia miesiąca */}
+      <CloseMonthModal
+        isOpen={isCloseMonthModalOpen}
+        onClose={() => setIsCloseMonthModalOpen(false)}
+        year={currentYear}
+        month={currentMonth + 1}
+        tasks={tasks}
+        costs={costs}
+        onConfirmCloseMonth={handleConfirmCloseMonth}
       />
     </div>
   );
