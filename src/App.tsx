@@ -91,6 +91,9 @@ const sanitizeTasks = (tasksList: Task[]): Task[] => {
   );
 };
 
+// Globalna blokada w pamięci zapobiegająca wielokrotnym wysyłkom e-mail w równoległych cyklach renderowania
+const inFlightBillReminders = new Set<string>();
+
 export function App() {
   // Tasks state
   const [tasks, setTasks] = useState<Task[]>(() => {
@@ -368,10 +371,19 @@ export function App() {
         const { actualReminderDay, actualDueDay } = getBillDaysInfo(bill, curYear, curMonth);
         const sentKey = `taskhub_bill_reminder_sent_${ym}_${bill.id}`;
 
+        // Jeśli przypomnienie w tym miesiącu zostało już wysłane lub jest w toku wysyłki, pomiń
+        if (inFlightBillReminders.has(sentKey) || localStorage.getItem(sentKey)) {
+          return;
+        }
+
         // Dedykowana obsługa dla dyspozycji nadpłaty kredytu w Pekao w ostatni dzień miesiąca
         if (bill.id === 'mortgage_overpayment') {
-          // Jeśli nadszedł dzień przypomnienia (ostatni dzień miesiąca) i nie wysłano jeszcze maila w tym miesiącu
-          if (curDay >= actualReminderDay && !localStorage.getItem(sentKey)) {
+          // Wysyłamy wyłącznie w ostatni dzień miesiąca
+          if (curDay >= actualReminderDay) {
+            // Natychmiastowa blokada przed jakimkolwiek zapytaniem sieciowym
+            inFlightBillReminders.add(sentKey);
+            localStorage.setItem(sentKey, now.toISOString());
+
             const targetOverpayment = mortgageConfig.targetMonthlyOverpayment || 4670;
             const regularInst = mortgageConfig.regularInstallment || 3759.64;
 
@@ -399,8 +411,6 @@ export function App() {
                 Notification.requestPermission().catch(() => {});
               }
             }
-
-            localStorage.setItem(sentKey, now.toISOString());
           }
           return;
         }
@@ -409,7 +419,15 @@ export function App() {
         const entry = curEntries[bill.id];
         if (entry?.paid) return;
 
-        if (curDay >= actualReminderDay && !localStorage.getItem(sentKey)) {
+        // Przypomnienie wysyłamy TYLKO w aktywnym oknie przypomnienia (od dnia przypomnienia do terminu płatności + 1 dzień)
+        // Zapobiega to wysyłaniu przeterminowanych przypomnień na koniec miesiąca
+        const isReminderWindow = curDay >= actualReminderDay && curDay <= actualDueDay + 1;
+
+        if (isReminderWindow) {
+          // Natychmiastowa blokada przed jakimkolwiek zapytaniem sieciowym
+          inFlightBillReminders.add(sentKey);
+          localStorage.setItem(sentKey, now.toISOString());
+
           const amountText = entry?.amount ? `${entry.amount.toLocaleString('pl-PL')} zł` : 'kwota do ustalenia';
           sendTaskReminderEmail({
             title: `Stała opłata: ${bill.title}`,
@@ -435,8 +453,6 @@ export function App() {
               Notification.requestPermission().catch(() => {});
             }
           }
-
-          localStorage.setItem(sentKey, now.toISOString());
         }
       });
     };
