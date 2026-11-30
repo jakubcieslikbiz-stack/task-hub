@@ -30,15 +30,50 @@ import {
   AlertTriangle,
   ArrowUpRight,
 } from 'lucide-react';
+import {
+  syncMortgagePaymentsToMonthlyBills,
+  MORTGAGE_OVERPAYMENT_BILL_ID,
+} from '../lib/mortgageSync';
 
 const POLISH_MONTHS = [
   'Styczeń', 'Luty', 'Marzec', 'Kwiecień', 'Maj', 'Czerwiec',
   'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień'
 ];
 
-export const MortgageView: React.FC = () => {
-  const [config, setConfig] = useState<MortgageConfig>(() => getStoredMortgageConfig());
-  const [payments, setPayments] = useState<MortgagePaymentRecord[]>(() => getStoredMortgagePayments());
+export interface MortgageViewProps {
+  config?: MortgageConfig;
+  onUpdateConfig?: (cfg: MortgageConfig) => void;
+  payments?: MortgagePaymentRecord[];
+  onUpdatePayments?: (payments: MortgagePaymentRecord[]) => void;
+  onUpdateMonthlyBill?: (
+    monthKey: string,
+    billId: string,
+    entry: { amount?: number; paid?: boolean; paidAt?: string; notes?: string }
+  ) => void;
+}
+
+export const MortgageView: React.FC<MortgageViewProps> = ({
+  config: propConfig,
+  onUpdateConfig,
+  payments: propPayments,
+  onUpdatePayments,
+  onUpdateMonthlyBill,
+}) => {
+  const [internalConfig, setInternalConfig] = useState<MortgageConfig>(() => getStoredMortgageConfig());
+  const [internalPayments, setInternalPayments] = useState<MortgagePaymentRecord[]>(() => getStoredMortgagePayments());
+
+  const config = propConfig || internalConfig;
+  const payments = propPayments || internalPayments;
+
+  const setConfig = (newConfig: MortgageConfig) => {
+    setInternalConfig(newConfig);
+    if (onUpdateConfig) onUpdateConfig(newConfig);
+  };
+
+  const setPayments = (newPayments: MortgagePaymentRecord[]) => {
+    setInternalPayments(newPayments);
+    if (onUpdatePayments) onUpdatePayments(newPayments);
+  };
 
   // Zwijane sekcje szczegółowe
   const [showComparison, setShowComparison] = useState(false);
@@ -282,6 +317,26 @@ export const MortgageView: React.FC = () => {
 
     setPayments(updatedPayments);
     saveStoredMortgagePayments(updatedPayments);
+
+    // Automatyczna dwukierunkowa synchronizacja: Kredyt -> Moje Sprawy
+    if (overpaymentNum > 0) {
+      const ym = paymentDate.slice(0, 7);
+      const totalMonthOver = updatedPayments
+        .filter((p) => p.date.slice(0, 7) === ym)
+        .reduce((sum, p) => sum + (p.overpayment || 0), 0);
+
+      syncMortgagePaymentsToMonthlyBills(updatedPayments);
+
+      if (onUpdateMonthlyBill) {
+        onUpdateMonthlyBill(ym, MORTGAGE_OVERPAYMENT_BILL_ID, {
+          amount: totalMonthOver,
+          paid: true,
+          paidAt: paymentDate,
+          notes: 'Nadpłata kapitału kredytu (zsynchronizowano z sekcji Kredyt)',
+        });
+      }
+    }
+
     setIsAddPaymentOpen(false);
     setPaymentNotes('');
 
@@ -296,7 +351,7 @@ export const MortgageView: React.FC = () => {
 
     showToast(
       overpaymentNum > 0 && interestSavedFromThis > 0
-        ? `Zarejestrowano nadpłatę ${overpaymentNum.toLocaleString('pl-PL')} zł! Oszczędzasz dodatkowo ~${Math.round(interestSavedFromThis).toLocaleString('pl-PL')} zł na odsetkach.`
+        ? `Zarejestrowano nadpłatę ${overpaymentNum.toLocaleString('pl-PL')} zł (zsynchronizowano z Moimi Sprawami)! Oszczędzasz dodatkowo ~${Math.round(interestSavedFromThis).toLocaleString('pl-PL')} zł na odsetkach.`
         : `Zarejestrowano wpłatę ${(regularNum + overpaymentNum).toLocaleString('pl-PL')} zł!`
     );
   };
@@ -325,6 +380,25 @@ export const MortgageView: React.FC = () => {
         };
         setConfig(restoredConfig);
         saveStoredMortgageConfig(restoredConfig);
+      }
+
+      // Synchronizacja usunięcia wpisu z Moimi Sprawami
+      const deletedYm = toDelete.date ? toDelete.date.slice(0, 7) : null;
+      if (deletedYm && (toDelete.overpayment || 0) > 0) {
+        const remainingMonthOver = updated
+          .filter((p) => p.date.slice(0, 7) === deletedYm)
+          .reduce((sum, p) => sum + (p.overpayment || 0), 0);
+
+        syncMortgagePaymentsToMonthlyBills(updated);
+
+        if (onUpdateMonthlyBill) {
+          onUpdateMonthlyBill(deletedYm, MORTGAGE_OVERPAYMENT_BILL_ID, {
+            amount: remainingMonthOver,
+            paid: remainingMonthOver > 0,
+            paidAt: remainingMonthOver > 0 ? new Date().toISOString() : undefined,
+            notes: remainingMonthOver > 0 ? 'Nadpłata kapitału kredytu' : 'Brak nadpłaty w kredycie (usunięto)',
+          });
+        }
       }
     }
 

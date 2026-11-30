@@ -254,14 +254,24 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
   const handleAmountChange = (billId: string, valStr: string) => {
     const parsed = parseFloat(valStr.replace(',', '.'));
     const cleanAmount = isNaN(parsed) || parsed < 0 ? 0 : parsed;
-    onUpdateMonthlyBill(monthKey, billId, { amount: cleanAmount });
+    onUpdateMonthlyBill(monthKey, billId, {
+      amount: cleanAmount,
+      // Jeśli to nadpłata kredytu i wpisano kwotę > 0, automatycznie oznaczamy jako opłacone
+      ...(billId === 'mortgage_overpayment' ? { paid: cleanAmount > 0 } : {}),
+    });
   };
 
   // Payment status toggle handler
   const handleTogglePaid = (billId: string) => {
     const currentEntry = currentMonthEntries[billId];
     const newPaid = !currentEntry?.paid;
+    let newAmount = currentEntry?.amount;
+    // Jeśli oznaczamy nadpłatę kredytu jako opłaconą, a kwota była pusta/0, wstawiamy domyślny cel bazowy
+    if (billId === 'mortgage_overpayment' && newPaid && (!newAmount || newAmount <= 0)) {
+      newAmount = 4670;
+    }
     onUpdateMonthlyBill(monthKey, billId, {
+      amount: newAmount,
       paid: newPaid,
       paidAt: newPaid ? new Date().toISOString() : undefined,
     });
@@ -600,9 +610,16 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                         {iconElement}
                       </div>
                       <div>
-                        <h3 className="text-base font-semibold text-[#f5ede4] leading-tight">
-                          {bill.title}
-                        </h3>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3 className="text-base font-semibold text-[#f5ede4] leading-tight">
+                            {bill.title}
+                          </h3>
+                          {bill.id === 'mortgage_overpayment' && (
+                            <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-[#b49be2]/20 text-[#d4bcf6] border border-[#b49be2]/35">
+                              Auto-sync z Kredytem
+                            </span>
+                          )}
+                        </div>
                         {bill.notes && (
                           <span className="text-[11px] text-[#9e8f82] line-clamp-1 mt-0.5">
                             {bill.notes}

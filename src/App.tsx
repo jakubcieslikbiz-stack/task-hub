@@ -43,7 +43,16 @@ import {
   saveStoredMonthlyBills,
   getBillStatus,
 } from './data/fixedBills';
-import type { FixedBillItem, MonthlyBillsData, StickyNoteColor } from './types';
+import {
+  getStoredMortgageConfig,
+  getStoredMortgagePayments,
+} from './lib/mortgage';
+import {
+  syncMonthlyBillToMortgagePayment,
+  autoAlignMortgageAndBillsOnLoad,
+  MORTGAGE_OVERPAYMENT_BILL_ID,
+} from './lib/mortgageSync';
+import type { FixedBillItem, MonthlyBillsData, StickyNoteColor, MortgageConfig, MortgagePaymentRecord } from './types';
 import {
   getStoredCredentials,
   saveStoredCredentials,
@@ -126,6 +135,20 @@ export function App() {
   // Personal recurring fixed bills & monthly records
   const [fixedBills, setFixedBills] = useState<FixedBillItem[]>(() => getStoredFixedBills());
   const [monthlyBills, setMonthlyBills] = useState<MonthlyBillsData>(() => getStoredMonthlyBills());
+
+  // Mortgage / Kredyt state (do dwukierunkowej synchronizacji z Moimi Sprawami)
+  const [mortgageConfig, setMortgageConfig] = useState<MortgageConfig>(() => getStoredMortgageConfig());
+  const [mortgagePayments, setMortgagePayments] = useState<MortgagePaymentRecord[]>(() => getStoredMortgagePayments());
+
+  // Automatyczna synchronizacja wpłat z kredytu z rachunkami w Moich Sprawach przy starcie aplikacji
+  useEffect(() => {
+    const { bills, hasChanges } = autoAlignMortgageAndBillsOnLoad(monthlyBills, mortgagePayments);
+    if (hasChanges) {
+      setMonthlyBills(bills);
+      saveStoredMonthlyBills(bills);
+      syncMonthlyBillsToCloud(bills);
+    }
+  }, []);
 
   // OpenAI API Key
   const [apiKey, setApiKey] = useState<string>(() => {
@@ -1125,12 +1148,13 @@ export function App() {
       setMonthlyBills((prev) => {
         const monthData = prev[monthKey] || {};
         const existingEntry = monthData[billId] || { amount: 0, paid: false };
+        const updatedEntry = {
+          ...existingEntry,
+          ...entry,
+        };
         const updatedMonth = {
           ...monthData,
-          [billId]: {
-            ...existingEntry,
-            ...entry,
-          },
+          [billId]: updatedEntry,
         };
         const updated = {
           ...prev,
@@ -1138,10 +1162,20 @@ export function App() {
         };
         saveStoredMonthlyBills(updated);
         syncMonthlyBillsToCloud(updated);
+
+        // Dwukierunkowa synchronizacja: Moje Sprawy -> Kredyt Hipoteczny
+        if (billId === MORTGAGE_OVERPAYMENT_BILL_ID) {
+          const syncRes = syncMonthlyBillToMortgagePayment(monthKey, updatedEntry, mortgagePayments, mortgageConfig);
+          if (syncRes.changed) {
+            setMortgagePayments(syncRes.payments);
+            setMortgageConfig(syncRes.config);
+          }
+        }
+
         return updated;
       });
     },
-    [syncMonthlyBillsToCloud]
+    [syncMonthlyBillsToCloud, mortgagePayments, mortgageConfig]
   );
 
   const handleAddFixedBill = useCallback(
@@ -1642,7 +1676,13 @@ export function App() {
               onCloseMonth={handleCloseMonth}
             />
           ) : currentView === 'mortgage' ? (
-            <MortgageView />
+            <MortgageView
+              config={mortgageConfig}
+              onUpdateConfig={(newCfg) => setMortgageConfig(newCfg)}
+              payments={mortgagePayments}
+              onUpdatePayments={(newPmts) => setMortgagePayments(newPmts)}
+              onUpdateMonthlyBill={handleUpdateMonthlyBill}
+            />
           ) : currentView === 'timeline' ? (
             <TimelineView
               tasks={tasks}
