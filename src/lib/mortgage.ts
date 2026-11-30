@@ -555,6 +555,170 @@ export function estimateMortgageSavings(
   };
 }
 
+/**
+ * Odmiana gramatyczna miesięcy w języku polskim
+ */
+export function formatMonthsPolish(months: number): string {
+  if (months <= 0) return '0 miesięcy';
+  if (months === 1) return '1 miesiąc';
+  const rem10 = months % 10;
+  const rem100 = months % 100;
+  if (rem10 >= 2 && rem10 <= 4 && (rem100 < 10 || rem100 >= 20)) {
+    return `${months} miesiące`;
+  }
+  return `${months} miesięcy`;
+}
+
+/**
+ * Odmiana gramatyczna rat bankowych w języku polskim
+ */
+export function formatInstallmentsPolish(count: number): string {
+  if (count <= 0) return '0 rat';
+  if (count === 1) return '1 rata mniej';
+  const rem10 = count % 10;
+  const rem100 = count % 100;
+  if (rem10 >= 2 && rem10 <= 4 && (rem100 < 10 || rem100 >= 20)) {
+    return `${count} raty mniej`;
+  }
+  return `${count} rat mniej`;
+}
+
+/**
+ * Odmiana lat i miesięcy w języku polskim (np. "1 rok 2 miesiące", "22 lata 4 miesiące")
+ */
+export function formatYearsMonthsPolish(months: number): string {
+  if (months <= 0) return '0 miesięcy';
+  const years = Math.floor(months / 12);
+  const rem = months % 12;
+
+  const parts: string[] = [];
+  if (years > 0) {
+    if (years === 1) parts.push('1 rok');
+    else {
+      const rem10 = years % 10;
+      const rem100 = years % 100;
+      if (rem10 >= 2 && rem10 <= 4 && (rem100 < 10 || rem100 >= 20)) {
+        parts.push(`${years} lata`);
+      } else {
+        parts.push(`${years} lat`);
+      }
+    }
+  }
+
+  if (rem > 0) {
+    parts.push(formatMonthsPolish(rem));
+  }
+
+  return parts.length > 0 ? parts.join(' ') : '0 miesięcy';
+}
+
+export interface SingleOverpaymentImpact {
+  newBalance: number;
+  savedInterestFromPayment: number;
+  bankMonthsReduced: number;
+  bankInstallmentsReduced: number;
+  monthsShortenedText: string;
+  payoffDateFormatted: string;
+  totalSavedProjected: number;
+  totalShortenedFormatted: string;
+}
+
+/**
+ * Precyzyjne obliczenie wpływu pojedynczej nadpłaty na:
+ * 1. Skrócenie czasu trwania kredytu (o ile miesięcy / rat mniej)
+ * 2. Zaoszczędzone odsetki
+ * 3. Nowy kapitał do spłaty
+ * 4. Przyspieszony termin całkowitej spłaty
+ */
+export function calculateSingleOverpaymentImpact(params: {
+  currentBalance: number;
+  overpaymentAmount: number;
+  annualInterestRate: number;
+  regularInstallment: number;
+  targetMonthlyOverpayment?: number;
+  originalLoanAmount?: number;
+  originalTermMonths?: number;
+}): SingleOverpaymentImpact {
+  const {
+    currentBalance,
+    overpaymentAmount,
+    annualInterestRate,
+    regularInstallment,
+    targetMonthlyOverpayment = 0,
+    originalLoanAmount = 624029.47,
+    originalTermMonths = 360,
+  } = params;
+
+  const newBalance = Math.max(0, Math.round((currentBalance - overpaymentAmount) * 100) / 100);
+
+  // 1. Skrócenie czasu w standardzie bankowym (płacenie samej raty)
+  const bankSimBefore = simulateAmortizationSchedule({
+    currentBalance,
+    annualInterestRate,
+    regularInstallment,
+    monthlyOverpayment: 0,
+    originalLoanAmount,
+    originalTermMonths,
+  });
+
+  const bankSimAfter = simulateAmortizationSchedule({
+    currentBalance: newBalance,
+    annualInterestRate,
+    regularInstallment,
+    monthlyOverpayment: 0,
+    originalLoanAmount,
+    originalTermMonths,
+  });
+
+  const bankMonthsReduced = Math.max(0, bankSimBefore.monthsRemaining - bankSimAfter.monthsRemaining);
+
+  let monthsShortenedText = '';
+  if (bankMonthsReduced <= 0) {
+    monthsShortenedText = '< 1 miesiąca (< 1 rata)';
+  } else if (bankMonthsReduced < 12) {
+    monthsShortenedText = `${formatMonthsPolish(bankMonthsReduced)} (${formatInstallmentsPolish(bankMonthsReduced)})`;
+  } else {
+    monthsShortenedText = `${formatYearsMonthsPolish(bankMonthsReduced)} (${formatInstallmentsPolish(bankMonthsReduced)})`;
+  }
+
+  // 2. Wpływ na aktywny plan nadpłat
+  const planSimBefore = simulateAmortizationSchedule({
+    currentBalance,
+    annualInterestRate,
+    regularInstallment,
+    monthlyOverpayment: targetMonthlyOverpayment,
+    originalLoanAmount,
+    originalTermMonths,
+  });
+
+  const planSimAfter = simulateAmortizationSchedule({
+    currentBalance: newBalance,
+    annualInterestRate,
+    regularInstallment,
+    monthlyOverpayment: targetMonthlyOverpayment,
+    originalLoanAmount,
+    originalTermMonths,
+  });
+
+  const savedInterestFromPayment = Math.max(
+    0,
+    planSimBefore.totalInterestOverall - planSimAfter.totalInterestOverall
+  );
+
+  const totalShortenedFormatted = `o ${formatYearsMonthsPolish(planSimAfter.monthsReduced)} szybciej niż w umowie`;
+
+  return {
+    newBalance,
+    savedInterestFromPayment: Math.round(savedInterestFromPayment),
+    bankMonthsReduced,
+    bankInstallmentsReduced: bankMonthsReduced,
+    monthsShortenedText,
+    payoffDateFormatted: planSimAfter.payoffDateFormatted,
+    totalSavedProjected: planSimAfter.totalInterestSaved,
+    totalShortenedFormatted,
+  };
+}
+
 export interface TargetPayoffCalculation {
   monthsRemaining: number;
   yearsRemaining: number;
