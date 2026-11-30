@@ -11,7 +11,8 @@ import {
   Sparkles,
   FileCheck2,
   Trash2,
-  Eye
+  Eye,
+  RotateCcw
 } from 'lucide-react';
 import {
   generateMonthlyReport,
@@ -20,6 +21,7 @@ import {
   deleteMonthlyReport,
   POLISH_MONTH_NAMES
 } from '../lib/monthlyReport';
+import { getTaskRolloverInfo } from '../utils/taskRollover';
 import { MonthlyReportModal } from './MonthlyReportModal';
 
 interface FinancesViewProps {
@@ -76,7 +78,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
 
   const isCurrentMonth = currentYear === now.getFullYear() && currentMonth === now.getMonth();
 
-  // Filter tasks belonging to selected month (from 1st to last day, excluding personal errands)
+  // Filter tasks belonging to selected month (from 1st to last day, excluding personal errands) with uncompleted task rollover
   const ym = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
   const monthTasks = tasks.filter((t) => {
     if (t.category === 'personal') return false;
@@ -84,8 +86,25 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
     const dueYm = t.dueDate ? t.dueDate.slice(0, 7) : '';
     const startYm = t.startDate ? t.startDate.slice(0, 7) : '';
     const compYm = t.completedAt ? t.completedAt.slice(0, 7) : '';
-    return createdYm === ym || dueYm === ym || startYm === ym || compYm === ym;
+    if (createdYm === ym || dueYm === ym || startYm === ym || compYm === ym) return true;
+
+    // Automatyczny rollover: nieskończone zlecenia z ubiegłych miesięcy automatycznie przechodzą na kolejny miesiąc
+    const isUnfinished = t.status !== 'done';
+    const originYm = dueYm || createdYm || startYm;
+    if (isUnfinished && originYm && originYm < ym) return true;
+
+    return false;
   });
+
+  // Calculate carried over tasks from prior months
+  const carriedOverTasks = monthTasks.filter((t) => {
+    const createdYm = t.createdAt ? t.createdAt.slice(0, 7) : '';
+    const dueYm = t.dueDate ? t.dueDate.slice(0, 7) : '';
+    const startYm = t.startDate ? t.startDate.slice(0, 7) : '';
+    const originYm = dueYm || createdYm || startYm;
+    return t.status !== 'done' && originYm && originYm < ym;
+  });
+  const carriedOverValue = carriedOverTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
 
   // Calculate earnings
   const paidTasks = monthTasks.filter((t) => t.isPaid || t.status === 'paid');
@@ -278,35 +297,69 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
             Lista zleceń powiązanych z tym okresem rozliczeniowym (1 – {daysInMonth} {POLISH_MONTH_NAMES[currentMonth].slice(0, 3)})
           </p>
 
+          {/* Banner: Przeniesione zlecenia z ubiegłego miesiąca */}
+          {carriedOverTasks.length > 0 && (
+            <div className="mb-4 px-4 py-2.5 rounded-2xl bg-[#8b5cf6]/10 border border-[#8b5cf6]/25 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#d8b4fe]">
+              <span className="flex items-center gap-2">
+                <RotateCcw className="w-4 h-4 text-[#c084fc] shrink-0" />
+                <span>
+                  Przeniesione z poprzedniego miesiąca (nieukończone):{' '}
+                  <strong className="text-[#f5ede4] font-medium">{carriedOverTasks.length} {carriedOverTasks.length === 1 ? 'zlecenie' : 'zlecenia'}</strong>
+                </span>
+              </span>
+              <span className="font-mono font-medium text-[#f5ede4] privacy-mask">
+                + {carriedOverValue.toLocaleString('pl-PL')} zł
+              </span>
+            </div>
+          )}
+
           <div className="space-y-2 max-h-[350px] overflow-y-auto pr-1">
             {monthTasks.length === 0 ? (
               <div className="h-32 flex flex-col items-center justify-center border border-dashed border-[#2e231c] rounded-2xl text-xs text-[#7a6b5e] text-center p-3">
                 Brak zleceń w wybranym miesiącu
               </div>
             ) : (
-              monthTasks.map((t) => (
-                <div
-                  key={t.id}
-                  className="flex items-center justify-between p-3.5 rounded-2xl bg-[#140f0c]/60 border border-[#251b14] hover:border-[#382b20] transition-colors"
-                >
-                  <div>
-                    <span className="text-sm font-medium text-[#f5ede4] block">
-                      {t.title}
-                    </span>
-                    <span className="text-[11px] text-[#9e8f82]">
-                      Termin: {t.dueDate || 'brak'} • Realizacja: {t.status === 'done' ? 'Gotowe' : t.status === 'todo' ? 'Do decyzji' : 'W toku'}
-                    </span>
+              monthTasks.map((t) => {
+                const rollover = getTaskRolloverInfo(t, ym);
+                return (
+                  <div
+                    key={t.id}
+                    className={`flex items-center justify-between p-3.5 rounded-2xl border transition-colors ${
+                      rollover.isCarriedOver
+                        ? 'bg-[#181324]/70 border-[#8b5cf6]/30 hover:border-[#a855f7]/50'
+                        : 'bg-[#140f0c]/60 border-[#251b14] hover:border-[#382b20]'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-medium text-[#f5ede4] block">
+                          {t.title}
+                        </span>
+                        {rollover.isCarriedOver && (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#8b5cf6]/20 text-[#d8b4fe] border border-[#a855f7]/35"
+                            title={`Zlecenie nieukończone w poprzednim miesiącu (${rollover.originMonthName}) – automatycznie przeniesione`}
+                          >
+                            <RotateCcw className="w-2.5 h-2.5" />
+                            Przeniesione z: {rollover.originMonthName}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-[#9e8f82]">
+                        Termin: {t.dueDate || 'brak'} • Realizacja: {t.status === 'done' ? 'Gotowe' : t.status === 'todo' ? 'Do decyzji' : 'W toku'}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-sm font-mono font-medium text-[#f5ede4] block privacy-mask">
+                        {t.price ? `${t.price.toLocaleString('pl-PL')} zł` : '—'}
+                      </span>
+                      <span className={`text-[10px] font-mono uppercase ${(t.isPaid || t.status === 'paid') ? 'text-[#7ec29a]' : 'text-[#d99b5a]'}`}>
+                        {(t.isPaid || t.status === 'paid') ? '✓ Opłacone' : 'Oczekuje'}
+                      </span>
+                    </div>
                   </div>
-                  <div className="text-right">
-                    <span className="text-sm font-mono font-medium text-[#f5ede4] block privacy-mask">
-                      {t.price ? `${t.price.toLocaleString('pl-PL')} zł` : '—'}
-                    </span>
-                    <span className={`text-[10px] font-mono uppercase ${(t.isPaid || t.status === 'paid') ? 'text-[#7ec29a]' : 'text-[#d99b5a]'}`}>
-                      {(t.isPaid || t.status === 'paid') ? '✓ Opłacone' : 'Oczekuje'}
-                    </span>
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>

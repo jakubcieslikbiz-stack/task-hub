@@ -58,6 +58,9 @@ export interface Task {
   createdAt: string;
   completedAt?: string;
   stickyColor?: StickyNoteColor; // Kolor karteczki samoprzylepnej dla spraw osobistych
+  isCarriedOver?: boolean; // Czy zlecenie przeszło automatycznie z poprzedniego miesiąca
+  carriedOverFromMonth?: string; // np. "2026-11" (miesiąc bazowy, z którego zlecenie przeszło)
+  originalDueDate?: string; // Pierwotny deadline przed automatycznym przeniesieniem
 }
 
 export function isTaskPaid(task: Task): boolean {
@@ -169,6 +172,8 @@ export interface MonthlyReport {
     doneCount: number;
     inProgressCount: number;
     completionRate: number;
+    carriedOverCount?: number;
+    carriedOverValue?: number;
   };
   orders: MonthlyReportOrder[];
   executiveNotes?: string;

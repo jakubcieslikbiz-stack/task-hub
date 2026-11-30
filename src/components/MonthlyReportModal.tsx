@@ -187,13 +187,20 @@ export const MonthlyReportModal: React.FC<MonthlyReportModalProps> = ({
 
         {/* Orders Breakdown Table */}
         <div className="space-y-3">
-          <div className="flex items-center justify-between text-xs">
+          <div className="flex items-center justify-between text-xs flex-wrap gap-2">
             <span className="font-medium text-[#f5ede4]">
               Zestawienie zleceń w miesiącu ({report.orders.length})
             </span>
-            <span className="text-[#9e8f82] font-mono text-[11px]">
-              Skuteczność: <strong className="text-[#7ec29a]">{report.metrics.completionRate}%</strong>
-            </span>
+            <div className="flex items-center gap-3">
+              {report.metrics.carriedOverCount !== undefined && report.metrics.carriedOverCount > 0 && (
+                <span className="text-[#c084fc] font-mono text-[11px] bg-[#8b5cf6]/15 px-2 py-0.5 rounded-full border border-[#8b5cf6]/30">
+                  🔄 Przeniesione: {report.metrics.carriedOverCount} ({report.metrics.carriedOverValue?.toLocaleString('pl-PL')} zł)
+                </span>
+              )}
+              <span className="text-[#9e8f82] font-mono text-[11px]">
+                Skuteczność: <strong className="text-[#7ec29a]">{report.metrics.completionRate}%</strong>
+              </span>
+            </div>
           </div>
 
           <div className="border border-[#2e231c] rounded-2xl overflow-hidden bg-[#140f0c]/60 max-h-[260px] overflow-y-auto">

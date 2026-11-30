@@ -14,8 +14,10 @@ import {
   Plus,
   Clock,
   MessageSquare,
+  RotateCcw,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { getTaskRolloverInfo } from '../utils/taskRollover';
 
 interface TaskTableProps {
   tasks: Task[];
@@ -330,6 +332,19 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                             {task.title}
                           </span>
                           <div className="flex items-center gap-2 flex-wrap">
+                            {(() => {
+                              const rollover = getTaskRolloverInfo(task);
+                              if (!rollover.isCarriedOver) return null;
+                              return (
+                                <span
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#8b5cf6]/20 text-[#d8b4fe] border border-[#a855f7]/30"
+                                  title={`Zlecenie nieukończone w poprzednim miesiącu (${rollover.originMonthName}) – automatycznie przeniesione do bieżącego rozliczenia`}
+                                >
+                                  <RotateCcw className="w-2.5 h-2.5" />
+                                  Przeniesione z: {rollover.originMonthName}
+                                </span>
+                              );
+                            })()}
                             {task.status === 'todo' && (
                               <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#9333ea]/20 text-[#e9d5ff] border border-[#a855f7]/30">
                                 📋 Do decyzji

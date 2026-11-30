@@ -107,15 +107,34 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
     return '';
   };
 
-  // Strictly filter tasks belonging to the CURRENT MONTH (od 1 do ostatniego dnia)
+  // Strictly filter tasks belonging to the CURRENT MONTH with automatic uncompleted task rollover
   const currentMonthTasks = tasks.filter((t) => {
+    if (t.category === 'personal') return false;
     const cashDate = getTaskCashFlowDate(t);
     if (cashDate && cashDate.startsWith(currentYm)) return true;
     const createdYm = t.createdAt ? t.createdAt.slice(0, 7) : '';
     const dueYm = t.dueDate ? t.dueDate.slice(0, 7) : '';
     const startYm = t.startDate ? t.startDate.slice(0, 7) : '';
-    return createdYm === currentYm || dueYm === currentYm || startYm === currentYm;
+    if (createdYm === currentYm || dueYm === currentYm || startYm === currentYm) return true;
+
+    // Automatyczny rollover: zlecenia nieskończone z poprzednich miesięcy przechodzą na bieżący miesiąc
+    const isUnfinished = t.status !== 'done';
+    const originYm = dueYm || createdYm || startYm;
+    if (isUnfinished && originYm && originYm < currentYm) return true;
+
+    return false;
   });
+
+  // Calculate carried over tasks from previous months
+  const carriedOverTasks = currentMonthTasks.filter((t) => {
+    const createdYm = t.createdAt ? t.createdAt.slice(0, 7) : '';
+    const dueYm = t.dueDate ? t.dueDate.slice(0, 7) : '';
+    const startYm = t.startDate ? t.startDate.slice(0, 7) : '';
+    const originYm = dueYm || createdYm || startYm;
+    return t.status !== 'done' && originYm && originYm < currentYm;
+  });
+  const carriedOverCount = carriedOverTasks.length;
+  const carriedOverValue = carriedOverTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
 
   // Calculations for CURRENT MONTH
   const inProgressTasks = currentMonthTasks.filter((t) => t.status === 'in_progress' || t.status === 'todo');
@@ -705,7 +724,9 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
             {animInProgressValue.toLocaleString('pl-PL')} zł
           </div>
           <div className="mt-1 text-[11px] text-[#9e8f82] flex items-center justify-between">
-            <span>W trakcie renderów</span>
+            <span title={carriedOverCount > 0 ? `${carriedOverCount} ${carriedOverCount === 1 ? 'zlecenie' : 'zlecenia'} (${carriedOverValue.toLocaleString('pl-PL')} zł) przeszło automatycznie z poprz. miesiąca` : undefined}>
+              {carriedOverCount > 0 ? `w tym ${carriedOverCount} z poprz. m-ca` : 'W trakcie renderów'}
+            </span>
             <span className="text-[10px] text-[#d99b5a] group-hover:underline transition-all">filtruj →</span>
           </div>
         </div>

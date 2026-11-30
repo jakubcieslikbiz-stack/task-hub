@@ -675,12 +675,21 @@ export function App() {
     syncPortfolioToCloud(updated);
   };
 
-  // Financial summary calculation
+  // Financial summary calculation with automatic rollover for uncompleted tasks
   const currentYm = new Date().toISOString().slice(0, 7);
   const currentMonthTasks = tasks.filter((t) => {
+    if (t.category === 'personal') return false;
     const ym = t.createdAt ? t.createdAt.slice(0, 7) : '';
     const dueYm = t.dueDate ? t.dueDate.slice(0, 7) : '';
-    return ym === currentYm || dueYm === currentYm;
+    const startYm = t.startDate ? t.startDate.slice(0, 7) : '';
+    if (ym === currentYm || dueYm === currentYm || startYm === currentYm) return true;
+
+    // Automatyczny rollover: nieskończone zlecenia z ubiegłych miesięcy automatycznie przechodzą na nowy miesiąc
+    const isUnfinished = t.status !== 'done';
+    const originYm = dueYm || ym || startYm;
+    if (isUnfinished && originYm && originYm < currentYm) return true;
+
+    return false;
   });
 
   const monthlyIncome = currentMonthTasks.reduce((sum, t) => sum + (t.price || 0), 0);

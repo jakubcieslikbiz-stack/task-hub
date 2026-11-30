@@ -20,8 +20,10 @@ import {
   Check,
   Clock,
   MessageSquare,
+  RotateCcw,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { getTaskRolloverInfo } from '../utils/taskRollover';
 
 interface TaskCardProps {
   task: Task;
@@ -194,6 +196,21 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 
           {/* Badges and metadata */}
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+            {/* Wskaźnik przeniesienia z poprzedniego miesiąca */}
+            {(() => {
+              const rollover = getTaskRolloverInfo(task);
+              if (!rollover.isCarriedOver) return null;
+              return (
+                <span
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-mono bg-[#8b5cf6]/20 text-[#d8b4fe] border-[#a855f7]/40 shadow-sm shadow-[#8b5cf6]/10"
+                  title={`Zlecenie nieukończone w poprzednim miesiącu (${rollover.originMonthName}) – automatycznie przeniesione do bieżącego rozliczenia`}
+                >
+                  <RotateCcw className="w-3 h-3 text-[#c084fc]" />
+                  Przeniesione z: {rollover.originMonthName}
+                </span>
+              );
+            })()}
+
             {/* Przełącznik: Czekam na uwagi */}
             {onToggleWaitingForFeedback && !isDone && !isPaid && (
               <button
