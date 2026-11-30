@@ -9,7 +9,9 @@ import {
   calculateTotalOverpayment,
   calculateOverpaymentInMonth,
   calculateRequiredOverpaymentForTargetDate,
+  simulateAmortizationSchedule,
 } from '../lib/mortgage';
+import confetti from 'canvas-confetti';
 import {
   Landmark,
   Target,
@@ -122,6 +124,46 @@ export const MortgageView: React.FC = () => {
   // Nazwa kredytu bez zbędnego dopisku Pekao w nawiasie
   const displayLoanName = (config.loanName || 'Kredyt mieszkaniowy').replace(/\s*\(?Bank Pekao\)?/gi, '').trim();
 
+  // Live podgląd oszczędności przy wpisywaniu kwoty nadpłaty w modalu
+  const previewOverpaymentNum = parseFloat(paymentOverpayment) || 0;
+  const previewRegularNum = parseFloat(paymentRegular) || 0;
+  const liveSavingsPreview = useMemo(() => {
+    if (previewOverpaymentNum <= 0 && previewRegularNum <= 0) return null;
+
+    const currentBal = config.currentRemainingCapital || 568843.28;
+    const monthlyRate = (config.interestRate / 100) / 12;
+    const currentMonthInterest = currentBal * monthlyRate;
+    const regularPrincipal = previewRegularNum > 0 ? Math.max(0, previewRegularNum - currentMonthInterest) : 0;
+    const totalPrincipalDown = previewOverpaymentNum + regularPrincipal;
+    const newBal = Math.max(0, currentBal - totalPrincipalDown);
+
+    const simBefore = simulateAmortizationSchedule({
+      currentBalance: currentBal,
+      annualInterestRate: config.interestRate,
+      regularInstallment: config.regularInstallment,
+      monthlyOverpayment: sim.requiredMonthlyOverpayment,
+      originalLoanAmount: config.originalAmount,
+      originalTermMonths: config.loanTermMonths,
+    });
+
+    const simAfter = simulateAmortizationSchedule({
+      currentBalance: newBal,
+      annualInterestRate: config.interestRate,
+      regularInstallment: config.regularInstallment,
+      monthlyOverpayment: sim.requiredMonthlyOverpayment,
+      originalLoanAmount: config.originalAmount,
+      originalTermMonths: config.loanTermMonths,
+    });
+
+    const savedFromThisPayment = Math.max(0, simBefore.totalInterestOverall - simAfter.totalInterestOverall);
+
+    return {
+      newBalance: Math.round(newBal * 100) / 100,
+      savedInterest: Math.round(savedFromThisPayment),
+      totalSavedProjected: simAfter.totalInterestSaved,
+    };
+  }, [config, previewOverpaymentNum, previewRegularNum, sim.requiredMonthlyOverpayment]);
+
   // Wymagana nadpłata miesięczna do trzymania się terminu
   const requiredMonthlyOverpayment = Math.round(sim.requiredMonthlyOverpayment);
 
@@ -162,11 +204,41 @@ export const MortgageView: React.FC = () => {
     showToast(`Ustawiono ${requiredMonthlyOverpayment.toLocaleString('pl-PL')} zł/mc jako Twój stały cel nadpłaty!`);
   };
 
-  // Zapis nowej wpłaty
+  // Zapis nowej wpłaty z natychmiastowym przeliczeniem kapitału i oszczędności
   const handleAddPayment = (e: React.FormEvent) => {
     e.preventDefault();
     const regularNum = parseFloat(paymentRegular) || 0;
     const overpaymentNum = parseFloat(paymentOverpayment) || 0;
+
+    const currentBal = config.currentRemainingCapital || 568843.28;
+    const monthlyRate = (config.interestRate / 100) / 12;
+    const currentMonthInterest = currentBal * monthlyRate;
+    const regularPrincipalPart = regularNum > 0 ? Math.max(0, regularNum - currentMonthInterest) : 0;
+    const totalPrincipalReduction = overpaymentNum + regularPrincipalPart;
+
+    // Przeliczenie oszczędności na odsetkach z tej konkretnej wpłaty
+    let interestSavedFromThis = 0;
+    if (totalPrincipalReduction > 0) {
+      const simBefore = simulateAmortizationSchedule({
+        currentBalance: currentBal,
+        annualInterestRate: config.interestRate,
+        regularInstallment: config.regularInstallment,
+        monthlyOverpayment: sim.requiredMonthlyOverpayment,
+        originalLoanAmount: config.originalAmount,
+        originalTermMonths: config.loanTermMonths,
+      });
+
+      const simAfter = simulateAmortizationSchedule({
+        currentBalance: Math.max(0, currentBal - totalPrincipalReduction),
+        annualInterestRate: config.interestRate,
+        regularInstallment: config.regularInstallment,
+        monthlyOverpayment: sim.requiredMonthlyOverpayment,
+        originalLoanAmount: config.originalAmount,
+        originalTermMonths: config.loanTermMonths,
+      });
+
+      interestSavedFromThis = Math.max(0, simBefore.totalInterestOverall - simAfter.totalInterestOverall);
+    }
 
     const newRecord: MortgagePaymentRecord = {
       id: `pekao-${Date.now()}`,
@@ -178,24 +250,71 @@ export const MortgageView: React.FC = () => {
       createdAt: new Date().toISOString(),
     };
 
-    const updated = [newRecord, ...payments].sort(
+    const updatedPayments = [newRecord, ...payments].sort(
       (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
     );
 
-    setPayments(updated);
-    saveStoredMortgagePayments(updated);
+    // Automatycznie obniżamy kapitał kredytu o spłacony kapitał!
+    let updatedConfig = config;
+    if (totalPrincipalReduction > 0) {
+      const newCapital = Math.max(0, Math.round((currentBal - totalPrincipalReduction) * 100) / 100);
+      updatedConfig = {
+        ...config,
+        currentRemainingCapital: newCapital,
+      };
+      setConfig(updatedConfig);
+      saveStoredMortgageConfig(updatedConfig);
+    }
+
+    setPayments(updatedPayments);
+    saveStoredMortgagePayments(updatedPayments);
     setIsAddPaymentOpen(false);
     setPaymentNotes('');
-    showToast(`Zarejestrowano nadpłatę ${overpaymentNum.toLocaleString('pl-PL')} zł!`);
+
+    if (overpaymentNum > 0) {
+      confetti({
+        particleCount: 80,
+        spread: 70,
+        origin: { y: 0.65 },
+        colors: ['#7ec29a', '#d99b5a', '#f5ede4'],
+      });
+    }
+
+    showToast(
+      overpaymentNum > 0 && interestSavedFromThis > 0
+        ? `Zarejestrowano nadpłatę ${overpaymentNum.toLocaleString('pl-PL')} zł! Oszczędzasz dodatkowo ~${Math.round(interestSavedFromThis).toLocaleString('pl-PL')} zł na odsetkach.`
+        : `Zarejestrowano wpłatę ${(regularNum + overpaymentNum).toLocaleString('pl-PL')} zł!`
+    );
   };
 
-  // Usunięcie wpisu
+  // Usunięcie wpisu z przywróceniem kapitału
   const handleDeletePayment = (id: string) => {
     if (!window.confirm('Usunąć ten wpis z historii płatności?')) return;
+    const toDelete = payments.find((p) => p.id === id);
     const updated = payments.filter((p) => p.id !== id);
     setPayments(updated);
     saveStoredMortgagePayments(updated);
-    showToast('Usunięto wpis.');
+
+    if (toDelete) {
+      const currentBal = config.currentRemainingCapital || 568843.28;
+      const monthlyRate = (config.interestRate / 100) / 12;
+      const currentMonthInterest = currentBal * monthlyRate;
+      const regularPrincipalPart = (toDelete.regularInstallment || 0) > 0
+        ? Math.max(0, (toDelete.regularInstallment || 0) - currentMonthInterest)
+        : 0;
+      const restoredPrincipal = (toDelete.overpayment || 0) + regularPrincipalPart;
+
+      if (restoredPrincipal > 0) {
+        const restoredConfig = {
+          ...config,
+          currentRemainingCapital: Math.round((currentBal + restoredPrincipal) * 100) / 100,
+        };
+        setConfig(restoredConfig);
+        saveStoredMortgageConfig(restoredConfig);
+      }
+    }
+
+    showToast('Usunięto wpis i zaktualizowano kapitał.');
   };
 
   // Zapis edycji parametrów
@@ -795,6 +914,30 @@ export const MortgageView: React.FC = () => {
                   <span className="text-[10px] text-[#7a6b5e] block mt-0.5">Wpisz 0 dla samej raty</span>
                 </div>
               </div>
+
+              {/* Dynamiczny podgląd oszczędności w czasie rzeczywistym */}
+              {liveSavingsPreview && previewOverpaymentNum > 0 && (
+                <div className="p-3.5 rounded-2xl bg-[#162118] border border-[#7ec29a]/40 text-xs font-mono text-[#9ee2b9] space-y-2 shadow-inner animate-in fade-in duration-150">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#c4b5a5]">Zaoszczędzone odsetki z tej wpłaty:</span>
+                    <strong className="text-sm font-semibold text-[#7ec29a]">
+                      + ~{liveSavingsPreview.savedInterest.toLocaleString('pl-PL')} zł
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-[#9e8f82]">
+                    <span>Nowy kapitał do spłaty:</span>
+                    <span className="text-[#f5ede4] font-medium">
+                      {liveSavingsPreview.newBalance.toLocaleString('pl-PL')} zł
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-[#9e8f82]">
+                    <span>Łącznie zaoszczędzisz w całym okresie:</span>
+                    <span className="text-[#7ec29a]">
+                      ~{liveSavingsPreview.totalSavedProjected.toLocaleString('pl-PL')} zł
+                    </span>
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-mono uppercase tracking-wider text-[#9e8f82] mb-1">
