@@ -812,6 +812,113 @@ export function calculateRollingReconciliation(params: {
   };
 }
 
+export interface OverpaymentPacingStats {
+  totalOverpaid: number;
+  monthsCount: number;
+  averageOverpayment: number;
+  baseTarget: number;
+  diffToBase: number;
+  isBelowBase: boolean;
+  percentOfBase: number;
+  cumulativeShortfall: number;
+  extraNeededNextMonth: number;
+  catchUpOverpayment: number;
+  catchUpTotalTransfer: number;
+  statusBadge: 'on_track' | 'ahead' | 'below_base';
+  guidanceText: string;
+}
+
+/**
+ * Automatycznie oblicza średnią wysokość nadpłat z historii wpłat,
+ * porównuje ją bezpośrednio z bazowym celem nadpłaty (np. 4 670 zł)
+ * oraz – jeśli średnia jest poniżej bazowej – precyzyjnie wylicza,
+ * ile dopłacić w przyszłym miesiącu, aby wrócić na tory (wyrównać średnią do bazy).
+ */
+export function calculateOverpaymentPacing(params: {
+  payments: MortgagePaymentRecord[];
+  baseTargetMonthlyOverpayment: number;
+  regularInstallment: number;
+}): OverpaymentPacingStats {
+  const { payments, baseTargetMonthlyOverpayment, regularInstallment } = params;
+  const baseTarget = baseTargetMonthlyOverpayment > 0 ? baseTargetMonthlyOverpayment : 4670;
+
+  // Grupujemy wpłaty według miesięcy kalendarzowych (YYYY-MM)
+  const monthMap = new Map<string, number>();
+  for (const p of payments) {
+    if (p.overpayment && p.overpayment > 0) {
+      const ym = p.date.slice(0, 7);
+      monthMap.set(ym, (monthMap.get(ym) || 0) + p.overpayment);
+    }
+  }
+
+  const monthsCount = monthMap.size;
+  if (monthsCount === 0) {
+    return {
+      totalOverpaid: 0,
+      monthsCount: 0,
+      averageOverpayment: 0,
+      baseTarget,
+      diffToBase: -baseTarget,
+      isBelowBase: true,
+      percentOfBase: 0,
+      cumulativeShortfall: 0,
+      extraNeededNextMonth: 0,
+      catchUpOverpayment: baseTarget,
+      catchUpTotalTransfer: Math.round((regularInstallment + baseTarget) * 100) / 100,
+      statusBadge: 'below_base',
+      guidanceText: `Nie zarejestrowano jeszcze żadnej nadpłaty. Twój bazowy cel to ${baseTarget.toLocaleString('pl-PL')} zł/mc.`,
+    };
+  }
+
+  const totalOverpaid = Array.from(monthMap.values()).reduce((sum, val) => sum + val, 0);
+  const averageOverpayment = Math.round((totalOverpaid / monthsCount) * 100) / 100;
+  const diffToBase = Math.round((averageOverpayment - baseTarget) * 100) / 100;
+  const percentOfBase = baseTarget > 0 ? Math.round((averageOverpayment / baseTarget) * 100) : 100;
+
+  // Skumulowany bilans do celu bazowego (ile łącznie powinno być wpłacone w tych miesiącach)
+  const cumulativeTarget = monthsCount * baseTarget;
+  const cumulativeBalance = Math.round((totalOverpaid - cumulativeTarget) * 100) / 100;
+  const isBelowBase = diffToBase < -0.01;
+  const cumulativeShortfall = isBelowBase ? Math.abs(cumulativeBalance) : 0;
+
+  // Aby w przyszłym miesiącu (N+1) średnia z powrotem wynosiła co najmniej baseTarget:
+  // (totalOverpaid + X) / (monthsCount + 1) = baseTarget
+  // X = (monthsCount + 1) * baseTarget - totalOverpaid = baseTarget + cumulativeShortfall
+  const extraNeededNextMonth = isBelowBase ? Math.round(cumulativeShortfall * 100) / 100 : 0;
+  const catchUpOverpayment = Math.round((baseTarget + extraNeededNextMonth) * 100) / 100;
+  const catchUpTotalTransfer = Math.round((regularInstallment + catchUpOverpayment) * 100) / 100;
+
+  let statusBadge: 'on_track' | 'ahead' | 'below_base' = 'on_track';
+  let guidanceText = '';
+
+  if (isBelowBase) {
+    statusBadge = 'below_base';
+    guidanceText = `Twoja średnia nadpłat (${averageOverpayment.toLocaleString('pl-PL')} zł/mc) jest o ${Math.abs(diffToBase).toLocaleString('pl-PL')} zł poniżej bazowego celu (${baseTarget.toLocaleString('pl-PL')} zł/mc). Aby wrócić na tory w przyszłym miesiącu, dopłać +${extraNeededNextMonth.toLocaleString('pl-PL')} zł wyrównania (nadpłata ${catchUpOverpayment.toLocaleString('pl-PL')} zł, łączny przelew: ${catchUpTotalTransfer.toLocaleString('pl-PL')} zł).`;
+  } else if (diffToBase > 50) {
+    statusBadge = 'ahead';
+    guidanceText = `Świetne tempo! Twoja średnia nadpłat (${averageOverpayment.toLocaleString('pl-PL')} zł/mc) przewyższa bazowy cel (${baseTarget.toLocaleString('pl-PL')} zł/mc) o +${diffToBase.toLocaleString('pl-PL')} zł/mc (${percentOfBase}% celu). Masz zgromadzone ${cumulativeBalance.toLocaleString('pl-PL')} zł nadwyżki.`;
+  } else {
+    statusBadge = 'on_track';
+    guidanceText = `Idealnie na torze! Twoja średnia nadpłat (${averageOverpayment.toLocaleString('pl-PL')} zł/mc) precyzyjnie pokrywa się z bazowym celem (${baseTarget.toLocaleString('pl-PL')} zł/mc).`;
+  }
+
+  return {
+    totalOverpaid,
+    monthsCount,
+    averageOverpayment,
+    baseTarget,
+    diffToBase,
+    isBelowBase,
+    percentOfBase,
+    cumulativeShortfall,
+    extraNeededNextMonth,
+    catchUpOverpayment,
+    catchUpTotalTransfer,
+    statusBadge,
+    guidanceText,
+  };
+}
+
 /**
  * Odczyt konfiguracji kredytu (localStorage + chmura)
  */

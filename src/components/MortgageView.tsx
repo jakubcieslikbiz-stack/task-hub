@@ -10,6 +10,7 @@ import {
   calculateOverpaymentInMonth,
   calculateRequiredOverpaymentForTargetDate,
   simulateAmortizationSchedule,
+  calculateOverpaymentPacing,
 } from '../lib/mortgage';
 import confetti from 'canvas-confetti';
 import {
@@ -26,6 +27,8 @@ import {
   TrendingUp,
   Percent,
   CalendarDays,
+  AlertTriangle,
+  ArrowUpRight,
 } from 'lucide-react';
 
 const POLISH_MONTHS = [
@@ -113,13 +116,17 @@ export const MortgageView: React.FC = () => {
     return calculateTotalOverpayment(payments);
   }, [payments]);
 
-  // Średnia rzeczywista nadpłata ze wszystkich miesięcy od początku (przeliczana dynamicznie)
-  const avgOverpayment = useMemo(() => {
-    const validPayments = payments.filter((p) => p.overpayment > 0);
-    if (validPayments.length === 0) return 4666;
-    const total = validPayments.reduce((sum, p) => sum + p.overpayment, 0);
-    return Math.round(total / validPayments.length);
-  }, [payments]);
+  // Bazowy cel nadpłaty ustalony w konfiguracji
+  const baseTarget = config.targetMonthlyOverpayment || 4670;
+
+  // Automatyczna analiza tempa nadpłat: średnia, porównanie do bazy i powrót na tory
+  const pacingStats = useMemo(() => {
+    return calculateOverpaymentPacing({
+      payments,
+      baseTargetMonthlyOverpayment: baseTarget,
+      regularInstallment: config.regularInstallment,
+    });
+  }, [payments, baseTarget, config.regularInstallment]);
 
   // Nazwa kredytu bez zbędnego dopisku Pekao w nawiasie
   const displayLoanName = (config.loanName || 'Kredyt mieszkaniowy').replace(/\s*\(?Bank Pekao\)?/gi, '').trim();
@@ -359,7 +366,7 @@ export const MortgageView: React.FC = () => {
               <span>•</span>
               <span>Rata bankowa: <strong className="text-[#f5ede4] font-medium font-mono privacy-mask">{config.regularInstallment.toLocaleString('pl-PL')} zł</strong></span>
               <span>•</span>
-              <span>Łącznie (rata + nadpłata): <strong className="text-[#f1c38e] font-semibold font-mono privacy-mask">{nextTotalStandard.toLocaleString('pl-PL', { minimumFractionDigits: 2 })} zł</strong></span>
+              <span>Średnia nadpłat: <strong className={`font-medium font-mono privacy-mask ${pacingStats.isBelowBase ? 'text-[#f19b8c]' : 'text-[#7ec29a]'}`}>{pacingStats.averageOverpayment.toLocaleString('pl-PL')} zł/mc</strong> <span className="text-[#9e8f82]">(baza: {baseTarget.toLocaleString('pl-PL')} zł)</span></span>
               <span>•</span>
               <span>Najbliższa rata: <strong className="text-[#d99b5a] font-medium">{nextPaymentInfo.dateString}</strong> (za {nextPaymentInfo.daysLeft} dni)</span>
             </p>
@@ -516,6 +523,24 @@ export const MortgageView: React.FC = () => {
                 </div>
               </div>
             )}
+
+            {/* Wskazówka powrotu na tory ze średniej do bazy */}
+            {pacingStats.isBelowBase && (
+              <div className="mt-3 p-3 rounded-2xl bg-[#251814] border border-[#e07a68]/45 text-xs text-[#f19b8c] space-y-1.5">
+                <div className="flex items-center justify-between font-mono font-medium">
+                  <span className="flex items-center gap-1 text-[#e07a68]">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    Powrót na tory ({nextMonthName}):
+                  </span>
+                  <span className="text-[#f5ede4] font-semibold privacy-mask">
+                    {pacingStats.catchUpTotalTransfer.toLocaleString('pl-PL', { minimumFractionDigits: 2 })} zł
+                  </span>
+                </div>
+                <div className="text-[11px] text-[#c4b5a5]">
+                  Dopłać <strong className="text-[#f87171]">+{pacingStats.extraNeededNextMonth.toLocaleString('pl-PL')} zł</strong> wyrównania (nadpłata <strong className="text-[#f5ede4]">{pacingStats.catchUpOverpayment.toLocaleString('pl-PL')} zł</strong>), by średnia wróciła do bazy {baseTarget.toLocaleString('pl-PL')} zł/mc.
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -582,12 +607,12 @@ export const MortgageView: React.FC = () => {
           </div>
         </div>
 
-        {/* KARTA 3: ILE NADPŁATY, ABY TRZYMAĆ SIĘ TERMINU SPŁATY */}
+        {/* KARTA 3: ILE NADPŁATY, ABY TRZYMAĆ SIĘ TERMINU SPŁATY & POWRÓT NA TORY */}
         <div className="p-5 sm:p-6 rounded-3xl border border-[#2e231c] bg-gradient-to-b from-[#18120d]/90 to-[#120e0a]/95 shadow-xl flex flex-col justify-between space-y-4">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-mono uppercase tracking-wider text-[#d99b5a] flex items-center gap-1.5 font-semibold">
               <Target className="w-3.5 h-3.5" />
-              Stała nadpłata do celu
+              Tempo & Stała nadpłata
             </span>
             <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#d99b5a]/20 text-[#f1c38e] font-mono border border-[#d99b5a]/30">
               Cel: {sim.payoffDateFormatted}
@@ -595,28 +620,106 @@ export const MortgageView: React.FC = () => {
           </div>
 
           <div>
-            <span className="text-xs text-[#9e8f82] block">Wymagana stała nadpłata co miesiąc:</span>
-            <div className="flex items-baseline gap-2 mt-0.5">
-              <span className="text-3xl sm:text-4xl font-light text-[#f5ede4] font-mono privacy-mask">
-                {requiredMonthlyOverpayment.toLocaleString('pl-PL')}
-              </span>
-              <span className="text-sm text-[#9e8f82]">zł / mc</span>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="text-xs text-[#9e8f82] block">Wymagana stała nadpłata do terminu:</span>
+                <div className="flex items-baseline gap-2 mt-0.5">
+                  <span className="text-3xl sm:text-4xl font-light text-[#f5ede4] font-mono privacy-mask">
+                    {requiredMonthlyOverpayment.toLocaleString('pl-PL')}
+                  </span>
+                  <span className="text-sm text-[#9e8f82]">zł / mc</span>
+                </div>
+              </div>
+
+              {/* Status porównania średniej z bazowym celem */}
+              <div className="pt-1">
+                {pacingStats.isBelowBase ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono font-medium bg-[#2a1714] text-[#f87171] border border-[#e07a68]/40 shadow-sm">
+                    <AlertTriangle className="w-3 h-3 text-[#f87171]" />
+                    Poniżej bazy (-{Math.abs(pacingStats.diffToBase).toLocaleString('pl-PL')} zł)
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono font-medium bg-[#162118] text-[#9ee2b9] border border-[#7ec29a]/40 shadow-sm">
+                    <CheckCircle2 className="w-3 h-3 text-[#7ec29a]" />
+                    Na torze (+{pacingStats.diffToBase.toLocaleString('pl-PL')} zł)
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="mt-3 pt-3 border-t border-[#2e231c]/80 space-y-2 text-xs font-mono">
               <div className="flex justify-between text-[#c4b5a5]">
-                <span>Średnia nadpłata z historii:</span>
-                <strong className="text-[#f1c38e] font-mono privacy-mask">{avgOverpayment.toLocaleString('pl-PL')} zł</strong>
+                <span>Bazowy cel nadpłaty (ustawiony):</span>
+                <strong className="text-[#f5ede4] font-mono privacy-mask">{baseTarget.toLocaleString('pl-PL')} zł/mc</strong>
+              </div>
+              <div className="flex justify-between text-[#c4b5a5]">
+                <span>Średnia nadpłata z {pacingStats.monthsCount} msc wpłat:</span>
+                <strong className={`font-mono privacy-mask ${pacingStats.isBelowBase ? 'text-[#f87171]' : 'text-[#7ec29a]'}`}>
+                  {pacingStats.averageOverpayment.toLocaleString('pl-PL')} zł/mc
+                </strong>
               </div>
               <div className="flex justify-between text-[#c4b5a5]">
                 <span>Skrócenie umowy kredytowej:</span>
                 <strong className="text-[#7ec29a]">o {sim.yearsReduced} lat!</strong>
               </div>
-              <div className="flex justify-between text-[#c4b5a5]">
-                <span>Łączny koszt kredytu:</span>
-                <span className="text-[#f5ede4] privacy-mask">~{sim.totalLoanCost.toLocaleString('pl-PL')} zł</span>
-              </div>
             </div>
+
+            {/* Boks powrotu na tory, jeśli średnia jest poniżej bazy */}
+            {pacingStats.isBelowBase ? (
+              <div className="mt-3 p-3 rounded-2xl bg-[#221612] border border-[#e07a68]/45 space-y-2 text-xs animate-in fade-in duration-200">
+                <div className="flex items-center justify-between text-[#f19b8c] font-medium font-mono">
+                  <span className="flex items-center gap-1">
+                    <AlertTriangle className="w-3.5 h-3.5 text-[#e07a68]" />
+                    Dopłata w {nextMonthName} (powrót na tory):
+                  </span>
+                  <strong className="text-[#f5ede4] text-sm font-semibold">
+                    +{pacingStats.extraNeededNextMonth.toLocaleString('pl-PL')} zł
+                  </strong>
+                </div>
+
+                <div className="text-[11px] text-[#c4b5a5] space-y-1 font-mono bg-[#140e0a]/70 p-2.5 rounded-xl border border-[#2e231c]">
+                  <div className="flex justify-between">
+                    <span>• Nadpłata wyrównująca:</span>
+                    <strong className="text-[#f19b8c]">{pacingStats.catchUpOverpayment.toLocaleString('pl-PL')} zł</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>• Rata banku Pekao:</span>
+                    <span className="text-[#f5ede4]">{config.regularInstallment.toLocaleString('pl-PL')} zł</span>
+                  </div>
+                  <div className="flex justify-between pt-1 border-t border-[#2e231c] text-[#f5ede4] font-semibold">
+                    <span>= Łączny przelew ({nextMonthName}):</span>
+                    <strong className="text-[#f1c38e]">{pacingStats.catchUpTotalTransfer.toLocaleString('pl-PL')} zł</strong>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentRegular('0');
+                    setPaymentOverpayment(String(pacingStats.catchUpOverpayment));
+                    setPaymentNotes(`Nadpłata wyrównująca (powrót na tory do bazy ${baseTarget} zł)`);
+                    setIsAddPaymentOpen(true);
+                  }}
+                  className="w-full py-1.5 px-3 rounded-xl bg-[#e07a68]/20 hover:bg-[#e07a68]/30 text-[#f19b8c] hover:text-white text-xs font-mono font-medium border border-[#e07a68]/40 transition-all flex items-center justify-center gap-1.5 shadow-sm"
+                >
+                  <span>Wpłać kwotę wyrównującą ({pacingStats.catchUpOverpayment.toLocaleString('pl-PL')} zł)</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <div className="mt-3 p-3 rounded-2xl bg-[#162118] border border-[#7ec29a]/35 space-y-1 text-xs">
+                <div className="flex items-center justify-between text-[#9ee2b9] font-medium font-mono">
+                  <span className="flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#7ec29a]" />
+                    Średnia powyżej bazy
+                  </span>
+                  <span className="text-[#7ec29a] font-mono">+{pacingStats.diffToBase.toLocaleString('pl-PL')} zł/mc ({pacingStats.percentOfBase}%)</span>
+                </div>
+                <p className="text-[11px] text-[#c4b5a5]">
+                  Tempo spłat jest wzorowe. W kolejnym miesiącu wystarczy standardowa kwota bazowa {baseTarget.toLocaleString('pl-PL')} zł.
+                </p>
+              </div>
+            )}
           </div>
 
           <div className="pt-2">
@@ -625,7 +728,7 @@ export const MortgageView: React.FC = () => {
               className="w-full py-2 px-3 rounded-xl bg-[#2a1e16] hover:bg-[#382b20] text-[#f1c38e] text-xs font-medium border border-[#d99b5a]/30 transition-all flex items-center justify-center gap-1.5"
             >
               <Target className="w-3.5 h-3.5 text-[#d99b5a]" />
-              <span>Ustaw {requiredMonthlyOverpayment.toLocaleString('pl-PL')} zł jako stały cel</span>
+              <span>Ustaw {requiredMonthlyOverpayment.toLocaleString('pl-PL')} zł jako stały cel bazowy</span>
             </button>
           </div>
         </div>
@@ -912,6 +1015,26 @@ export const MortgageView: React.FC = () => {
                     className="w-full bg-[#120e0a] border border-[#7ec29a]/40 focus:border-[#7ec29a] rounded-xl px-3 py-2 text-xs text-[#f5ede4] outline-none"
                   />
                   <span className="text-[10px] text-[#7a6b5e] block mt-0.5">Wpisz 0 dla samej raty</span>
+                  <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPaymentOverpayment(String(baseTarget))}
+                      className="px-2 py-0.5 rounded-lg bg-[#251b14] hover:bg-[#342419] text-[#f1c38e] text-[10px] font-mono border border-[#d99b5a]/30 transition-all"
+                      title="Wstaw kwotę bazową"
+                    >
+                      Baza: {baseTarget.toLocaleString('pl-PL')} zł
+                    </button>
+                    {pacingStats.isBelowBase && (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentOverpayment(String(pacingStats.catchUpOverpayment))}
+                        className="px-2 py-0.5 rounded-lg bg-[#2a1714] hover:bg-[#3d1e19] text-[#f87171] text-[10px] font-mono border border-[#e07a68]/50 transition-all font-semibold"
+                        title="Kwota wyrównująca do powrotu na tory"
+                      >
+                        Wyrównanie: {pacingStats.catchUpOverpayment.toLocaleString('pl-PL')} zł
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -1059,6 +1182,24 @@ export const MortgageView: React.FC = () => {
                     required
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-mono uppercase tracking-wider text-[#d99b5a] mb-1">
+                  Bazowy cel nadpłaty (zł / miesiąc)
+                </label>
+                <input
+                  type="number"
+                  step="1"
+                  value={tempConfig.targetMonthlyOverpayment || 0}
+                  onChange={(e) => setTempConfig({ ...tempConfig, targetMonthlyOverpayment: parseFloat(e.target.value) || 0 })}
+                  className="w-full bg-[#120e0a] border border-[#d99b5a]/40 focus:border-[#d99b5a] rounded-xl px-3 py-2 text-xs text-[#f5ede4] outline-none font-mono"
+                  placeholder="np. 4670"
+                  required
+                />
+                <span className="text-[10px] text-[#7a6b5e] block mt-0.5">
+                  Twój stały pułap, z którym aplikacja automatycznie porównuje średnią z historii i wylicza dopłatę powrotną na tory
+                </span>
               </div>
 
               <div>
