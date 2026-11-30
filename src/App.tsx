@@ -42,6 +42,7 @@ import {
   getStoredMonthlyBills,
   saveStoredMonthlyBills,
   getBillStatus,
+  getBillDaysInfo,
 } from './data/fixedBills';
 import {
   getStoredMortgageConfig,
@@ -351,6 +352,99 @@ export function App() {
     const interval = setInterval(checkReminders, 20000);
     return () => clearInterval(interval);
   }, []);
+
+  // Automatyczne sprawdzanie i wysyłanie powiadomień e-mail oraz push dla opłat comiesięcznych
+  // W szczególności: dyspozycja nadpłaty kredytu w banku Pekao w ostatni dzień miesiąca
+  useEffect(() => {
+    const checkBillReminders = () => {
+      const now = new Date();
+      const curYear = now.getFullYear();
+      const curMonth = now.getMonth(); // 0-indexed (np. 10 = listopad)
+      const curDay = now.getDate();
+      const ym = `${curYear}-${String(curMonth + 1).padStart(2, '0')}`;
+      const curEntries = monthlyBills[ym] || {};
+
+      fixedBills.forEach((bill) => {
+        const { actualReminderDay, actualDueDay } = getBillDaysInfo(bill, curYear, curMonth);
+        const sentKey = `taskhub_bill_reminder_sent_${ym}_${bill.id}`;
+
+        // Dedykowana obsługa dla dyspozycji nadpłaty kredytu w Pekao w ostatni dzień miesiąca
+        if (bill.id === 'mortgage_overpayment') {
+          // Jeśli nadszedł dzień przypomnienia (ostatni dzień miesiąca) i nie wysłano jeszcze maila w tym miesiącu
+          if (curDay >= actualReminderDay && !localStorage.getItem(sentKey)) {
+            const targetOverpayment = mortgageConfig.targetMonthlyOverpayment || 4670;
+            const regularInst = mortgageConfig.regularInstallment || 3759.64;
+
+            sendTaskReminderEmail({
+              title: 'Dyspozycja nadpłaty kredytu (Bank Pekao)',
+              subject: `🏦 [Ważne] Dzisiaj ostatni dzień miesiąca – złóż dyspozycję nadpłaty kredytu!`,
+              dueDate: `${curYear}-${String(curMonth + 1).padStart(2, '0')}-${String(actualDueDay).padStart(2, '0')}`,
+              dueTime: '10:00',
+              description: `Cześć Jakub! Dzisiaj mija ostatni dzień miesiąca (${curDay}.${String(curMonth + 1).padStart(2, '0')}.${curYear}). Pamiętaj o złożeniu w banku Pekao dyspozycji wcześniejszej częściowej spłaty (nadpłaty) kapitału w kwocie bazowej ok. ${targetOverpayment.toLocaleString('pl-PL')} zł. Rata stała (${regularInst.toLocaleString('pl-PL')} zł) zostanie pobrana automatycznie przez bank w ostatni dzień roboczy.`,
+              price: targetOverpayment,
+              category: 'Kredyt & Finanse',
+              notes: 'Złożenie dyspozycji nadpłaty kapitału w aplikacji Pekao24 lub w serwisie banku Pekao.',
+              forceImmediate: true,
+            }).catch((err) => console.error('Błąd automatycznej wysyłki e-mail dla nadpłaty kredytu:', err));
+
+            if (typeof window !== 'undefined' && 'Notification' in window) {
+              if (Notification.permission === 'granted') {
+                try {
+                  new Notification('TaskHub: Dyspozycja nadpłaty kredytu! 🏦', {
+                    body: `Dzisiaj ostatni dzień miesiąca! Pamiętaj o złożeniu w Pekao dyspozycji nadpłaty kapitału (${targetOverpayment.toLocaleString('pl-PL')} zł).`,
+                    icon: '/favicon.svg',
+                  });
+                } catch {}
+              } else if (Notification.permission === 'default') {
+                Notification.requestPermission().catch(() => {});
+              }
+            }
+
+            localStorage.setItem(sentKey, now.toISOString());
+          }
+          return;
+        }
+
+        // Standardowe opłaty stałe (Czynsz, Prąd, Księgowość, ZUS/Podatki)
+        const entry = curEntries[bill.id];
+        if (entry?.paid) return;
+
+        if (curDay >= actualReminderDay && !localStorage.getItem(sentKey)) {
+          const amountText = entry?.amount ? `${entry.amount.toLocaleString('pl-PL')} zł` : 'kwota do ustalenia';
+          sendTaskReminderEmail({
+            title: `Stała opłata: ${bill.title}`,
+            subject: `🔔 [Przypomnienie] Czas na opłacenie: ${bill.title}`,
+            dueDate: `${curYear}-${String(curMonth + 1).padStart(2, '0')}-${String(actualDueDay).padStart(2, '0')}`,
+            dueTime: '09:00',
+            description: `Przypomnienie o stałej opłacie miesięcznej: ${bill.title}. Termin płatności: ${bill.dueDayDescription}. Kwota: ${amountText}.`,
+            price: entry?.amount || 0,
+            category: 'Sprawy Osobiste / Rachunki',
+            notes: bill.notes,
+            forceImmediate: true,
+          }).catch((err) => console.error(`Błąd automatycznej wysyłki e-mail dla opłaty ${bill.title}:`, err));
+
+          if (typeof window !== 'undefined' && 'Notification' in window) {
+            if (Notification.permission === 'granted') {
+              try {
+                new Notification(`TaskHub: Przypomnienie o opłacie! 💳`, {
+                  body: `Czas na opłacenie: ${bill.title} (${amountText}).`,
+                  icon: '/favicon.svg',
+                });
+              } catch {}
+            } else if (Notification.permission === 'default') {
+              Notification.requestPermission().catch(() => {});
+            }
+          }
+
+          localStorage.setItem(sentKey, now.toISOString());
+        }
+      });
+    };
+
+    checkBillReminders();
+    const interval = setInterval(checkBillReminders, 30000);
+    return () => clearInterval(interval);
+  }, [fixedBills, monthlyBills, mortgageConfig]);
 
   // Gest przeciągnięcia na mobile (Swipe gesture: lewa -> prawa otwiera sidebar, prawa -> lewa zamyka)
   useEffect(() => {

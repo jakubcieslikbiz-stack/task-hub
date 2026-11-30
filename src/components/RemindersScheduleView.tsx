@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import type { Task, FixedBillItem, MonthlyBillsData } from '../types';
+import { getBillDaysInfo } from '../data/fixedBills';
 import {
   getStoredRecipientEmail,
   setStoredRecipientEmail,
@@ -246,9 +247,9 @@ export const RemindersScheduleView: React.FC<RemindersScheduleViewProps> = ({
 
     fixedBills.forEach((b) => {
       const isPaid = monthBillsData[b.id]?.paid;
-      // Oblicz datę terminu płatności i przypomnienia w bieżącym miesiącu
-      const remDay = b.reminderDay > 0 ? b.reminderDay : 10;
-      const remDate = new Date(currentYear, currentMonth, remDay, 9, 0, 0);
+      // Oblicz datę terminu płatności i przypomnienia w bieżącym miesiącu (z poprawnym uwzględnieniem -1 jako końca miesiąca)
+      const { actualDueDay, actualReminderDay } = getBillDaysInfo(b, currentYear, currentMonth);
+      const remDate = new Date(currentYear, currentMonth, actualReminderDay, 9, 0, 0);
       const isPast = remDate.getTime() < now.getTime();
 
       list.push({
@@ -257,7 +258,7 @@ export const RemindersScheduleView: React.FC<RemindersScheduleViewProps> = ({
         billRef: b,
         title: b.title,
         category: 'bills',
-        appointmentDate: `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(b.dueDay > 0 ? b.dueDay : 10).padStart(2, '0')}`,
+        appointmentDate: `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(actualDueDay).padStart(2, '0')}`,
         appointmentTime: '09:00',
         scheduledAt: remDate.toISOString(),
         sentAt: isPaid ? monthBillsData[b.id]?.paidAt : undefined,
@@ -380,13 +381,20 @@ export const RemindersScheduleView: React.FC<RemindersScheduleViewProps> = ({
       }
     } else if (item.source === 'bill' && item.billRef) {
       try {
+        const isMortgage = item.billRef.id === 'mortgage_overpayment';
         const res = await sendTaskReminderEmail({
-          title: `Stała opłata: ${item.billRef.title}`,
+          title: isMortgage ? 'Dyspozycja nadpłaty kredytu (Bank Pekao)' : `Stała opłata: ${item.billRef.title}`,
+          subject: isMortgage
+            ? `🏦 [Ważne] Dzisiaj ostatni dzień miesiąca – złóż dyspozycję nadpłaty kredytu!`
+            : `🔔 [Przypomnienie] Czas na opłacenie: ${item.billRef.title}`,
           dueDate: item.appointmentDate,
           dueTime: '09:00',
-          notes: `Rachunek miesięczny. ${item.billRef.notes || ''}`,
+          description: isMortgage
+            ? `Cześć Jakub! Pamiętaj o złożeniu w banku Pekao dyspozycji wcześniejszej częściowej spłaty (nadpłaty) kapitału kredytu.`
+            : `Rachunek miesięczny: ${item.billRef.title}. ${item.billRef.notes || ''}`,
+          notes: item.billRef.notes || (isMortgage ? 'Złożenie dyspozycji nadpłaty w Pekao24' : undefined),
           forceImmediate: true,
-          category: 'bills',
+          category: isMortgage ? 'Kredyt & Finanse' : 'bills',
         });
         if (res.success) {
           showNotice(`Wysłano przypomnienie o opłacie "${item.billRef.title}" na adres: ${recipientEmail}!`);
