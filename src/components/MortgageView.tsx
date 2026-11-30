@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import type { MortgageConfig, MortgagePaymentRecord } from '../types';
 import {
+  DEFAULT_MORTGAGE_CONFIG,
   getStoredMortgageConfig,
   saveStoredMortgageConfig,
   getStoredMortgagePayments,
@@ -174,7 +175,7 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
   // Kluczowe obliczenia dla wybranego terminu
   const sim = useMemo(() => {
     return calculateRequiredOverpaymentForTargetDate({
-      currentBalance: config.currentRemainingCapital || 568843.28,
+      currentBalance: config.currentRemainingCapital || DEFAULT_MORTGAGE_CONFIG.currentRemainingCapital || 563761.20,
       annualInterestRate: config.interestRate,
       regularInstallment: config.regularInstallment,
       targetYear: customTargetYear,
@@ -198,7 +199,7 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
 
   // Rozliczenie spłaconego kapitału do tej pory
   const initialLoanAmount = config.originalAmount || 624029.47;
-  const currentRemainingCapital = config.currentRemainingCapital ?? 568843.28;
+  const currentRemainingCapital = config.currentRemainingCapital ?? DEFAULT_MORTGAGE_CONFIG.currentRemainingCapital ?? 563761.20;
   const totalPaidCapital = Math.max(0, Math.round((initialLoanAmount - currentRemainingCapital) * 100) / 100);
   const paidCapitalPercent = initialLoanAmount > 0 ? (totalPaidCapital / initialLoanAmount) * 100 : 0;
   const capitalFromInstallments = Math.max(0, Math.round((totalPaidCapital - totalOverpaid) * 100) / 100);
@@ -223,7 +224,7 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
   const liveSavingsPreview = useMemo(() => {
     if (previewOverpaymentNum <= 0) return null;
 
-    const currentBal = config.currentRemainingCapital || 568843.28;
+    const currentBal = config.currentRemainingCapital || DEFAULT_MORTGAGE_CONFIG.currentRemainingCapital || 563761.20;
     const totalPrincipalDown = previewOverpaymentNum;
     const newBal = Math.max(0, currentBal - totalPrincipalDown);
 
@@ -300,7 +301,7 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
     const overpaymentNum = parseFloat(paymentOverpayment) || 0;
     if (overpaymentNum <= 0) return;
 
-    const currentBal = config.currentRemainingCapital || 568843.28;
+    const currentBal = config.currentRemainingCapital || DEFAULT_MORTGAGE_CONFIG.currentRemainingCapital || 563761.20;
     const totalPrincipalReduction = overpaymentNum;
 
     // Przeliczenie oszczędności na odsetkach z tej konkretnej wpłaty
@@ -403,7 +404,7 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
     saveStoredMortgagePayments(updated);
 
     if (toDelete) {
-      const currentBal = config.currentRemainingCapital || 568843.28;
+      const currentBal = config.currentRemainingCapital || DEFAULT_MORTGAGE_CONFIG.currentRemainingCapital || 563761.20;
       const monthlyRate = (config.interestRate / 100) / 12;
       const currentMonthInterest = currentBal * monthlyRate;
       const regularPrincipalPart = (toDelete.regularInstallment || 0) > 0

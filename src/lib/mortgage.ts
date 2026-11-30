@@ -3,11 +3,13 @@ import { supabase } from './supabase';
 
 export const STORAGE_KEY_MORTGAGE_CONFIG = 'jc_mortgage_config';
 export const STORAGE_KEY_MORTGAGE_PAYMENTS = 'jc_mortgage_payments';
+export const STORAGE_KEY_MORTGAGE_VERSION = 'jc_mortgage_sync_version';
+export const MORTGAGE_SYNC_VERSION = '2026-11-30-v5-exact-pekao';
 
 export const DEFAULT_MORTGAGE_CONFIG: MortgageConfig = {
   loanName: 'Kredyt mieszkaniowy - r. równe (Bank Pekao)',
   originalAmount: 624029.47,
-  currentRemainingCapital: 568843.28,
+  currentRemainingCapital: 563761.20, // 567 761,20 zł po racie z 30.11 minus 4 000 zł nadpłaty (jutro)
   interestRate: 6.05,
   regularInstallment: 3759.64,
   targetMonthlyOverpayment: 4670, // Ustalony bazowy cel nadpłaty w miesiącu (średnia z dotychczasowych wpłat)
@@ -18,6 +20,22 @@ export const DEFAULT_MORTGAGE_CONFIG: MortgageConfig = {
 };
 
 export const INITIAL_MORTGAGE_PAYMENTS: MortgagePaymentRecord[] = [
+  {
+    id: 'pekao-2026-12-01-overpayment',
+    date: '2026-12-01',
+    regularInstallment: 0,
+    overpayment: 4000.00,
+    totalPaid: 4000.00,
+    notes: 'Spłata kapitału (nadpłata zlecenia Pekao)',
+  },
+  {
+    id: 'pekao-2026-11-30',
+    date: '2026-11-30',
+    regularInstallment: 3759.64,
+    overpayment: 0,
+    totalPaid: 3759.64,
+    notes: 'Spłata raty Pekao (ostatni dzień roboczy miesiąca)',
+  },
   {
     id: 'pekao-2026-11-03',
     date: '2026-11-03',
@@ -515,7 +533,7 @@ export function estimateMortgageSavings(
   totalOverpaid: number,
   interestRate: number,
   regularInstallment: number,
-  currentBalance: number = 568843.28
+  currentBalance: number = 563761.20
 ): {
   estimatedInterestSaved: number;
   estimatedMonthsReduced: number;
@@ -925,6 +943,11 @@ export function calculateOverpaymentPacing(params: {
 export function getStoredMortgageConfig(): MortgageConfig {
   if (typeof window === 'undefined') return DEFAULT_MORTGAGE_CONFIG;
   try {
+    const syncVer = localStorage.getItem(STORAGE_KEY_MORTGAGE_VERSION);
+    if (syncVer !== MORTGAGE_SYNC_VERSION) {
+      saveStoredMortgageConfig(DEFAULT_MORTGAGE_CONFIG);
+      return DEFAULT_MORTGAGE_CONFIG;
+    }
     const raw = localStorage.getItem(STORAGE_KEY_MORTGAGE_CONFIG);
     if (raw) {
       const parsed = JSON.parse(raw);
@@ -1031,6 +1054,12 @@ export function getStoredMortgagePayments(): MortgagePaymentRecord[] {
   let list = INITIAL_MORTGAGE_PAYMENTS;
   if (typeof window !== 'undefined') {
     try {
+      const syncVer = localStorage.getItem(STORAGE_KEY_MORTGAGE_VERSION);
+      if (syncVer !== MORTGAGE_SYNC_VERSION) {
+        localStorage.setItem(STORAGE_KEY_MORTGAGE_VERSION, MORTGAGE_SYNC_VERSION);
+        saveStoredMortgagePayments(INITIAL_MORTGAGE_PAYMENTS);
+        return INITIAL_MORTGAGE_PAYMENTS;
+      }
       const raw = localStorage.getItem(STORAGE_KEY_MORTGAGE_PAYMENTS);
       if (raw) {
         const parsed = JSON.parse(raw);

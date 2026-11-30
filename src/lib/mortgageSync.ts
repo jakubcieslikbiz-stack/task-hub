@@ -159,7 +159,7 @@ export function syncMonthlyBillToMortgagePayment(
   // 1. Aktualizacja kapitału kredytu o różnicę w nadpłacie
   if (diff !== 0) {
     changed = true;
-    const currentCapital = config.currentRemainingCapital ?? DEFAULT_MORTGAGE_CONFIG.currentRemainingCapital ?? 568843.28;
+    const currentCapital = config.currentRemainingCapital ?? DEFAULT_MORTGAGE_CONFIG.currentRemainingCapital ?? 563761.20;
     const updatedCapital = Math.max(0, Math.round((currentCapital - diff) * 100) / 100);
     config.currentRemainingCapital = updatedCapital;
     saveStoredMortgageConfig(config);
