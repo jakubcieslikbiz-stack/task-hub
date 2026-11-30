@@ -116,6 +116,13 @@ export const MortgageView: React.FC = () => {
     return calculateTotalOverpayment(payments);
   }, [payments]);
 
+  // Rozliczenie spłaconego kapitału do tej pory
+  const initialLoanAmount = config.originalAmount || 624029.47;
+  const currentRemainingCapital = config.currentRemainingCapital ?? 568843.28;
+  const totalPaidCapital = Math.max(0, Math.round((initialLoanAmount - currentRemainingCapital) * 100) / 100);
+  const paidCapitalPercent = initialLoanAmount > 0 ? (totalPaidCapital / initialLoanAmount) * 100 : 0;
+  const capitalFromInstallments = Math.max(0, Math.round((totalPaidCapital - totalOverpaid) * 100) / 100);
+
   // Bazowy cel nadpłaty ustalony w konfiguracji
   const baseTarget = config.targetMonthlyOverpayment || 4670;
 
@@ -347,57 +354,96 @@ export const MortgageView: React.FC = () => {
       )}
 
       {/* NAGŁÓWEK GŁÓWNY: Kredyt Pekao + Akcje */}
-      <div className="glass-panel p-5 sm:p-6 rounded-3xl border border-[#2e231c] flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-[#2a1e16] border border-[#d99b5a]/30 flex items-center justify-center text-[#d99b5a] shadow-lg flex-shrink-0">
-            <Landmark className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-xl sm:text-2xl font-light text-[#f5ede4]">
-                {displayLoanName}
-              </h2>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-medium bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/30">
-                {config.interestRate}%
-              </span>
+      <div className="glass-panel p-5 sm:p-6 rounded-3xl border border-[#2e231c] flex flex-col gap-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-[#2a1e16] border border-[#d99b5a]/30 flex items-center justify-center text-[#d99b5a] shadow-lg flex-shrink-0">
+              <Landmark className="w-6 h-6" />
             </div>
-            <p className="text-xs text-[#9e8f82] mt-1 font-light flex items-center gap-3 flex-wrap">
-              <span>Kapitał do spłaty: <strong className="text-[#f5ede4] font-medium font-mono privacy-mask">{(config.currentRemainingCapital || 568843.28).toLocaleString('pl-PL')} zł</strong></span>
-              <span>•</span>
-              <span>Rata bankowa: <strong className="text-[#f5ede4] font-medium font-mono privacy-mask">{config.regularInstallment.toLocaleString('pl-PL')} zł</strong></span>
-              <span>•</span>
-              <span>Średnia nadpłat: <strong className={`font-medium font-mono privacy-mask ${pacingStats.isBelowBase ? 'text-[#f19b8c]' : 'text-[#7ec29a]'}`}>{pacingStats.averageOverpayment.toLocaleString('pl-PL')} zł/mc</strong> <span className="text-[#9e8f82]">(baza: {baseTarget.toLocaleString('pl-PL')} zł)</span></span>
-              <span>•</span>
-              <span>Najbliższa rata: <strong className="text-[#d99b5a] font-medium">{nextPaymentInfo.dateString}</strong> (za {nextPaymentInfo.daysLeft} dni)</span>
-            </p>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-xl sm:text-2xl font-light text-[#f5ede4]">
+                  {displayLoanName}
+                </h2>
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-medium bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/30">
+                  {config.interestRate}%
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-medium bg-[#7ec29a]/20 text-[#7ec29a] border border-[#7ec29a]/40 shadow-sm">
+                  Spłacono {paidCapitalPercent.toFixed(1)}% kapitału
+                </span>
+              </div>
+              <p className="text-xs text-[#9e8f82] mt-1 font-light flex items-center gap-3 flex-wrap">
+                <span>Rata bankowa: <strong className="text-[#f5ede4] font-medium font-mono privacy-mask">{config.regularInstallment.toLocaleString('pl-PL')} zł</strong></span>
+                <span>•</span>
+                <span>Średnia nadpłat: <strong className={`font-medium font-mono privacy-mask ${pacingStats.isBelowBase ? 'text-[#f19b8c]' : 'text-[#7ec29a]'}`}>{pacingStats.averageOverpayment.toLocaleString('pl-PL')} zł/mc</strong> <span className="text-[#9e8f82]">(baza: {baseTarget.toLocaleString('pl-PL')} zł)</span></span>
+                <span>•</span>
+                <span>Najbliższa rata: <strong className="text-[#d99b5a] font-medium">{nextPaymentInfo.dateString}</strong> (za {nextPaymentInfo.daysLeft} dni)</span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 self-end md:self-center">
+            <button
+              onClick={() => {
+                setTempConfig(config);
+                setIsEditConfigOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl text-xs font-medium bg-[#1e1712] hover:bg-[#2b2019] text-[#d99b5a] border border-[#d99b5a]/30 transition-all active:scale-95"
+              title="Edytuj kwoty i parametry kredytu"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>Parametry</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setPaymentRegular('0');
+                setPaymentOverpayment(String(requiredMonthlyOverpayment));
+                setPaymentNotes('Spłata kapitału (nadpłata)');
+                setIsAddPaymentOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-4 py-2 bg-[#f5ede4] hover:bg-white text-[#120e0a] rounded-2xl text-xs font-semibold shadow-md transition-all active:scale-95"
+            >
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+              <span>Dodaj nadpłatę</span>
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 self-end md:self-center">
-          <button
-            onClick={() => {
-              setTempConfig(config);
-              setIsEditConfigOpen(true);
-            }}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-2xl text-xs font-medium bg-[#1e1712] hover:bg-[#2b2019] text-[#d99b5a] border border-[#d99b5a]/30 transition-all active:scale-95"
-            title="Edytuj kwoty i parametry kredytu"
-          >
-            <Settings className="w-3.5 h-3.5" />
-            <span>Parametry</span>
-          </button>
+        {/* BELKA: ŁĄCZNIE SPŁACONY KAPITAŁ DO TEJ PORY & POSTĘP */}
+        <div className="pt-3.5 border-t border-[#2e231c]/80 space-y-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs font-mono gap-1.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[#c4b5a5]">Łącznie spłacony kapitał do tej pory:</span>
+              <strong className="text-sm font-semibold text-[#7ec29a] privacy-mask">
+                {totalPaidCapital.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł
+              </strong>
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#7ec29a]/20 text-[#9ee2b9] border border-[#7ec29a]/30">
+                {paidCapitalPercent.toFixed(1)}% zaciągniętego długu
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-[#9e8f82]">
+              <span>Pozostały kapitał do spłaty:</span>
+              <strong className="text-[#f5ede4] font-medium privacy-mask">
+                {currentRemainingCapital.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł
+              </strong>
+              <span className="text-[11px] text-[#7a6b5e]">(z {initialLoanAmount.toLocaleString('pl-PL')} zł)</span>
+            </div>
+          </div>
 
-          <button
-            onClick={() => {
-              setPaymentRegular('0');
-              setPaymentOverpayment(String(requiredMonthlyOverpayment));
-              setPaymentNotes('Spłata kapitału (nadpłata)');
-              setIsAddPaymentOpen(true);
-            }}
-            className="flex items-center gap-1.5 px-4 py-2 bg-[#f5ede4] hover:bg-white text-[#120e0a] rounded-2xl text-xs font-semibold shadow-md transition-all active:scale-95"
-          >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
-            <span>Dodaj nadpłatę</span>
-          </button>
+          {/* Wizualny pasek postępu spłaty kapitału */}
+          <div className="w-full h-2.5 rounded-full bg-[#140e0a] border border-[#2e231c] overflow-hidden flex">
+            <div
+              style={{ width: `${Math.min(100, Math.max(1, paidCapitalPercent))}%` }}
+              className="bg-gradient-to-r from-[#5ea378] to-[#7ec29a] h-full transition-all duration-500 rounded-full"
+              title={`Spłacony kapitał: ${totalPaidCapital.toLocaleString('pl-PL')} zł (${paidCapitalPercent.toFixed(1)}%)`}
+            />
+          </div>
+
+          <div className="flex justify-between items-center text-[10px] font-mono text-[#8c7e73] pt-0.5 flex-wrap gap-2">
+            <span>• W tym spłacone z Twoich nadpłat: <strong className="text-[#9ee2b9] font-medium privacy-mask">{totalOverpaid.toLocaleString('pl-PL')} zł</strong> ({totalPaidCapital > 0 ? Math.round((totalOverpaid / totalPaidCapital) * 100) : 0}% całego spłaconego kapitału)</span>
+            <span>• W tym spłacone z kapitału w ratach Pekao: <strong className="text-[#c4b5a5] font-medium privacy-mask">{capitalFromInstallments.toLocaleString('pl-PL')} zł</strong></span>
+          </div>
         </div>
       </div>
 
@@ -597,6 +643,16 @@ export const MortgageView: React.FC = () => {
               <div className="flex justify-between text-[#9e8f82] text-[11px]">
                 <span>• Pozostało do spłaty:</span>
                 <span className="privacy-mask">~{sim.totalInterestRemaining.toLocaleString('pl-PL')} zł</span>
+              </div>
+              <div className="flex justify-between text-[#c4b5a5] pt-1.5 border-t border-[#2e231c]/60">
+                <span>Łącznie spłacony kapitał:</span>
+                <strong className="text-[#7ec29a] privacy-mask">
+                  {totalPaidCapital.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł
+                </strong>
+              </div>
+              <div className="flex justify-between text-[#9e8f82] text-[11px]">
+                <span>• Spłacono kapitału:</span>
+                <span className="text-[#7ec29a] font-medium">{paidCapitalPercent.toFixed(1)}% ({totalPaidCapital.toLocaleString('pl-PL')} z {initialLoanAmount.toLocaleString('pl-PL')} zł)</span>
               </div>
             </div>
           </div>
@@ -834,7 +890,11 @@ export const MortgageView: React.FC = () => {
             </div>
             <span className="text-xs text-[#9e8f82] hidden sm:inline">•</span>
             <span className="text-xs text-[#9e8f82] hidden sm:inline">
-              Suma nadpłat: <strong className="text-[#7ec29a] font-mono privacy-mask">{totalOverpaid.toLocaleString('pl-PL')} zł</strong>
+              Spłacony kapitał łącznie: <strong className="text-[#7ec29a] font-mono privacy-mask">{totalPaidCapital.toLocaleString('pl-PL')} zł</strong> ({paidCapitalPercent.toFixed(1)}%)
+            </span>
+            <span className="text-xs text-[#9e8f82] hidden sm:inline">•</span>
+            <span className="text-xs text-[#9e8f82] hidden sm:inline">
+              Suma nadpłat: <strong className="text-[#f1c38e] font-mono privacy-mask">{totalOverpaid.toLocaleString('pl-PL')} zł</strong>
             </span>
           </div>
 
