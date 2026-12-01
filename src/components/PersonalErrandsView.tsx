@@ -5,6 +5,7 @@ import {
 } from '../lib/monthlyReport';
 import {
   getBillStatus,
+  getEffectiveBillAmount,
 } from '../data/fixedBills';
 import {
   sendTaskReminderEmail,
@@ -235,7 +236,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
 
   fixedBills.forEach((bill) => {
     const entry = currentMonthEntries[bill.id];
-    const amount = entry?.amount || 0;
+    const amount = getEffectiveBillAmount(bill, entry);
     totalDeclaredAmount += amount;
     if (entry?.paid) {
       totalPaidAmount += amount;
@@ -248,7 +249,9 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
     }
   });
 
-  const unpaidAmount = Math.max(0, totalDeclaredAmount - totalPaidAmount);
+  totalDeclaredAmount = Math.round(totalDeclaredAmount * 100) / 100;
+  totalPaidAmount = Math.round(totalPaidAmount * 100) / 100;
+  const unpaidAmount = Math.max(0, Math.round((totalDeclaredAmount - totalPaidAmount) * 100) / 100);
 
   // Amount update handler
   const handleAmountChange = (billId: string, valStr: string) => {
@@ -263,9 +266,10 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
 
   // Payment status toggle handler
   const handleTogglePaid = (billId: string) => {
+    const bill = fixedBills.find((b) => b.id === billId);
     const currentEntry = currentMonthEntries[billId];
     const newPaid = !currentEntry?.paid;
-    let newAmount = currentEntry?.amount;
+    let newAmount = currentEntry?.amount ?? bill?.defaultAmount;
     // Jeśli oznaczamy nadpłatę kredytu jako opłaconą, a kwota była pusta/0, wstawiamy domyślny cel bazowy
     if (billId === 'mortgage_overpayment' && newPaid && (!newAmount || newAmount <= 0)) {
       newAmount = 4670;
@@ -280,7 +284,8 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
   // Immediate email reminder send for fixed bill
   const handleSendEmailReminder = async (bill: FixedBillItem) => {
     const entry = currentMonthEntries[bill.id];
-    const amountText = entry?.amount ? `${entry.amount} zł` : 'kwota do uzupełnienia';
+    const effectiveAmount = getEffectiveBillAmount(bill, entry);
+    const amountText = effectiveAmount > 0 ? `${effectiveAmount.toLocaleString('pl-PL')} zł` : 'kwota do uzupełnienia';
     try {
       setAlertNotice(`Wysyłanie przypomnienia dla: ${bill.title}...`);
       await sendTaskReminderEmail({
@@ -289,7 +294,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
         dueDate: `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${
           bill.dueDay === -1 ? 'ostatni dzień' : String(bill.dueDay).padStart(2, '0')
         }`,
-        price: entry?.amount || 0,
+        price: effectiveAmount,
         category: 'Sprawy Osobiste / Rachunki',
         notes: bill.notes,
         forceImmediate: true,
@@ -526,7 +531,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
               {totalDeclaredAmount.toLocaleString('pl-PL')} zł
             </div>
             <span className="text-[10px] text-[#7a6b5e]">
-              wypełniono w {fixedBills.filter((b) => (currentMonthEntries[b.id]?.amount || 0) > 0).length}/{fixedBills.length}
+              wypełniono w {fixedBills.filter((b) => getEffectiveBillAmount(b, currentMonthEntries[b.id]) > 0).length}/{fixedBills.length}
             </span>
           </div>
 
@@ -573,7 +578,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
           {fixedBills.map((bill) => {
             const entry = currentMonthEntries[bill.id];
             const isPaid = entry?.paid || false;
-            const amount = entry?.amount ?? '';
+            const amount = entry !== undefined && entry.amount !== undefined ? entry.amount : (bill.defaultAmount ?? '');
             const statusInfo = getBillStatus(bill, entry, currentYear, currentMonth);
             const accent = BILL_ACCENTS[bill.id] || {
               color: '#d99b5a',
@@ -617,6 +622,11 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                           {bill.id === 'mortgage_overpayment' && (
                             <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-[#b49be2]/20 text-[#d4bcf6] border border-[#b49be2]/35">
                               Auto-sync z Kredytem
+                            </span>
+                          )}
+                          {bill.defaultAmount && bill.defaultAmount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/35">
+                              Stała: {bill.defaultAmount.toLocaleString('pl-PL')} zł
                             </span>
                           )}
                         </div>

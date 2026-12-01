@@ -35,7 +35,8 @@ export const DEFAULT_FIXED_BILLS: FixedBillItem[] = [
     reminderDay: 9,
     category: 'business',
     iconName: 'Receipt',
-    notes: 'Faktura za biuro rachunkowe JC Studio',
+    defaultAmount: 343.17,
+    notes: 'Faktura za biuro rachunkowe JC Studio (stała kwota 343,17 zł)',
   },
   {
     id: 'mortgage_overpayment',
@@ -150,6 +151,95 @@ export function getBillStatus(
 }
 
 /**
+ * Uzupełnia zapisane definicje opłat stałych o domyślne stałe kwoty (np. Księgowość 343,17 zł),
+ * jeśli w localStorage lub chmurze brakowało pola defaultAmount.
+ */
+export function normalizeFixedBills(bills: FixedBillItem[]): FixedBillItem[] {
+  return bills.map((bill) => {
+    const def = DEFAULT_FIXED_BILLS.find((d) => d.id === bill.id);
+    if (def?.defaultAmount && bill.defaultAmount === undefined) {
+      return {
+        ...bill,
+        defaultAmount: def.defaultAmount,
+        notes: bill.notes || def.notes,
+      };
+    }
+    return bill;
+  });
+}
+
+/**
+ * Zwraca efektywną kwotę rachunku w danym miesiącu:
+ * jeśli wpis dla tego miesiąca istnieje, używa zapisanej kwoty, w przeciwnym razie stałej kwoty defaultAmount.
+ */
+export function getEffectiveBillAmount(
+  bill: FixedBillItem,
+  entry?: MonthlyBillEntry
+): number {
+  if (entry && typeof entry.amount === 'number' && !isNaN(entry.amount)) {
+    return entry.amount;
+  }
+  return bill.defaultAmount ?? 0;
+}
+
+/**
+ * Tworzy początkowe wpisy dla nowego miesiąca ze stałymi kwotami (np. Księgowość 343,17 zł jako nieopłacona).
+ */
+export function buildDefaultMonthBills(
+  bills: FixedBillItem[]
+): Record<string, MonthlyBillEntry> {
+  const result: Record<string, MonthlyBillEntry> = {};
+  bills.forEach((bill) => {
+    if (bill.defaultAmount && bill.defaultAmount > 0) {
+      result[bill.id] = {
+        amount: bill.defaultAmount,
+        paid: false,
+      };
+    }
+  });
+  return result;
+}
+
+/**
+ * Oblicza łączną sumę i liczbę uzupełnionych opłat stałych dla danego miesiąca,
+ * uwzględniając stałe kwoty (defaultAmount) nawet przed ręcznym otwarciem miesiąca.
+ */
+export function calculateMonthlyBillsSummary(
+  bills: FixedBillItem[],
+  monthEntries?: Record<string, MonthlyBillEntry>
+): { total: number; filledCount: number } {
+  const entries = monthEntries || {};
+  let sum = 0;
+  let filledCount = 0;
+  const seenIds = new Set<string>();
+
+  bills.forEach((bill) => {
+    seenIds.add(bill.id);
+    const amount = getEffectiveBillAmount(bill, entries[bill.id]);
+    if (amount > 0) {
+      sum += amount;
+      filledCount++;
+    }
+  });
+
+  // Uwzględnij ewentualne dodatkowe wpisy zapisane w danym miesiącu spoza aktualnej listy
+  Object.entries(entries).forEach(([id, entry]) => {
+    if (!seenIds.has(id)) {
+      const amount = Number(entry?.amount) || 0;
+      if (amount > 0) {
+        sum += amount;
+        filledCount++;
+      }
+    }
+  });
+
+  return {
+    total: Math.round(sum * 100) / 100,
+    filledCount,
+  };
+}
+
+/**
  * Storage helpers
  */
 export function getStoredFixedBills(): FixedBillItem[] {
@@ -158,7 +248,13 @@ export function getStoredFixedBills(): FixedBillItem[] {
     const raw = localStorage.getItem(STORAGE_KEY_FIXED_BILLS);
     if (!raw) return DEFAULT_FIXED_BILLS;
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      const normalized = normalizeFixedBills(parsed);
+      if (JSON.stringify(normalized) !== JSON.stringify(parsed)) {
+        saveStoredFixedBills(normalized);
+      }
+      return normalized;
+    }
   } catch {}
   return DEFAULT_FIXED_BILLS;
 }

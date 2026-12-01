@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
-import type { Task, MonthlyCosts, MonthlyBillsData } from '../types';
+import type { Task, MonthlyCosts, MonthlyBillsData, FixedBillItem } from '../types';
+import { DEFAULT_FIXED_BILLS, calculateMonthlyBillsSummary } from '../data/fixedBills';
 import { useAnimatedCounter } from '../hooks/useAnimatedCounter';
 import {
   Clock,
@@ -15,6 +16,7 @@ import {
 interface FinanceSummaryBoxesProps {
   tasks: Task[];
   costs: MonthlyCosts;
+  fixedBills?: FixedBillItem[];
   monthlyBills?: MonthlyBillsData;
   statusFilter: 'all' | 'in_progress' | 'todo' | 'done' | 'paid';
   onFilterChange: (filter: 'all' | 'in_progress' | 'todo' | 'done' | 'paid') => void;
@@ -27,6 +29,7 @@ interface FinanceSummaryBoxesProps {
 export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
   tasks,
   costs,
+  fixedBills = DEFAULT_FIXED_BILLS,
   monthlyBills,
   statusFilter,
   onFilterChange,
@@ -154,21 +157,17 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
   const paidTasks = currentMonthTasks.filter((t) => isTaskPaid(t));
   const paidValue = paidTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
 
-  // Calculate monthly bills total for the current month from Moje Sprawy
+  // Calculate monthly bills total for the current month from Moje Sprawy (including fixed default amounts)
   const currentMonthBillsMap = monthlyBills?.[currentYm] || {};
-  const currentMonthBillsEntries = Object.entries(currentMonthBillsMap);
-  const monthlyBillsTotal = currentMonthBillsEntries.reduce(
-    (sum, [_, item]) => sum + (Number(item?.amount) || 0),
-    0
+  const { total: monthlyBillsTotal, filledCount: filledBillsCount } = calculateMonthlyBillsSummary(
+    fixedBills,
+    currentMonthBillsMap
   );
-  const filledBillsCount = currentMonthBillsEntries.filter(
-    ([_, item]) => (Number(item?.amount) || 0) > 0
-  ).length;
 
   // Use the sum of fixed bills entered in Moje Sprawy, or fall back to default costs if empty
   const fallbackCosts = (costs.zus || 0) + (costs.tax || 0);
   const totalCosts = monthlyBillsTotal > 0 ? monthlyBillsTotal : fallbackCosts;
-  const netProfit = paidValue - totalCosts;
+  const netProfit = Math.round((paidValue - totalCosts) * 100) / 100;
 
   // Animated number counters for the 4 KPI boxes (rolling up on mount & filter switch)
   const animInProgressValue = useAnimatedCounter(inProgressValue, 1100);

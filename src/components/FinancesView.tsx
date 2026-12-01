@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import type { Task, MonthlyCosts, MonthlyReport, MonthlyBillsData } from '../types';
+import type { Task, MonthlyCosts, MonthlyReport, MonthlyBillsData, FixedBillItem } from '../types';
+import { DEFAULT_FIXED_BILLS, calculateMonthlyBillsSummary } from '../data/fixedBills';
 import { useAnimatedCounter } from '../hooks/useAnimatedCounter';
 import {
   DollarSign,
@@ -29,6 +30,7 @@ import { CloseMonthModal } from './CloseMonthModal';
 interface FinancesViewProps {
   tasks: Task[];
   costs: MonthlyCosts;
+  fixedBills?: FixedBillItem[];
   monthlyBills?: MonthlyBillsData;
   onSaveCosts?: (costs: MonthlyCosts) => void;
   onCloseMonth?: (year: number, month: number) => Promise<MonthlyReport | null> | MonthlyReport | null;
@@ -37,6 +39,7 @@ interface FinancesViewProps {
 export const FinancesView: React.FC<FinancesViewProps> = ({
   tasks,
   costs,
+  fixedBills = DEFAULT_FIXED_BILLS,
   monthlyBills,
   onSaveCosts: _onSaveCosts,
   onCloseMonth,
@@ -120,17 +123,16 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
   const totalValue = monthTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
   const pendingValue = totalValue - earnings;
 
-  // Obliczenie wszystkich kosztów z sekcji Moje Sprawy (ZUS, podatek, prąd, czynsz, itp.)
+  // Obliczenie wszystkich kosztów z sekcji Moje Sprawy (ZUS, podatek, prąd, czynsz, księgowość itd.)
   const currentMonthBillsMap = monthlyBills?.[ym] || {};
-  const currentMonthBillsEntries = Object.entries(currentMonthBillsMap);
-  const monthlyBillsTotal = currentMonthBillsEntries.reduce(
-    (sum, [_, item]) => sum + (Number(item?.amount) || 0),
-    0
+  const { total: monthlyBillsTotal } = calculateMonthlyBillsSummary(
+    fixedBills,
+    currentMonthBillsMap
   );
 
   const fallbackCosts = (costs.zus || 0) + (costs.tax || 0);
   const totalCosts = monthlyBillsTotal > 0 ? monthlyBillsTotal : fallbackCosts;
-  const netProfit = earnings - totalCosts;
+  const netProfit = Math.round((earnings - totalCosts) * 100) / 100;
 
   // Animated counters for KPI boxes
   const animEarnings = useAnimatedCounter(earnings, 1000);

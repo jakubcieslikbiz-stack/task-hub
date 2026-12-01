@@ -43,6 +43,9 @@ import {
   saveStoredMonthlyBills,
   getBillStatus,
   getBillDaysInfo,
+  normalizeFixedBills,
+  getEffectiveBillAmount,
+  buildDefaultMonthBills,
 } from './data/fixedBills';
 import {
   getStoredMortgageConfig,
@@ -150,13 +153,34 @@ export function App() {
   const [mortgageConfig, setMortgageConfig] = useState<MortgageConfig>(() => getStoredMortgageConfig());
   const [mortgagePayments, setMortgagePayments] = useState<MortgagePaymentRecord[]>(() => getStoredMortgagePayments());
 
-  // Automatyczna synchronizacja wpłat z kredytu z rachunkami w Moich Sprawach przy starcie aplikacji
+  // Automatyczna synchronizacja wpłat z kredytu oraz stałych kwot rachunków (np. Księgowość 343,17 zł) przy starcie aplikacji
   useEffect(() => {
-    const { bills, hasChanges } = autoAlignMortgageAndBillsOnLoad(monthlyBills, mortgagePayments);
-    if (hasChanges) {
-      setMonthlyBills(bills);
-      saveStoredMonthlyBills(bills);
-      syncMonthlyBillsToCloud(bills);
+    const { bills, hasChanges: mortgageChanged } = autoAlignMortgageAndBillsOnLoad(monthlyBills, mortgagePayments);
+    const nowDate = new Date();
+    const currentYm = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}`;
+    const currentMonthData = { ...(bills[currentYm] || {}) };
+    let defaultsChanged = false;
+
+    fixedBills.forEach((bill) => {
+      if (bill.defaultAmount && bill.defaultAmount > 0) {
+        const existing = currentMonthData[bill.id];
+        if (!existing || (existing.amount === 0 && !existing.paid)) {
+          currentMonthData[bill.id] = {
+            ...(existing || { paid: false }),
+            amount: bill.defaultAmount,
+          };
+          defaultsChanged = true;
+        }
+      }
+    });
+
+    if (mortgageChanged || defaultsChanged) {
+      const updatedBills = defaultsChanged
+        ? { ...bills, [currentYm]: currentMonthData }
+        : bills;
+      setMonthlyBills(updatedBills);
+      saveStoredMonthlyBills(updatedBills);
+      syncMonthlyBillsToCloud(updatedBills);
     }
   }, []);
 
@@ -434,14 +458,15 @@ export function App() {
           inFlightBillReminders.add(sentKey);
           localStorage.setItem(sentKey, now.toISOString());
 
-          const amountText = entry?.amount ? `${entry.amount.toLocaleString('pl-PL')} zł` : 'kwota do ustalenia';
+          const effectiveAmount = getEffectiveBillAmount(bill, entry);
+          const amountText = effectiveAmount > 0 ? `${effectiveAmount.toLocaleString('pl-PL')} zł` : 'kwota do ustalenia';
           sendTaskReminderEmail({
             title: `Stała opłata: ${bill.title}`,
             subject: `🔔 [Przypomnienie] Czas na opłacenie: ${bill.title}`,
             dueDate: `${curYear}-${String(curMonth + 1).padStart(2, '0')}-${String(actualDueDay).padStart(2, '0')}`,
             dueTime: '09:00',
             description: `Przypomnienie o stałej opłacie miesięcznej: ${bill.title}. Termin płatności: ${bill.dueDayDescription}. Kwota: ${amountText}.`,
-            price: entry?.amount || 0,
+            price: effectiveAmount,
             category: 'Sprawy Osobiste / Rachunki',
             notes: bill.notes,
             forceImmediate: true,
@@ -669,8 +694,16 @@ export function App() {
             setPortfolioProjects(portfolioRow.data);
           }
           if (fixedBillsRow && Array.isArray(fixedBillsRow.data)) {
-            setFixedBills(fixedBillsRow.data);
-            saveStoredFixedBills(fixedBillsRow.data);
+            const normalizedBills = normalizeFixedBills(fixedBillsRow.data);
+            setFixedBills(normalizedBills);
+            saveStoredFixedBills(normalizedBills);
+            if (JSON.stringify(normalizedBills) !== JSON.stringify(fixedBillsRow.data)) {
+              await supabase!.from('taskhub_state').upsert({
+                key: 'fixed_bills',
+                data: normalizedBills,
+                updated_at: new Date().toISOString(),
+              });
+            }
           }
           if (monthlyBillsRow && monthlyBillsRow.data && typeof monthlyBillsRow.data === 'object') {
             setMonthlyBills(monthlyBillsRow.data);
@@ -723,8 +756,9 @@ export function App() {
             setPortfolioProjects(payload.new.data);
           }
           if (payload.new && payload.new.key === 'fixed_bills' && Array.isArray(payload.new.data)) {
-            setFixedBills(payload.new.data);
-            saveStoredFixedBills(payload.new.data);
+            const normalizedBills = normalizeFixedBills(payload.new.data);
+            setFixedBills(normalizedBills);
+            saveStoredFixedBills(normalizedBills);
           }
           if (payload.new && payload.new.key === 'monthly_bills' && payload.new.data) {
             setMonthlyBills(payload.new.data);
@@ -1253,11 +1287,11 @@ export function App() {
       localStorage.setItem('taskhub_costs_cloud_synced', 'true');
       await syncCostsToCloud(zeroedCosts);
 
-      // 4. Przygotowanie czystego konta na rachunki w nowym miesiącu
+      // 4. Przygotowanie czystego konta na rachunki w nowym miesiącu (z automatycznym wpisaniem stałych kwot, np. Księgowość 343,17 zł)
       setMonthlyBills((prev) => {
         const updated = {
           ...prev,
-          [nextYm]: {},
+          [nextYm]: buildDefaultMonthBills(fixedBills),
         };
         saveStoredMonthlyBills(updated);
         syncMonthlyBillsToCloud(updated);
@@ -1278,7 +1312,7 @@ export function App() {
 
       return report;
     },
-    [tasks, costs, syncTasksToCloud, syncCostsToCloud, syncMonthlyBillsToCloud]
+    [tasks, costs, fixedBills, syncTasksToCloud, syncCostsToCloud, syncMonthlyBillsToCloud]
   );
 
   // Fixed Monthly Bills Actions
@@ -1385,9 +1419,10 @@ export function App() {
           syncCostsToCloud(data.costs);
         }
         if (Array.isArray(data.fixedBills)) {
-          setFixedBills(data.fixedBills);
-          saveStoredFixedBills(data.fixedBills);
-          syncFixedBillsToCloud(data.fixedBills);
+          const normalizedBills = normalizeFixedBills(data.fixedBills);
+          setFixedBills(normalizedBills);
+          saveStoredFixedBills(normalizedBills);
+          syncFixedBillsToCloud(normalizedBills);
         }
         if (data.monthlyBills) {
           setMonthlyBills(data.monthlyBills);
@@ -1685,6 +1720,7 @@ export function App() {
               <FinanceSummaryBoxes
                 tasks={tasks}
                 costs={costs}
+                fixedBills={fixedBills}
                 monthlyBills={monthlyBills}
                 statusFilter={statusFilter}
                 onFilterChange={setStatusFilter}
@@ -1814,6 +1850,7 @@ export function App() {
             <FinancesView
               tasks={tasks}
               costs={costs}
+              fixedBills={fixedBills}
               monthlyBills={monthlyBills}
               onSaveCosts={handleSaveCosts}
               onCloseMonth={handleCloseMonth}
