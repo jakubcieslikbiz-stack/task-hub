@@ -295,11 +295,15 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
     const timer = setTimeout(() => {
       if (chartScrollRef.current) {
         const container = chartScrollRef.current;
-        container.scrollTo({ left: container.scrollWidth, behavior: 'smooth' });
+        const targetLeft =
+          timelineData.length === 1
+            ? Math.max(0, (container.scrollWidth - container.clientWidth) / 2)
+            : container.scrollWidth;
+        container.scrollTo({ left: targetLeft, behavior: 'smooth' });
       }
     }, 120);
     return () => clearTimeout(timer);
-  }, [chartZoom]);
+  }, [chartZoom, timelineData.length]);
 
   // Construct SVG Path
   const linePathD = coords
@@ -649,13 +653,29 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
 
                 {/* Glowing beacon at the tip of the line (Today - end of chart) */}
                 {todayCoord && (
-                  <g className="pointer-events-none transition-all duration-300">
+                  <g className="pointer-events-none">
                     <circle
                       cx={todayCoord.x}
                       cy={todayCoord.y}
-                      r={7}
-                      className="fill-[#d99b5a]/30 animate-ping"
-                    />
+                      r={4}
+                      fill="#d99b5a"
+                      fillOpacity={0.45}
+                    >
+                      <animate
+                        attributeName="r"
+                        from="4"
+                        to="12"
+                        dur="1.8s"
+                        repeatCount="indefinite"
+                      />
+                      <animate
+                        attributeName="fill-opacity"
+                        from="0.45"
+                        to="0"
+                        dur="1.8s"
+                        repeatCount="indefinite"
+                      />
+                    </circle>
                     <circle
                       cx={todayCoord.x}
                       cy={todayCoord.y}
