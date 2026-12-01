@@ -44,6 +44,11 @@ const POLISH_MONTHS = [
   'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień'
 ];
 
+const POLISH_MONTHS_SHORT = [
+  'Sty', 'Lut', 'Mar', 'Kwi', 'Maj', 'Cze',
+  'Lip', 'Sie', 'Wrz', 'Paź', 'Lis', 'Gru'
+];
+
 export interface MortgageViewProps {
   config?: MortgageConfig;
   onUpdateConfig?: (cfg: MortgageConfig) => void;
@@ -170,7 +175,7 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
   const currentYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const nextMonthIndex = (now.getMonth() + 1) % 12;
   const nextMonthYear = now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear();
-  const nextMonthName = `${POLISH_MONTHS[nextMonthIndex]} ${nextMonthYear}`;
+  const nextMonthShort = `${POLISH_MONTHS_SHORT[nextMonthIndex]} ${nextMonthYear}`;
 
   // Kluczowe obliczenia dla wybranego terminu
   const sim = useMemo(() => {
@@ -644,76 +649,76 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
       {/* 3 KLUCZOWE KARTY: ODPOWIEDZI NA 3 GŁÓWNE PYTANIA UŻYTKOWNIKA */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* KARTA 1: ILE ŁĄCZNIE PRZELAĆ NA RATĘ + NADPŁATĘ */}
-        <div className="p-5 sm:p-6 rounded-3xl border border-[#d99b5a]/45 bg-gradient-to-b from-[#1c1610]/95 via-[#16120e]/95 to-[#120e0a]/95 shadow-xl flex flex-col justify-between space-y-4 relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-[#d99b5a] flex items-center gap-1.5 font-semibold">
-              <Sparkles className="w-3.5 h-3.5 text-[#d99b5a]" />
-              Łączny przelew ({nextMonthName})
+        <div className="p-5 sm:p-6 rounded-3xl border border-[#d99b5a]/45 bg-gradient-to-b from-[#1c1610]/95 via-[#16120e]/95 to-[#120e0a]/95 shadow-xl flex flex-col space-y-4 relative overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-mono uppercase tracking-wide text-[#d99b5a] flex items-center gap-1.5 font-semibold whitespace-nowrap min-w-0 truncate">
+              <Sparkles className="w-3.5 h-3.5 text-[#d99b5a] shrink-0" />
+              <span className="truncate">Łączny przelew ({nextMonthShort})</span>
             </span>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#d99b5a]/20 text-[#f1c38e] font-mono border border-[#d99b5a]/30">
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#d99b5a]/20 text-[#f1c38e] font-mono border border-[#d99b5a]/30 whitespace-nowrap shrink-0">
               Termin: {nextPaymentInfo.dateString}
             </span>
           </div>
 
-          <div>
+          <div className="flex-1 flex flex-col">
             <span className="text-xs text-[#c4b5a5] block font-medium">
               Łącznie na ratę + nadpłatę:
             </span>
-            <div className="flex items-baseline gap-2 mt-1">
+            <div className="flex items-baseline gap-1.5 mt-1 whitespace-nowrap">
               <span className="text-3xl sm:text-4xl font-light text-[#f1c38e] font-mono privacy-mask">
                 {nextTotalStandard.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>
               <span className="text-sm text-[#d99b5a] font-mono font-medium">zł</span>
             </div>
 
-            <div className="mt-3 p-3 rounded-2xl bg-[#140e0a] border border-[#2e231c] space-y-1.5 text-xs font-mono">
-              <div className="flex justify-between text-[#c4b5a5]">
-                <span>1. Rata banku:</span>
-                <span className="text-[#f5ede4] privacy-mask">{config.regularInstallment.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</span>
+            <div className="mt-3 p-3 rounded-2xl bg-[#140e0a] border border-[#2e231c] space-y-1.5 text-[11px] font-mono">
+              <div className="flex items-center justify-between gap-2 text-[#c4b5a5]">
+                <span className="whitespace-nowrap">1. Rata banku:</span>
+                <span className="text-[#f5ede4] privacy-mask whitespace-nowrap shrink-0">{config.regularInstallment.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</span>
               </div>
-              <div className="flex justify-between text-[#7ec29a]">
-                <span>2. Nadpłata kapitału:</span>
-                <span className="font-semibold privacy-mask">+{nextOverpaymentStandard.toLocaleString('pl-PL')} zł</span>
+              <div className="flex items-center justify-between gap-2 text-[#7ec29a]">
+                <span className="whitespace-nowrap">2. Nadpłata kapitału:</span>
+                <span className="font-semibold privacy-mask whitespace-nowrap shrink-0">+{nextOverpaymentStandard.toLocaleString('pl-PL')} zł</span>
               </div>
-              <div className="pt-2 border-t border-[#2e231c] flex justify-between font-semibold text-[#f1c38e]">
-                <span>= Łącznie do przelania:</span>
-                <span className="privacy-mask">{nextTotalStandard.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</span>
+              <div className="pt-2 border-t border-[#2e231c] flex items-center justify-between gap-2 font-semibold text-[#f1c38e]">
+                <span className="whitespace-nowrap">= Łącznie do przelania:</span>
+                <span className="privacy-mask whitespace-nowrap shrink-0">{nextTotalStandard.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</span>
               </div>
             </div>
 
             {/* Informacja o zaliczce lub nadwyżce */}
             {hasSurplus && (
-              <div className="mt-3 p-3 rounded-2xl bg-[#1e2a20] border border-[#7ec29a]/30 text-xs text-[#9ee2b9] space-y-1">
-                <div className="font-medium font-mono">+{currentMonthDiff.toLocaleString('pl-PL')} zł nadwyżki</div>
-                <div className="text-[11px] text-[#7ec29a] font-mono">
-                  Możesz wpłacić: <strong className="text-[#f5ede4] font-semibold">{nextTotalMin.toLocaleString('pl-PL', { minimumFractionDigits: 2 })} zł</strong>
+              <div className="mt-3 p-3 rounded-2xl bg-[#1e2a20] border border-[#7ec29a]/30 text-[11px] text-[#9ee2b9] space-y-1 font-mono">
+                <div className="font-medium whitespace-nowrap">+{currentMonthDiff.toLocaleString('pl-PL')} zł nadwyżki</div>
+                <div className="text-[#7ec29a] whitespace-nowrap">
+                  Możesz wpłacić: <strong className="text-[#f5ede4] font-semibold">{nextTotalMin.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</strong>
                 </div>
               </div>
             )}
 
             {hasGap && (
-              <div className="mt-3 p-3 rounded-2xl bg-[#2a1c18] border border-[#e07a68]/30 text-xs text-[#f19b8c] space-y-1">
-                <div className="font-medium font-mono">Brakuje {Math.abs(currentMonthDiff).toLocaleString('pl-PL')} zł do celu</div>
-                <div className="text-[11px] text-[#e07a68] font-mono">
-                  Możesz wpłacić: <strong className="text-[#f5ede4] font-semibold">{nextTotalMin.toLocaleString('pl-PL', { minimumFractionDigits: 2 })} zł</strong>
+              <div className="mt-3 p-3 rounded-2xl bg-[#2a1c18] border border-[#e07a68]/30 text-[11px] text-[#f19b8c] space-y-1 font-mono">
+                <div className="font-medium whitespace-nowrap">Brakuje {Math.abs(currentMonthDiff).toLocaleString('pl-PL')} zł do celu</div>
+                <div className="text-[#e07a68] whitespace-nowrap">
+                  Możesz wpłacić: <strong className="text-[#f5ede4] font-semibold">{nextTotalMin.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</strong>
                 </div>
               </div>
             )}
 
             {/* Wskazówka powrotu na tory ze średniej do bazy */}
             {pacingStats.isBelowBase && (
-              <div className="mt-3 p-3 rounded-2xl bg-[#251814] border border-[#e07a68]/45 text-xs text-[#f19b8c] space-y-1.5">
-                <div className="flex items-center justify-between font-mono font-medium">
-                  <span className="flex items-center gap-1 text-[#e07a68]">
-                    <AlertTriangle className="w-3.5 h-3.5" />
-                    Powrót na tory ({nextMonthName}):
+              <div className="mt-3 p-3 rounded-2xl bg-[#251814] border border-[#e07a68]/45 text-[11px] text-[#f19b8c] space-y-1.5">
+                <div className="flex items-center justify-between gap-2 font-mono font-medium">
+                  <span className="flex items-center gap-1 text-[#e07a68] whitespace-nowrap">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>Powrót na tory ({nextMonthShort}):</span>
                   </span>
-                  <span className="text-[#f5ede4] font-semibold privacy-mask">
-                    {pacingStats.catchUpTotalTransfer.toLocaleString('pl-PL', { minimumFractionDigits: 2 })} zł
+                  <span className="text-[#f5ede4] font-semibold privacy-mask whitespace-nowrap shrink-0">
+                    {pacingStats.catchUpTotalTransfer.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł
                   </span>
                 </div>
-                <div className="text-[11px] text-[#c4b5a5]">
-                  Dopłać <strong className="text-[#f87171]">+{pacingStats.extraNeededNextMonth.toLocaleString('pl-PL')} zł</strong> wyrównania (nadpłata <strong className="text-[#f5ede4]">{pacingStats.catchUpOverpayment.toLocaleString('pl-PL')} zł</strong>), by średnia wróciła do bazy {baseTarget.toLocaleString('pl-PL')} zł/mc.
+                <div className="text-[11px] text-[#c4b5a5] leading-relaxed">
+                  Dopłać <strong className="text-[#f87171] whitespace-nowrap">+{pacingStats.extraNeededNextMonth.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</strong> wyrównania (nadpłata <strong className="text-[#f5ede4] whitespace-nowrap">{pacingStats.catchUpOverpayment.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</strong>), by średnia wróciła do bazy <span className="whitespace-nowrap">{baseTarget.toLocaleString('pl-PL')} zł/mc</span>.
                 </div>
               </div>
             )}
@@ -721,20 +726,20 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
         </div>
 
         {/* KARTA 2: ILE ODSETEK OSZCZĘDZAM I ILE PŁACĘ */}
-        <div className="p-5 sm:p-6 rounded-3xl border border-[#d99b5a]/40 bg-gradient-to-b from-[#201812]/90 to-[#140e0a]/95 shadow-xl flex flex-col justify-between space-y-4">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-[#d99b5a] flex items-center gap-1.5 font-semibold">
-              <TrendingUp className="w-3.5 h-3.5" />
-              Bilans odsetek
+        <div className="p-5 sm:p-6 rounded-3xl border border-[#d99b5a]/40 bg-gradient-to-b from-[#201812]/90 to-[#140e0a]/95 shadow-xl flex flex-col space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-mono uppercase tracking-wide text-[#d99b5a] flex items-center gap-1.5 font-semibold whitespace-nowrap">
+              <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+              <span>Bilans odsetek</span>
             </span>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#7ec29a]/20 text-[#9ee2b9] font-mono border border-[#7ec29a]/30">
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#7ec29a]/20 text-[#9ee2b9] font-mono border border-[#7ec29a]/30 whitespace-nowrap shrink-0">
               -{Math.round((sim.totalInterestSaved / sim.baselineTotalInterest) * 100)}% odsetek
             </span>
           </div>
 
-          <div>
+          <div className="flex-1 flex flex-col">
             <span className="text-xs text-[#9e8f82] block">Zaoszczędzone odsetki (w kieszeni):</span>
-            <div className="flex items-baseline gap-2 mt-0.5">
+            <div className="flex items-baseline gap-1.5 mt-0.5 whitespace-nowrap">
               <span className="text-3xl sm:text-4xl font-light text-[#7ec29a] font-mono privacy-mask">
                 ~{sim.totalInterestSaved.toLocaleString('pl-PL')}
               </span>
@@ -756,125 +761,127 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
                 />
               </div>
               <div className="flex justify-between text-[10px] font-mono text-[#9e8f82]">
-                <span>Płacisz: {Math.round((sim.totalInterestOverall / sim.baselineTotalInterest) * 100)}%</span>
-                <span className="text-[#7ec29a]">Oszczędzasz: {Math.round((sim.totalInterestSaved / sim.baselineTotalInterest) * 100)}%</span>
+                <span className="whitespace-nowrap">Płacisz: {Math.round((sim.totalInterestOverall / sim.baselineTotalInterest) * 100)}%</span>
+                <span className="text-[#7ec29a] whitespace-nowrap">Oszczędzasz: {Math.round((sim.totalInterestSaved / sim.baselineTotalInterest) * 100)}%</span>
               </div>
             </div>
 
-            <div className="mt-3 pt-3 border-t border-[#2e231c]/80 space-y-1.5 text-xs font-mono">
-              <div className="flex justify-between text-[#c4b5a5]">
-                <span>Odsetki łącznie w Twoim planie:</span>
-                <strong className="text-[#f5ede4] privacy-mask">~{sim.totalInterestOverall.toLocaleString('pl-PL')} zł</strong>
+            <div className="mt-3 pt-3 border-t border-[#2e231c]/80 space-y-1.5 text-[11px] font-mono">
+              <div className="flex items-center justify-between gap-2 text-[#c4b5a5]">
+                <span className="whitespace-nowrap">Odsetki łącznie w planie:</span>
+                <strong className="text-[#f5ede4] privacy-mask whitespace-nowrap shrink-0">~{sim.totalInterestOverall.toLocaleString('pl-PL')} zł</strong>
               </div>
-              <div className="flex justify-between text-[#9e8f82] text-[11px]">
-                <span>• Spłacone dotychczas:</span>
-                <span className="privacy-mask">{sim.alreadyPaidInterest.toLocaleString('pl-PL')} zł</span>
+              <div className="flex items-center justify-between gap-2 text-[#9e8f82]">
+                <span className="whitespace-nowrap">• Spłacone dotychczas:</span>
+                <span className="privacy-mask whitespace-nowrap shrink-0">{sim.alreadyPaidInterest.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</span>
               </div>
-              <div className="flex justify-between text-[#9e8f82] text-[11px]">
-                <span>• Pozostało do spłaty:</span>
-                <span className="privacy-mask">~{sim.totalInterestRemaining.toLocaleString('pl-PL')} zł</span>
+              <div className="flex items-center justify-between gap-2 text-[#9e8f82]">
+                <span className="whitespace-nowrap">• Pozostało do spłaty:</span>
+                <span className="privacy-mask whitespace-nowrap shrink-0">~{sim.totalInterestRemaining.toLocaleString('pl-PL')} zł</span>
               </div>
-              <div className="flex justify-between text-[#c4b5a5] pt-1.5 border-t border-[#2e231c]/60">
-                <span>Łącznie spłacony kapitał:</span>
-                <strong className="text-[#7ec29a] privacy-mask">
+              <div className="flex items-center justify-between gap-2 text-[#c4b5a5] pt-1.5 border-t border-[#2e231c]/60">
+                <span className="whitespace-nowrap">Łącznie spłacony kapitał:</span>
+                <strong className="text-[#7ec29a] privacy-mask whitespace-nowrap shrink-0">
                   {totalPaidCapital.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł
                 </strong>
               </div>
-              <div className="flex justify-between text-[#9e8f82] text-[11px]">
-                <span>• Spłacono kapitału:</span>
-                <span className="text-[#7ec29a] font-medium">{paidCapitalPercent.toFixed(1)}% ({totalPaidCapital.toLocaleString('pl-PL')} z {initialLoanAmount.toLocaleString('pl-PL')} zł)</span>
+              <div className="flex items-center justify-between gap-2 text-[#9e8f82]">
+                <span className="whitespace-nowrap">• Postęp spłaty kapitału:</span>
+                <span className="text-[#7ec29a] font-medium whitespace-nowrap shrink-0">
+                  {paidCapitalPercent.toFixed(1)}% z {initialLoanAmount.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł
+                </span>
               </div>
             </div>
-          </div>
 
-          <div className="pt-2 text-[11px] text-[#9ee2b9] flex items-center gap-1.5 font-mono">
-            <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0 text-[#7ec29a]" />
-            <span>Oszczędzasz {Math.round((sim.totalInterestSaved / sim.baselineTotalInterest) * 100)}% wszystkich odsetek dzięki nadpłatom</span>
+            <div className="mt-auto pt-4 text-[11px] text-[#9ee2b9] flex items-center gap-1.5 font-mono">
+              <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0 text-[#7ec29a]" />
+              <span>Oszczędzasz {Math.round((sim.totalInterestSaved / sim.baselineTotalInterest) * 100)}% wszystkich odsetek dzięki nadpłatom</span>
+            </div>
           </div>
         </div>
 
         {/* KARTA 3: ILE NADPŁATY, ABY TRZYMAĆ SIĘ TERMINU SPŁATY & POWRÓT NA TORY */}
-        <div className="p-5 sm:p-6 rounded-3xl border border-[#2e231c] bg-gradient-to-b from-[#18120d]/90 to-[#120e0a]/95 shadow-xl flex flex-col justify-between space-y-4">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-[#d99b5a] flex items-center gap-1.5 font-semibold">
-              <Target className="w-3.5 h-3.5" />
-              Tempo & Stała nadpłata
+        <div className="p-5 sm:p-6 rounded-3xl border border-[#2e231c] bg-gradient-to-b from-[#18120d]/90 to-[#120e0a]/95 shadow-xl flex flex-col space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-mono uppercase tracking-wide text-[#d99b5a] flex items-center gap-1.5 font-semibold whitespace-nowrap min-w-0 truncate">
+              <Target className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Tempo & Stała nadpłata</span>
             </span>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#d99b5a]/20 text-[#f1c38e] font-mono border border-[#d99b5a]/30">
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#d99b5a]/20 text-[#f1c38e] font-mono border border-[#d99b5a]/30 whitespace-nowrap shrink-0">
               Cel: {sim.payoffDateFormatted}
             </span>
           </div>
 
-          <div>
+          <div className="flex-1 flex flex-col">
             <div className="flex items-start justify-between gap-2">
-              <div>
-                <span className="text-xs text-[#9e8f82] block">Wymagana stała nadpłata do terminu:</span>
-                <div className="flex items-baseline gap-2 mt-0.5">
+              <div className="min-w-0">
+                <span className="text-xs text-[#9e8f82] block whitespace-nowrap">Wymagana stała nadpłata:</span>
+                <div className="flex items-baseline gap-1.5 mt-0.5 whitespace-nowrap">
                   <span className="text-3xl sm:text-4xl font-light text-[#f5ede4] font-mono privacy-mask">
                     {requiredMonthlyOverpayment.toLocaleString('pl-PL')}
                   </span>
-                  <span className="text-sm text-[#9e8f82]">zł / mc</span>
+                  <span className="text-xs text-[#9e8f82] font-mono">zł / mc</span>
                 </div>
               </div>
 
               {/* Status porównania średniej z bazowym celem */}
-              <div className="pt-1">
+              <div className="pt-0.5 shrink-0">
                 {pacingStats.isBelowBase ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono font-medium bg-[#2a1714] text-[#f87171] border border-[#e07a68]/40 shadow-sm">
-                    <AlertTriangle className="w-3 h-3 text-[#f87171]" />
-                    Poniżej bazy (-{Math.abs(pacingStats.diffToBase).toLocaleString('pl-PL')} zł)
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-[#2a1714] text-[#f87171] border border-[#e07a68]/40 shadow-sm whitespace-nowrap">
+                    <AlertTriangle className="w-3 h-3 text-[#f87171] shrink-0" />
+                    <span>Poniżej (-{Math.abs(pacingStats.diffToBase).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł)</span>
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono font-medium bg-[#162118] text-[#9ee2b9] border border-[#7ec29a]/40 shadow-sm">
-                    <CheckCircle2 className="w-3 h-3 text-[#7ec29a]" />
-                    Na torze (+{pacingStats.diffToBase.toLocaleString('pl-PL')} zł)
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-[#162118] text-[#9ee2b9] border border-[#7ec29a]/40 shadow-sm whitespace-nowrap">
+                    <CheckCircle2 className="w-3 h-3 text-[#7ec29a] shrink-0" />
+                    <span>Na torze (+{pacingStats.diffToBase.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł)</span>
                   </span>
                 )}
               </div>
             </div>
 
-            <div className="mt-3 pt-3 border-t border-[#2e231c]/80 space-y-2 text-xs font-mono">
-              <div className="flex justify-between text-[#c4b5a5]">
-                <span>Bazowy cel nadpłaty (ustawiony):</span>
-                <strong className="text-[#f5ede4] font-mono privacy-mask">{baseTarget.toLocaleString('pl-PL')} zł/mc</strong>
+            <div className="mt-3 pt-3 border-t border-[#2e231c]/80 space-y-1.5 text-[11px] font-mono">
+              <div className="flex items-center justify-between gap-2 text-[#c4b5a5]">
+                <span className="whitespace-nowrap">Bazowy cel nadpłaty:</span>
+                <strong className="text-[#f5ede4] font-mono privacy-mask whitespace-nowrap shrink-0">{baseTarget.toLocaleString('pl-PL')} zł/mc</strong>
               </div>
-              <div className="flex justify-between text-[#c4b5a5]">
-                <span>Średnia nadpłata z {pacingStats.monthsCount} msc wpłat:</span>
-                <strong className={`font-mono privacy-mask ${pacingStats.isBelowBase ? 'text-[#f87171]' : 'text-[#7ec29a]'}`}>
-                  {pacingStats.averageOverpayment.toLocaleString('pl-PL')} zł/mc
+              <div className="flex items-center justify-between gap-2 text-[#c4b5a5]">
+                <span className="whitespace-nowrap">Średnia z {pacingStats.monthsCount} msc wpłat:</span>
+                <strong className={`font-mono privacy-mask whitespace-nowrap shrink-0 ${pacingStats.isBelowBase ? 'text-[#f87171]' : 'text-[#7ec29a]'}`}>
+                  {pacingStats.averageOverpayment.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł/mc
                 </strong>
               </div>
-              <div className="flex justify-between text-[#c4b5a5]">
-                <span>Skrócenie umowy kredytowej:</span>
-                <strong className="text-[#7ec29a]">o {sim.yearsReduced} lat!</strong>
+              <div className="flex items-center justify-between gap-2 text-[#c4b5a5]">
+                <span className="whitespace-nowrap">Skrócenie umowy:</span>
+                <strong className="text-[#7ec29a] whitespace-nowrap shrink-0">o {sim.yearsReduced} lat!</strong>
               </div>
             </div>
 
             {/* Boks powrotu na tory, jeśli średnia jest poniżej bazy */}
             {pacingStats.isBelowBase ? (
-              <div className="mt-3 p-3 rounded-2xl bg-[#221612] border border-[#e07a68]/45 space-y-2 text-xs animate-in fade-in duration-200">
-                <div className="flex items-center justify-between text-[#f19b8c] font-medium font-mono">
-                  <span className="flex items-center gap-1">
-                    <AlertTriangle className="w-3.5 h-3.5 text-[#e07a68]" />
-                    Dopłata w {nextMonthName} (powrót na tory):
+              <div className="mt-3 p-3 rounded-2xl bg-[#221612] border border-[#e07a68]/45 space-y-2 text-[11px] animate-in fade-in duration-200">
+                <div className="flex items-center justify-between gap-2 text-[#f19b8c] font-medium font-mono">
+                  <span className="flex items-center gap-1 whitespace-nowrap">
+                    <AlertTriangle className="w-3.5 h-3.5 text-[#e07a68] shrink-0" />
+                    <span>Dopłata ({nextMonthShort}):</span>
                   </span>
-                  <strong className="text-[#f5ede4] text-sm font-semibold">
-                    +{pacingStats.extraNeededNextMonth.toLocaleString('pl-PL')} zł
+                  <strong className="text-[#f5ede4] text-xs font-semibold whitespace-nowrap shrink-0">
+                    +{pacingStats.extraNeededNextMonth.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł
                   </strong>
                 </div>
 
                 <div className="text-[11px] text-[#c4b5a5] space-y-1 font-mono bg-[#140e0a]/70 p-2.5 rounded-xl border border-[#2e231c]">
-                  <div className="flex justify-between">
-                    <span>• Nadpłata wyrównująca:</span>
-                    <strong className="text-[#f19b8c]">{pacingStats.catchUpOverpayment.toLocaleString('pl-PL')} zł</strong>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="whitespace-nowrap">• Nadpłata wyrównująca:</span>
+                    <strong className="text-[#f19b8c] whitespace-nowrap shrink-0">{pacingStats.catchUpOverpayment.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</strong>
                   </div>
-                  <div className="flex justify-between">
-                    <span>• Rata banku Pekao:</span>
-                    <span className="text-[#f5ede4]">{config.regularInstallment.toLocaleString('pl-PL')} zł</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="whitespace-nowrap">• Rata banku Pekao:</span>
+                    <span className="text-[#f5ede4] whitespace-nowrap shrink-0">{config.regularInstallment.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</span>
                   </div>
-                  <div className="flex justify-between pt-1 border-t border-[#2e231c] text-[#f5ede4] font-semibold">
-                    <span>= Łączny przelew ({nextMonthName}):</span>
-                    <strong className="text-[#f1c38e]">{pacingStats.catchUpTotalTransfer.toLocaleString('pl-PL')} zł</strong>
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#2e231c] text-[#f5ede4] font-semibold">
+                    <span className="whitespace-nowrap">= Przelew ({nextMonthShort}):</span>
+                    <strong className="text-[#f1c38e] whitespace-nowrap shrink-0">{pacingStats.catchUpTotalTransfer.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</strong>
                   </div>
                 </div>
 
@@ -885,36 +892,36 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
                     setPaymentNotes(`Nadpłata wyrównująca (powrót na tory do bazy ${baseTarget} zł)`);
                     setIsAddPaymentOpen(true);
                   }}
-                  className="w-full py-1.5 px-3 rounded-xl bg-[#e07a68]/20 hover:bg-[#e07a68]/30 text-[#f19b8c] hover:text-white text-xs font-mono font-medium border border-[#e07a68]/40 transition-all flex items-center justify-center gap-1.5 shadow-sm"
+                  className="w-full py-2 px-2.5 rounded-xl bg-[#e07a68]/20 hover:bg-[#e07a68]/30 text-[#f19b8c] hover:text-white text-[11px] font-mono font-medium border border-[#e07a68]/40 transition-all flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap"
                 >
-                  <span>Wpłać kwotę wyrównującą ({pacingStats.catchUpOverpayment.toLocaleString('pl-PL')} zł)</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" />
+                  <span>Wpłać wyrównanie ({pacingStats.catchUpOverpayment.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł)</span>
+                  <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
                 </button>
               </div>
             ) : (
-              <div className="mt-3 p-3 rounded-2xl bg-[#162118] border border-[#7ec29a]/35 space-y-1 text-xs">
-                <div className="flex items-center justify-between text-[#9ee2b9] font-medium font-mono">
-                  <span className="flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-[#7ec29a]" />
-                    Średnia powyżej bazy
+              <div className="mt-3 p-3 rounded-2xl bg-[#162118] border border-[#7ec29a]/35 space-y-1 text-[11px]">
+                <div className="flex items-center justify-between gap-2 text-[#9ee2b9] font-medium font-mono">
+                  <span className="flex items-center gap-1.5 whitespace-nowrap">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#7ec29a] shrink-0" />
+                    <span>Średnia powyżej bazy</span>
                   </span>
-                  <span className="text-[#7ec29a] font-mono">+{pacingStats.diffToBase.toLocaleString('pl-PL')} zł/mc ({pacingStats.percentOfBase}%)</span>
+                  <span className="text-[#7ec29a] font-mono whitespace-nowrap shrink-0">+{pacingStats.diffToBase.toLocaleString('pl-PL')} zł/mc</span>
                 </div>
                 <p className="text-[11px] text-[#c4b5a5]">
-                  Tempo spłat jest wzorowe. W kolejnym miesiącu wystarczy standardowa kwota bazowa {baseTarget.toLocaleString('pl-PL')} zł.
+                  Tempo spłat jest wzorowe. W kolejnym miesiącu wystarczy bazowe <span className="whitespace-nowrap">{baseTarget.toLocaleString('pl-PL')} zł</span>.
                 </p>
               </div>
             )}
-          </div>
 
-          <div className="pt-2">
-            <button
-              onClick={handleApplyAsTarget}
-              className="w-full py-2 px-3 rounded-xl bg-[#2a1e16] hover:bg-[#382b20] text-[#f1c38e] text-xs font-medium border border-[#d99b5a]/30 transition-all flex items-center justify-center gap-1.5"
-            >
-              <Target className="w-3.5 h-3.5 text-[#d99b5a]" />
-              <span>Ustaw {requiredMonthlyOverpayment.toLocaleString('pl-PL')} zł jako stały cel bazowy</span>
-            </button>
+            <div className="mt-auto pt-3">
+              <button
+                onClick={handleApplyAsTarget}
+                className="w-full py-2 px-3 rounded-xl bg-[#2a1e16] hover:bg-[#382b20] text-[#f1c38e] text-[11px] font-medium border border-[#d99b5a]/30 transition-all flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <Target className="w-3.5 h-3.5 text-[#d99b5a] shrink-0" />
+                <span>Ustaw {requiredMonthlyOverpayment.toLocaleString('pl-PL')} zł jako cel bazowy</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

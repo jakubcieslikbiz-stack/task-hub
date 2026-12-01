@@ -220,43 +220,60 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
     setShowCostSettings(false);
   };
 
-  // Build Cumulative Month-to-Date Timeline Points (od 1 do DZISIEJSZEGO DNIA)
+  const WEEKDAYS_SHORT = ['Nd', 'Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So'];
+
+  // Build Cumulative Month-to-Date Timeline Points (pełna oś miesiąca 1..daysInMonth z dniami tygodnia, linia do DZISIAJ)
   const getTimelinePoints = () => {
     const rawPoints: {
+      day: number;
       dateStr: string;
       label: string;
+      weekdayShort: string;
       val: number;
       dailyVal: number;
       tasks: Task[];
       isToday: boolean;
+      isFuture: boolean;
+      isWeekend: boolean;
     }[] = [];
 
     let runningTotal = 0;
 
-    for (let day = 1; day <= curDate; day++) {
+    for (let day = 1; day <= daysInMonth; day++) {
       const d = new Date(curYear, curMonth, day);
       const dateStr = toLocalDateStr(d);
       const label = `${day} ${d.toLocaleDateString('pl-PL', { month: 'short' })}`;
+      const weekdayShort = WEEKDAYS_SHORT[d.getDay()];
       const isToday = day === curDate;
+      const isFuture = day > curDate;
+      const isWeekend = d.getDay() === 0 || d.getDay() === 6;
 
-      const dayTasks = currentMonthTasks.filter((t) => {
-        const taskDate = getTaskCashFlowDate(t);
-        return taskDate === dateStr;
-      });
+      let paidDayTasks: Task[] = [];
+      let dayVal = 0;
 
-      // Wykres sumuje wyłącznie zlecenia opłacone
-      const paidDayTasks = dayTasks.filter((t) => isTaskPaid(t));
-      const dayVal = paidDayTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
+      if (!isFuture) {
+        const dayTasks = currentMonthTasks.filter((t) => {
+          const taskDate = getTaskCashFlowDate(t);
+          return taskDate === dateStr;
+        });
 
-      runningTotal += dayVal;
+        // Wykres sumuje wyłącznie zlecenia opłacone
+        paidDayTasks = dayTasks.filter((t) => isTaskPaid(t));
+        dayVal = paidDayTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
+        runningTotal += dayVal;
+      }
 
       rawPoints.push({
+        day,
         dateStr,
         label,
+        weekdayShort,
         val: runningTotal,
         dailyVal: dayVal,
         tasks: paidDayTasks,
         isToday,
+        isFuture,
+        isWeekend,
       });
     }
 
@@ -268,12 +285,12 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
   // Add 15% margin above peak so the line has breathing room
   const maxVal = Math.ceil((rawMax * 1.15) / 500) * 500;
 
-  // SVG Chart Dimensions (Expanded for mobile scrolling & crisp zoom)
+  // SVG Chart Dimensions (Expanded for mobile scrolling & crisp zoom + weekday labels)
   const svgWidth = 880;
-  const svgHeight = 135;
+  const svgHeight = 148;
   const padX = 48;
   const padTop = 18;
-  const padBottom = 26;
+  const padBottom = 36;
   const plotW = svgWidth - padX * 2;
   const plotH = svgHeight - padTop - padBottom;
 
@@ -287,32 +304,35 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
     return { x, y, pt };
   });
 
-  const todayCoord = coords.find((c) => c.pt.isToday) || coords[coords.length - 1];
+  const activeCoords = coords.filter((c) => !c.pt.isFuture);
+  const todayCoord = coords.find((c) => c.pt.isToday) || activeCoords[activeCoords.length - 1] || coords[0];
 
   // Auto-center chart on today on mount & when zoom changes
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (chartScrollRef.current) {
+      if (chartScrollRef.current && todayCoord) {
         const container = chartScrollRef.current;
-        const targetLeft =
-          timelineData.length === 1
-            ? Math.max(0, (container.scrollWidth - container.clientWidth) / 2)
-            : container.scrollWidth;
+        const targetLeft = Math.max(
+          0,
+          (todayCoord.x / svgWidth) * container.scrollWidth - container.clientWidth / 2
+        );
         container.scrollTo({ left: targetLeft, behavior: 'smooth' });
       }
     }, 120);
     return () => clearTimeout(timer);
-  }, [chartZoom, timelineData.length]);
+  }, [chartZoom, curDate]);
 
-  // Construct SVG Path
-  const linePathD = coords
+  // Construct SVG Path (tylko do dzisiejszego dnia)
+  const linePathD = activeCoords
     .map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)},${c.y.toFixed(1)}`)
     .join(' ');
 
   const areaPathD =
-    linePathD +
-    ` L ${coords[coords.length - 1].x.toFixed(1)},${(padTop + plotH).toFixed(1)}` +
-    ` L ${coords[0].x.toFixed(1)},${(padTop + plotH).toFixed(1)} Z`;
+    activeCoords.length > 0
+      ? linePathD +
+        ` L ${activeCoords[activeCoords.length - 1].x.toFixed(1)},${baselineY.toFixed(1)}` +
+        ` L ${activeCoords[0].x.toFixed(1)},${baselineY.toFixed(1)} Z`
+      : '';
 
   const hoveredCoord = hoveredIndex !== null ? coords[hoveredIndex] : null;
 
@@ -479,12 +499,17 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
                   }}
                 >
                   <div className="text-[10px] text-[#9e8f82]">
-                    {hoveredCoord.pt.label}
+                    {hoveredCoord.pt.weekdayShort}, {hoveredCoord.pt.label}
                     {hoveredCoord.pt.isToday && ' • Dziś ✨'}
+                    {hoveredCoord.pt.isFuture && ' • Nadchodzący'}
                   </div>
-                  <div className="font-semibold text-[#f5ede4]">
-                    Suma: <span className="privacy-mask">{hoveredCoord.pt.val.toLocaleString('pl-PL')} zł</span>
-                  </div>
+                  {hoveredCoord.pt.isFuture ? (
+                    <div className="text-[11px] text-[#9e8f82]">Dzień przed nami</div>
+                  ) : (
+                    <div className="font-semibold text-[#f5ede4]">
+                      Suma: <span className="privacy-mask">{hoveredCoord.pt.val.toLocaleString('pl-PL')} zł</span>
+                    </div>
+                  )}
                   {hoveredCoord.pt.dailyVal > 0 && (
                     <div className="text-[10px] text-[#7ec29a] font-mono">
                       <span className="privacy-mask">+{hoveredCoord.pt.dailyVal.toLocaleString('pl-PL')} zł</span> w tym dniu
@@ -615,8 +640,8 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
                         onClick={() => setHoveredIndex(i)}
                       />
 
-                      {/* Hover dot indicator only (no static dots on peaks) */}
-                      {isHovered && (
+                      {/* Hover dot indicator only on active days (no static dots on peaks) */}
+                      {isHovered && !c.pt.isFuture && (
                         <circle
                           cx={c.x}
                           cy={c.y}
@@ -625,26 +650,52 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
                         />
                       )}
 
-                      {/* X-axis date labels */}
+                      {/* Subtle tick mark on X-axis */}
+                      <line
+                        x1={c.x}
+                        y1={baselineY}
+                        x2={c.x}
+                        y2={baselineY + (c.pt.isToday ? 5 : 3)}
+                        stroke={c.pt.isToday ? '#d99b5a' : '#382b20'}
+                        strokeWidth={c.pt.isToday ? 1.5 : 1}
+                      />
+
+                      {/* X-axis day number */}
                       <text
                         x={c.x}
-                        y={svgHeight - 6}
+                        y={baselineY + 14}
                         textAnchor="middle"
                         className={`text-[9px] font-mono transition-colors ${
                           isHovered
                             ? 'fill-[#f5ede4] font-bold'
                             : c.pt.isToday
-                            ? 'fill-[#d99b5a] font-semibold'
+                            ? 'fill-[#d99b5a] font-bold'
+                            : c.pt.isFuture
+                            ? 'fill-[#6b5d52]'
+                            : 'fill-[#9e8f82]'
+                        }`}
+                      >
+                        {c.pt.day}
+                      </text>
+
+                      {/* X-axis Polish weekday short name (Pn, Wt, Śr, Cz, Pt, So, Nd) */}
+                      <text
+                        x={c.x}
+                        y={baselineY + 26}
+                        textAnchor="middle"
+                        className={`text-[8.5px] font-mono transition-colors ${
+                          isHovered
+                            ? 'fill-[#f1c38e] font-semibold'
+                            : c.pt.isToday
+                            ? 'fill-[#f1c38e] font-semibold'
+                            : c.pt.isWeekend
+                            ? 'fill-[#7a5f4d]'
+                            : c.pt.isFuture
+                            ? 'fill-[#54483e]'
                             : 'fill-[#7a6b5e]'
                         }`}
                       >
-                        {c.pt.isToday
-                          ? `Dziś (${c.pt.label})`
-                          : chartZoom === '1x'
-                          ? i % 2 === 0 || i === 0
-                            ? c.pt.label
-                            : ''
-                          : c.pt.label}
+                        {c.pt.weekdayShort}
                       </text>
                     </g>
                   );
