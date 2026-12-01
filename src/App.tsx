@@ -33,7 +33,11 @@ import { RemindersScheduleView } from './components/RemindersScheduleView';
 import { MortgageView } from './components/MortgageView';
 import { UpcomingTasksWidget } from './components/UpcomingTasksWidget';
 import { AiTaskPulseOverlay } from './components/AiTaskPulseOverlay';
-import { triggerAiTaskAddedEffect } from './lib/effects';
+import {
+  triggerAiTaskAddedEffect,
+  triggerBusinessGoalFireworks,
+  BUSINESS_GOAL_TARGET,
+} from './lib/effects';
 import { getInitialPreviewsInfo } from './utils/initialPreviews';
 import { sendTaskReminderEmail, calculateReminderTimestamp } from './lib/email';
 import {
@@ -1076,6 +1080,26 @@ export function App() {
     syncTasksToCloud(updated);
   };
 
+  const checkBusinessGoalCelebration = (prevTasksList: Task[], nextTasksList: Task[]) => {
+    const sumPaid = (list: Task[]) =>
+      list
+        .filter((t) => t.category !== 'personal' && isTaskPaid(t))
+        .reduce((sum, t) => sum + (Number(t.price) || 0), 0);
+
+    const prevPaid = sumPaid(prevTasksList);
+    const nextPaid = sumPaid(nextTasksList);
+
+    if (prevPaid < BUSINESS_GOAL_TARGET && nextPaid >= BUSINESS_GOAL_TARGET) {
+      triggerBusinessGoalFireworks(nextPaid);
+      const surplus = nextPaid - BUSINESS_GOAL_TARGET;
+      setAutoReportNotice(
+        surplus > 0
+          ? `🎆 Cel biznesowy ${BUSINESS_GOAL_TARGET.toLocaleString('pl-PL')} zł rozbity! Zrealizowano ${nextPaid.toLocaleString('pl-PL')} zł (+${surplus.toLocaleString('pl-PL')} zł ponad cel)!`
+          : `🎆 Cel biznesowy ${BUSINESS_GOAL_TARGET.toLocaleString('pl-PL')} zł został osiągnięty! Gratulacje!`
+      );
+    }
+  };
+
   const handleTogglePaid = (id: string) => {
     const updated = tasks.map((t) => {
       if (t.id === id) {
@@ -1095,6 +1119,7 @@ export function App() {
       }
       return t;
     });
+    checkBusinessGoalCelebration(tasks, updated);
     setTasks(updated);
     syncTasksToCloud(updated);
   };
@@ -1183,6 +1208,7 @@ export function App() {
       };
       updated = [newTask, ...tasks];
     }
+    checkBusinessGoalCelebration(tasks, updated);
     setTasks(updated);
     syncTasksToCloud(updated);
   };

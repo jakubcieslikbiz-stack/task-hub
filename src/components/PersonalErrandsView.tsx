@@ -35,6 +35,7 @@ import {
   AlertCircle,
   X,
   Info,
+  Pencil,
   StickyNote as StickyIcon,
 } from 'lucide-react';
 
@@ -190,6 +191,9 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
 
   // Active info popover for fixed bills
   const [activeInfoBillId, setActiveInfoBillId] = useState<string | null>(null);
+
+  // Inline edit state for slim constant fixed-amount bills (Czynsz, Rata kredytu, Księgowość)
+  const [editingFixedBillId, setEditingFixedBillId] = useState<string | null>(null);
 
   // Filter personal errands tasks
   const personalTasks = tasks.filter((t) => t.category === 'personal');
@@ -564,43 +568,183 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
         </div>
       </div>
 
-      {/* THE 5 FIXED BILL BOXES GRID */}
-      <div>
-        <div className="flex items-center justify-between mb-3 px-1">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-[#9e8f82]">
-            Karty opłat comiesięcznych ({fixedBills.length})
-          </h2>
-          <span className="text-xs text-[#7a6b5e]">
-            Wpisz kwotę i zaznacz opłacenie za {POLISH_MONTH_NAMES[currentMonth]}
-          </span>
-        </div>
+      {/* FIXED BILLS SECTION: 1) SLIM CONSTANT BILLS ROW + 2) VARIABLE BILLS GRID */}
+      {(() => {
+        const FIXED_AMOUNT_ORDER = ['rent', 'mortgage_installment', 'accounting'];
+        const constantBills = fixedBills
+          .filter((b) => FIXED_AMOUNT_ORDER.includes(b.id) || (b.defaultAmount && b.defaultAmount > 0))
+          .sort((a, b) => {
+            const ia = FIXED_AMOUNT_ORDER.indexOf(a.id);
+            const ib = FIXED_AMOUNT_ORDER.indexOf(b.id);
+            return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+          });
+        const variableBills = fixedBills.filter((b) => !constantBills.some((cb) => cb.id === b.id));
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {fixedBills.map((bill) => {
-            const entry = currentMonthEntries[bill.id];
-            const isPaid = entry?.paid || false;
-            const amount = entry !== undefined && entry.amount !== undefined ? entry.amount : (bill.defaultAmount ?? '');
-            const statusInfo = getBillStatus(bill, entry, currentYear, currentMonth);
-            const accent = BILL_ACCENTS[bill.id] || {
-              color: '#d99b5a',
-              bg: 'rgba(217,155,90,0.12)',
-              border: 'rgba(217,155,90,0.35)',
-            };
-            const iconElement = BILL_ICONS[bill.iconName] || <FileText className="w-5 h-5" />;
+        return (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="text-sm font-semibold uppercase tracking-wider text-[#9e8f82]">
+                Karty opłat comiesięcznych ({fixedBills.length})
+              </h2>
+              <span className="text-xs text-[#7a6b5e]">
+                Stałe kwoty u góry • zmienne poniżej ({POLISH_MONTH_NAMES[currentMonth]})
+              </span>
+            </div>
 
-            return (
-              <div
-                key={bill.id}
-                className={`glass-panel p-5 rounded-3xl border transition-all duration-200 relative flex flex-col justify-between select-none ${
-                  isPaid
-                    ? 'border-[#7ec29a]/30 bg-[#161a16]/70 shadow-lg'
-                    : statusInfo.status === 'reminder_active'
-                    ? 'border-[#d99b5a]/50 bg-[#211812]/90 shadow-xl'
-                    : statusInfo.status === 'overdue'
-                    ? 'border-[#e07a68]/50 bg-[#251513]/90 shadow-xl'
-                    : 'border-[#382b20] hover:border-[#4d3a2b] bg-[#140f0c]/90 shadow-md'
-                }`}
-              >
+            {/* ROW 1: WĄSKIE, CZYSTE BOKSY DLA STAŁYCH KWOT (CZYNSZ, RATA KREDYTU, KSIĘGOWOŚĆ) */}
+            {constantBills.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {constantBills.map((bill) => {
+                  const entry = currentMonthEntries[bill.id];
+                  const isPaid = entry?.paid || false;
+                  const effectiveAmount = getEffectiveBillAmount(bill, entry);
+                  const inputAmount =
+                    entry !== undefined && entry.amount !== undefined
+                      ? entry.amount
+                      : bill.defaultAmount ?? '';
+                  const isEditing = editingFixedBillId === bill.id;
+                  const accent = BILL_ACCENTS[bill.id] || {
+                    color: '#d99b5a',
+                    bg: 'rgba(217,155,90,0.12)',
+                    border: 'rgba(217,155,90,0.35)',
+                  };
+                  const iconElement = BILL_ICONS[bill.iconName] || <FileText className="w-4 h-4" />;
+
+                  return (
+                    <div
+                      key={bill.id}
+                      className={`px-4 py-3.5 rounded-2xl border transition-all duration-200 select-none flex flex-col justify-between ${
+                        isPaid
+                          ? 'border-[#7ec29a]/40 bg-[#151c16]/85 shadow-md'
+                          : 'border-[#33271e] hover:border-[#4d3a2b] bg-[#16110d]/95 shadow-md'
+                      }`}
+                    >
+                      {/* Górny wiersz: Nazwa + małe ikony edycji i opłacenia */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div
+                            className="w-7 h-7 rounded-xl flex items-center justify-center flex-shrink-0 [&>svg]:w-3.5 [&>svg]:h-3.5"
+                            style={{
+                              backgroundColor: accent.bg,
+                              color: accent.color,
+                              border: `1px solid ${accent.border}`,
+                            }}
+                          >
+                            {iconElement}
+                          </div>
+                          <h3 className="text-sm font-medium text-[#e7dccf] truncate">
+                            {bill.title}
+                          </h3>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setEditingFixedBillId(isEditing ? null : bill.id)}
+                            title={isEditing ? 'Zakończ edycję kwoty' : 'Edytuj kwotę dla tego miesiąca'}
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all ${
+                              isEditing
+                                ? 'bg-[#d99b5a]/25 text-[#f1c38e] border border-[#d99b5a]/50'
+                                : 'text-[#8c7b6d] hover:text-[#f5ede4] hover:bg-[#251b14] border border-transparent hover:border-[#382b20]'
+                            }`}
+                          >
+                            {isEditing ? <Check className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePaid(bill.id)}
+                            title={isPaid ? 'Oznaczone jako opłacone (kliknij, aby cofnąć)' : 'Oznacz jako opłacone'}
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all active:scale-95 ${
+                              isPaid
+                                ? 'bg-[#7ec29a]/20 text-[#7ec29a] border border-[#7ec29a]/40'
+                                : 'text-[#7a6b5e] hover:text-[#7ec29a] hover:bg-[#1a241c] border border-[#2e231c]'
+                            }`}
+                          >
+                            {isPaid ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Dolny wiersz: Duża czytelna kwota lub kompaktowe pole edycji */}
+                      <div className="mt-2.5">
+                        {isEditing ? (
+                          <div className="relative flex items-center">
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              autoFocus
+                              placeholder="0.00"
+                              value={inputAmount}
+                              onChange={(e) => handleAmountChange(bill.id, e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === 'Escape') {
+                                  setEditingFixedBillId(null);
+                                }
+                              }}
+                              className="w-full bg-[#100c09] border border-[#d99b5a]/60 focus:border-[#d99b5a] rounded-xl px-3 py-1.5 text-base font-mono font-semibold text-[#f5ede4] outline-none pr-9 privacy-mask"
+                            />
+                            <span className="absolute right-3 text-xs text-[#9e8f82] font-mono pointer-events-none">
+                              zł
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="flex items-baseline justify-between gap-2">
+                            <div className="text-2xl font-light font-mono text-[#f5ede4] tracking-tight privacy-mask whitespace-nowrap">
+                              {effectiveAmount.toLocaleString('pl-PL', {
+                                minimumFractionDigits: effectiveAmount % 1 === 0 ? 0 : 2,
+                                maximumFractionDigits: 2,
+                              })}{' '}
+                              <span className="text-xs text-[#9e8f82] font-normal">zł</span>
+                            </div>
+                            <span
+                              className={`text-[10px] font-mono whitespace-nowrap ${
+                                isPaid ? 'text-[#7ec29a]' : 'text-[#7a6b5e]'
+                              }`}
+                            >
+                              {isPaid
+                                ? 'Opłacono ✓'
+                                : bill.dueDay === -1
+                                ? 'Automatycznie'
+                                : `Do ${bill.dueDay}.`}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* ROW 2: PEŁNE KARTY OPŁAT ZMIENNYCH (PRĄD, NADPŁATA KREDYTU, PODATKI I ZUS) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {variableBills.map((bill) => {
+                const entry = currentMonthEntries[bill.id];
+                const isPaid = entry?.paid || false;
+                const amount = entry !== undefined && entry.amount !== undefined ? entry.amount : (bill.defaultAmount ?? '');
+                const statusInfo = getBillStatus(bill, entry, currentYear, currentMonth);
+                const accent = BILL_ACCENTS[bill.id] || {
+                  color: '#d99b5a',
+                  bg: 'rgba(217,155,90,0.12)',
+                  border: 'rgba(217,155,90,0.35)',
+                };
+                const iconElement = BILL_ICONS[bill.iconName] || <FileText className="w-5 h-5" />;
+
+                return (
+                  <div
+                    key={bill.id}
+                    className={`glass-panel p-5 rounded-3xl border transition-all duration-200 relative flex flex-col justify-between select-none ${
+                      isPaid
+                        ? 'border-[#7ec29a]/30 bg-[#161a16]/70 shadow-lg'
+                        : statusInfo.status === 'reminder_active'
+                        ? 'border-[#d99b5a]/50 bg-[#211812]/90 shadow-xl'
+                        : statusInfo.status === 'overdue'
+                        ? 'border-[#e07a68]/50 bg-[#251513]/90 shadow-xl'
+                        : 'border-[#382b20] hover:border-[#4d3a2b] bg-[#140f0c]/90 shadow-md'
+                    }`}
+                  >
                 {/* Header: Icon, Title & Status Pill */}
                 <div>
                   <div className="flex items-start justify-between gap-3 mb-3">
@@ -789,8 +933,10 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
               </div>
             );
           })}
-        </div>
-      </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* SECTION 2: STICKY NOTES FOR PERSONAL ERRANDS */}
       <div className="pt-6 border-t border-[#2e231c]">

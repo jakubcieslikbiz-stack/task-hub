@@ -8,7 +8,6 @@ import {
   saveStoredMortgagePayments,
   getNextMortgagePaymentDate,
   calculateTotalOverpayment,
-  calculateOverpaymentInMonth,
   calculateRequiredOverpaymentForTargetDate,
   calculateOverpaymentPacing,
   calculateSingleOverpaymentImpact,
@@ -24,7 +23,6 @@ import {
   CheckCircle2,
   Settings,
   X,
-  Sparkles,
   ChevronDown,
   ChevronUp,
   TrendingUp,
@@ -171,9 +169,8 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
     return getNextMortgagePaymentDate();
   }, []);
 
-  // Aktualny miesiąc YYYY-MM
+  // Aktualny miesiąc
   const now = new Date();
-  const currentYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const nextMonthIndex = (now.getMonth() + 1) % 12;
   const nextMonthYear = now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear();
   const nextMonthShort = `${POLISH_MONTHS_SHORT[nextMonthIndex]} ${nextMonthYear}`;
@@ -193,11 +190,6 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
       originalTermMonths: config.loanTermMonths || 360,
     });
   }, [config, customTargetYear, customTargetMonth]);
-
-  // Statystyki wpłat z bieżącego miesiąca
-  const overpaymentThisMonth = useMemo(() => {
-    return calculateOverpaymentInMonth(payments, currentYm);
-  }, [payments, currentYm]);
 
   const totalOverpaid = useMemo(() => {
     return calculateTotalOverpayment(payments);
@@ -245,17 +237,6 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
 
   // Wymagana nadpłata miesięczna do trzymania się terminu
   const requiredMonthlyOverpayment = Math.round(sim.requiredMonthlyOverpayment);
-
-  // Analiza kolejnego miesiąca (uwzględnienie nadwyżki lub zaległości z tego miesiąca)
-  const currentMonthDiff = overpaymentThisMonth - requiredMonthlyOverpayment;
-  const hasSurplus = currentMonthDiff > 0;
-  const hasGap = currentMonthDiff < 0 && overpaymentThisMonth > 0;
-
-  // Zalecenia kwotowe na kolejny miesiąc:
-  const nextOverpaymentStandard = requiredMonthlyOverpayment;
-  const nextOverpaymentMin = hasSurplus ? Math.max(0, requiredMonthlyOverpayment - currentMonthDiff) : requiredMonthlyOverpayment + Math.abs(currentMonthDiff);
-  const nextTotalStandard = config.regularInstallment + nextOverpaymentStandard;
-  const nextTotalMin = config.regularInstallment + nextOverpaymentMin;
 
   // Szybki wybór terminu (np. 5, 7, 10, 15 lat)
   const handleSetQuickTerm = (years: number) => {
@@ -654,86 +635,9 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
         </div>
       </div>
 
-      {/* 3 KLUCZOWE KARTY: ODPOWIEDZI NA 3 GŁÓWNE PYTANIA UŻYTKOWNIKA */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* KARTA 1: ILE ŁĄCZNIE PRZELAĆ NA RATĘ + NADPŁATĘ */}
-        <div className="p-5 sm:p-6 rounded-3xl border border-[#d99b5a]/45 bg-gradient-to-b from-[#1c1610]/95 via-[#16120e]/95 to-[#120e0a]/95 shadow-xl flex flex-col space-y-4 relative overflow-hidden">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-mono uppercase tracking-wide text-[#d99b5a] flex items-center gap-1.5 font-semibold whitespace-nowrap min-w-0 truncate">
-              <Sparkles className="w-3.5 h-3.5 text-[#d99b5a] shrink-0" />
-              <span className="truncate">Łączny przelew ({nextMonthShort})</span>
-            </span>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#d99b5a]/20 text-[#f1c38e] font-mono border border-[#d99b5a]/30 whitespace-nowrap shrink-0">
-              Termin: {nextPaymentInfo.dateString}
-            </span>
-          </div>
-
-          <div className="flex-1 flex flex-col">
-            <span className="text-xs text-[#c4b5a5] block font-medium">
-              Łącznie na ratę + nadpłatę:
-            </span>
-            <div className="flex items-baseline gap-1.5 mt-1 whitespace-nowrap">
-              <span className="text-3xl sm:text-4xl font-light text-[#f1c38e] font-mono privacy-mask">
-                {nextTotalStandard.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </span>
-              <span className="text-sm text-[#d99b5a] font-mono font-medium">zł</span>
-            </div>
-
-            <div className="mt-3 p-3 rounded-2xl bg-[#140e0a] border border-[#2e231c] space-y-1.5 text-[11px] font-mono">
-              <div className="flex items-center justify-between gap-2 text-[#c4b5a5]">
-                <span className="whitespace-nowrap">1. Rata banku:</span>
-                <span className="text-[#f5ede4] privacy-mask whitespace-nowrap shrink-0">{config.regularInstallment.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</span>
-              </div>
-              <div className="flex items-center justify-between gap-2 text-[#7ec29a]">
-                <span className="whitespace-nowrap">2. Nadpłata kapitału:</span>
-                <span className="font-semibold privacy-mask whitespace-nowrap shrink-0">+{nextOverpaymentStandard.toLocaleString('pl-PL')} zł</span>
-              </div>
-              <div className="pt-2 border-t border-[#2e231c] flex items-center justify-between gap-2 font-semibold text-[#f1c38e]">
-                <span className="whitespace-nowrap">= Łącznie do przelania:</span>
-                <span className="privacy-mask whitespace-nowrap shrink-0">{nextTotalStandard.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</span>
-              </div>
-            </div>
-
-            {/* Informacja o zaliczce lub nadwyżce */}
-            {hasSurplus && (
-              <div className="mt-3 p-3 rounded-2xl bg-[#1e2a20] border border-[#7ec29a]/30 text-[11px] text-[#9ee2b9] space-y-1 font-mono">
-                <div className="font-medium whitespace-nowrap">+{currentMonthDiff.toLocaleString('pl-PL')} zł nadwyżki</div>
-                <div className="text-[#7ec29a] whitespace-nowrap">
-                  Możesz wpłacić: <strong className="text-[#f5ede4] font-semibold">{nextTotalMin.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</strong>
-                </div>
-              </div>
-            )}
-
-            {hasGap && (
-              <div className="mt-3 p-3 rounded-2xl bg-[#2a1c18] border border-[#e07a68]/30 text-[11px] text-[#f19b8c] space-y-1 font-mono">
-                <div className="font-medium whitespace-nowrap">Brakuje {Math.abs(currentMonthDiff).toLocaleString('pl-PL')} zł do celu</div>
-                <div className="text-[#e07a68] whitespace-nowrap">
-                  Możesz wpłacić: <strong className="text-[#f5ede4] font-semibold">{nextTotalMin.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</strong>
-                </div>
-              </div>
-            )}
-
-            {/* Wskazówka powrotu na tory ze średniej do bazy */}
-            {pacingStats.isBelowBase && (
-              <div className="mt-3 p-3 rounded-2xl bg-[#251814] border border-[#e07a68]/45 text-[11px] text-[#f19b8c] space-y-1.5">
-                <div className="flex items-center justify-between gap-2 font-mono font-medium">
-                  <span className="flex items-center gap-1 text-[#e07a68] whitespace-nowrap">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    <span>Powrót na tory ({nextMonthShort}):</span>
-                  </span>
-                  <span className="text-[#f5ede4] font-semibold privacy-mask whitespace-nowrap shrink-0">
-                    {pacingStats.catchUpTotalTransfer.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł
-                  </span>
-                </div>
-                <div className="text-[11px] text-[#c4b5a5] leading-relaxed">
-                  Dopłać <strong className="text-[#f87171] whitespace-nowrap">+{pacingStats.extraNeededNextMonth.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</strong> wyrównania (nadpłata <strong className="text-[#f5ede4] whitespace-nowrap">{pacingStats.catchUpOverpayment.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł</strong>), by średnia wróciła do bazy <span className="whitespace-nowrap">{baseTarget.toLocaleString('pl-PL')} zł/mc</span>.
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* KARTA 2: ILE ODSETEK OSZCZĘDZAM I ILE PŁACĘ */}
+      {/* 2 KLUCZOWE KARTY: BILANS ODSETEK & TEMPO STAŁEJ NADPŁATY */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {/* KARTA 1: ILE ODSETEK OSZCZĘDZAM I ILE PŁACĘ */}
         <div className="p-5 sm:p-6 rounded-3xl border border-[#d99b5a]/40 bg-gradient-to-b from-[#201812]/90 to-[#140e0a]/95 shadow-xl flex flex-col space-y-4">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-mono uppercase tracking-wide text-[#d99b5a] flex items-center gap-1.5 font-semibold whitespace-nowrap">
@@ -835,9 +739,9 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
               {/* Status porównania średniej z bazowym celem */}
               <div className="pt-0.5 shrink-0">
                 {pacingStats.isBelowBase ? (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-[#2a1714] text-[#f87171] border border-[#e07a68]/40 shadow-sm whitespace-nowrap">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-medium bg-[#2a1714] text-[#f87171] border border-[#e07a68]/40 shadow-sm whitespace-nowrap">
                     <AlertTriangle className="w-3 h-3 text-[#f87171] shrink-0" />
-                    <span>Poniżej (-{Math.abs(pacingStats.diffToBase).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł)</span>
+                    <span>Poniżej bazy (-{Math.abs(pacingStats.diffToBase).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł)</span>
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-[#162118] text-[#9ee2b9] border border-[#7ec29a]/40 shadow-sm whitespace-nowrap">
@@ -932,92 +836,6 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
             </div>
           </div>
         </div>
-      </div>
-
-      {/* SEKCJA ZWIJANA: PORÓWNANIE ZE STANDARDEM BANKOWYM (CZYTELNE, ZWIĘZŁE) */}
-      <div className="glass-panel rounded-3xl border border-[#2e231c] overflow-hidden">
-        <button
-          onClick={() => setShowComparison(!showComparison)}
-          className="w-full p-4 sm:p-5 flex items-center justify-between text-left hover:bg-[#1a1410]/50 transition-colors"
-        >
-          <div className="flex items-center gap-2.5">
-            <Percent className="w-4 h-4 text-[#d99b5a]" />
-            <div>
-              <h3 className="text-sm font-medium text-[#f5ede4]">
-                Porównanie: Standard banku (30 lat) vs Twój plan nadpłat ({sim.yearsRemaining} lat)
-              </h3>
-              <p className="text-xs text-[#9e8f82]">
-                Zobacz ile zyskujesz nadpłacając kredyt zamiast płacić samą ratę do 2055 roku
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 text-xs text-[#d99b5a]">
-            <span>{showComparison ? 'Zwiń' : 'Rozwiń'}</span>
-            {showComparison ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-          </div>
-        </button>
-
-        {showComparison && (
-          <div className="p-5 pt-0 border-t border-[#2e231c]/60 space-y-4 animate-in fade-in duration-200">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono pt-4">
-              {/* Kolumna 1: Umowa bankowa */}
-              <div className="p-4 rounded-2xl bg-[#140e0a] border border-[#2e231c] space-y-2.5">
-                <div className="flex items-center justify-between pb-2 border-b border-[#2e231c]">
-                  <span className="text-[10px] uppercase text-[#9e8f82]">Wariant 1: Bez nadpłat (umowa)</span>
-                  <span className="px-2 py-0.5 rounded text-[10px] bg-[#2e231c] text-[#9e8f82]">Standard</span>
-                </div>
-                <div className="flex justify-between text-[#c4b5a5]">
-                  <span>Czas trwania:</span>
-                  <span className="text-[#f5ede4]">30 lat (do listopada 2055)</span>
-                </div>
-                <div className="flex justify-between text-[#c4b5a5]">
-                  <span>Miesięczny przelew:</span>
-                  <span className="text-[#f5ede4] privacy-mask">{config.regularInstallment.toLocaleString('pl-PL')} zł</span>
-                </div>
-                <div className="flex justify-between text-[#c4b5a5]">
-                  <span>Łączne odsetki dla banku:</span>
-                  <strong className="text-[#e07a68] privacy-mask">~{sim.baselineTotalInterest.toLocaleString('pl-PL')} zł</strong>
-                </div>
-                <div className="flex justify-between text-[#c4b5a5]">
-                  <span>Całkowity koszt kredytu:</span>
-                  <span className="text-[#e07a68] privacy-mask">~{(config.originalAmount + sim.baselineTotalInterest).toLocaleString('pl-PL')} zł</span>
-                </div>
-                <div className="flex justify-between text-[#c4b5a5]">
-                  <span>Zaoszczędzone odsetki:</span>
-                  <span className="text-[#9e8f82]">0 zł</span>
-                </div>
-              </div>
-
-              {/* Kolumna 2: Twój plan nadpłat */}
-              <div className="p-4 rounded-2xl bg-[#162118]/80 border border-[#7ec29a]/30 space-y-2.5">
-                <div className="flex items-center justify-between pb-2 border-b border-[#7ec29a]/20">
-                  <span className="text-[10px] uppercase text-[#7ec29a] font-semibold">Wariant 2: Twój plan nadpłat</span>
-                  <span className="px-2 py-0.5 rounded text-[10px] bg-[#7ec29a]/20 text-[#9ee2b9]">Aktywny</span>
-                </div>
-                <div className="flex justify-between text-[#c4b5a5]">
-                  <span>Czas trwania:</span>
-                  <strong className="text-[#7ec29a]">{sim.yearsRemaining} l. {sim.monthsRemainder} m. (do {sim.payoffDateFormatted})</strong>
-                </div>
-                <div className="flex justify-between text-[#c4b5a5]">
-                  <span>Miesięczny przelew:</span>
-                  <span className="text-[#f5ede4] privacy-mask">~{(config.regularInstallment + requiredMonthlyOverpayment).toLocaleString('pl-PL')} zł</span>
-                </div>
-                <div className="flex justify-between text-[#c4b5a5]">
-                  <span>Łączne odsetki dla banku:</span>
-                  <strong className="text-[#7ec29a] privacy-mask">~{sim.totalInterestOverall.toLocaleString('pl-PL')} zł</strong>
-                </div>
-                <div className="flex justify-between text-[#c4b5a5]">
-                  <span>Całkowity koszt kredytu:</span>
-                  <strong className="text-[#7ec29a] privacy-mask">~{sim.totalLoanCost.toLocaleString('pl-PL')} zł</strong>
-                </div>
-                <div className="flex justify-between text-[#c4b5a5] pt-1 border-t border-[#7ec29a]/20">
-                  <span className="text-[#7ec29a] font-semibold">Zaoszczędzone odsetki w kieszeni:</span>
-                  <strong className="text-[#7ec29a] font-semibold text-sm privacy-mask">~{sim.totalInterestSaved.toLocaleString('pl-PL')} zł</strong>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* SEKCJA: HISTORIA OPERACJI PEKAO (CZYSTA, PRZEJRZYSTA) */}
@@ -1149,6 +967,92 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
                 </tbody>
               </table>
             )}
+          </div>
+        )}
+      </div>
+
+      {/* SEKCJA ZWIJANA NA SAMYM DOLE: PORÓWNANIE ZE STANDARDEM BANKOWYM */}
+      <div className="glass-panel rounded-3xl border border-[#2e231c] overflow-hidden">
+        <button
+          onClick={() => setShowComparison(!showComparison)}
+          className="w-full p-4 sm:p-5 flex items-center justify-between text-left hover:bg-[#1a1410]/50 transition-colors"
+        >
+          <div className="flex items-center gap-2.5">
+            <Percent className="w-4 h-4 text-[#d99b5a]" />
+            <div>
+              <h3 className="text-sm font-medium text-[#f5ede4]">
+                Porównanie: Standard banku (30 lat) vs Twój plan nadpłat ({sim.yearsRemaining} lat)
+              </h3>
+              <p className="text-xs text-[#9e8f82]">
+                Zobacz ile zyskujesz nadpłacając kredyt zamiast płacić samą ratę do 2055 roku
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-[#d99b5a]">
+            <span>{showComparison ? 'Zwiń' : 'Rozwiń'}</span>
+            {showComparison ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </div>
+        </button>
+
+        {showComparison && (
+          <div className="p-5 pt-0 border-t border-[#2e231c]/60 space-y-4 animate-in fade-in duration-200">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono pt-4">
+              {/* Kolumna 1: Umowa bankowa */}
+              <div className="p-4 rounded-2xl bg-[#140e0a] border border-[#2e231c] space-y-2.5">
+                <div className="flex items-center justify-between pb-2 border-b border-[#2e231c]">
+                  <span className="text-[10px] uppercase text-[#9e8f82]">Wariant 1: Bez nadpłat (umowa)</span>
+                  <span className="px-2 py-0.5 rounded text-[10px] bg-[#2e231c] text-[#9e8f82]">Standard</span>
+                </div>
+                <div className="flex justify-between text-[#c4b5a5]">
+                  <span>Czas trwania:</span>
+                  <span className="text-[#f5ede4]">30 lat (do listopada 2055)</span>
+                </div>
+                <div className="flex justify-between text-[#c4b5a5]">
+                  <span>Miesięczny przelew:</span>
+                  <span className="text-[#f5ede4] privacy-mask">{config.regularInstallment.toLocaleString('pl-PL')} zł</span>
+                </div>
+                <div className="flex justify-between text-[#c4b5a5]">
+                  <span>Łączne odsetki dla banku:</span>
+                  <strong className="text-[#e07a68] privacy-mask">~{sim.baselineTotalInterest.toLocaleString('pl-PL')} zł</strong>
+                </div>
+                <div className="flex justify-between text-[#c4b5a5]">
+                  <span>Całkowity koszt kredytu:</span>
+                  <span className="text-[#e07a68] privacy-mask">~{(config.originalAmount + sim.baselineTotalInterest).toLocaleString('pl-PL')} zł</span>
+                </div>
+                <div className="flex justify-between text-[#c4b5a5]">
+                  <span>Zaoszczędzone odsetki:</span>
+                  <span className="text-[#9e8f82]">0 zł</span>
+                </div>
+              </div>
+
+              {/* Kolumna 2: Twój plan nadpłat */}
+              <div className="p-4 rounded-2xl bg-[#162118]/80 border border-[#7ec29a]/30 space-y-2.5">
+                <div className="flex items-center justify-between pb-2 border-b border-[#7ec29a]/20">
+                  <span className="text-[10px] uppercase text-[#7ec29a] font-semibold">Wariant 2: Twój plan nadpłat</span>
+                  <span className="px-2 py-0.5 rounded text-[10px] bg-[#7ec29a]/20 text-[#9ee2b9]">Aktywny</span>
+                </div>
+                <div className="flex justify-between text-[#c4b5a5]">
+                  <span>Czas trwania:</span>
+                  <strong className="text-[#7ec29a]">{sim.yearsRemaining} l. {sim.monthsRemainder} m. (do {sim.payoffDateFormatted})</strong>
+                </div>
+                <div className="flex justify-between text-[#c4b5a5]">
+                  <span>Miesięczny przelew:</span>
+                  <span className="text-[#f5ede4] privacy-mask">~{(config.regularInstallment + requiredMonthlyOverpayment).toLocaleString('pl-PL')} zł</span>
+                </div>
+                <div className="flex justify-between text-[#c4b5a5]">
+                  <span>Łączne odsetki dla banku:</span>
+                  <strong className="text-[#7ec29a] privacy-mask">~{sim.totalInterestOverall.toLocaleString('pl-PL')} zł</strong>
+                </div>
+                <div className="flex justify-between text-[#c4b5a5]">
+                  <span>Całkowity koszt kredytu:</span>
+                  <strong className="text-[#7ec29a] privacy-mask">~{sim.totalLoanCost.toLocaleString('pl-PL')} zł</strong>
+                </div>
+                <div className="flex justify-between text-[#c4b5a5] pt-1 border-t border-[#7ec29a]/20">
+                  <span className="text-[#7ec29a] font-semibold">Zaoszczędzone odsetki w kieszeni:</span>
+                  <strong className="text-[#7ec29a] font-semibold text-sm privacy-mask">~{sim.totalInterestSaved.toLocaleString('pl-PL')} zł</strong>
+                </div>
+              </div>
+            </div>
           </div>
         )}
       </div>
