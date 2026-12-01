@@ -40,6 +40,18 @@ export const DEFAULT_FIXED_BILLS: FixedBillItem[] = [
     notes: 'Faktura za biuro rachunkowe JC Studio (stała kwota 343,17 zł)',
   },
   {
+    id: 'mortgage_installment',
+    title: 'Rata kredytu',
+    dueDayDescription: 'Ostatni dzień roboczy każdego miesiąca',
+    reminderDayDescription: 'Pobierana automatycznie (Bank Pekao)',
+    dueDay: -1, // ostatni dzień miesiąca
+    reminderDay: -1, // ostatni dzień miesiąca
+    category: 'finance',
+    iconName: 'Landmark',
+    defaultAmount: 3759.64,
+    notes: 'Stała rata kredytu hipotecznego Pekao (3 759,64 zł)',
+  },
+  {
     id: 'mortgage_overpayment',
     title: 'Dyspozycja nadpłaty kredytu',
     dueDayDescription: 'W ostatni dzień każdego miesiąca',
@@ -156,7 +168,7 @@ export function getBillStatus(
  * jeśli w localStorage lub chmurze brakowało pola defaultAmount.
  */
 export function normalizeFixedBills(bills: FixedBillItem[]): FixedBillItem[] {
-  return bills.map((bill) => {
+  const normalized = bills.map((bill) => {
     const def = DEFAULT_FIXED_BILLS.find((d) => d.id === bill.id);
     if (def?.defaultAmount && bill.defaultAmount === undefined) {
       return {
@@ -167,6 +179,19 @@ export function normalizeFixedBills(bills: FixedBillItem[]): FixedBillItem[] {
     }
     return bill;
   });
+
+  // Upewnij się, że karta "Rata kredytu" istnieje również u użytkowników ze starszą listą w pamięci/chmurze
+  const installmentDef = DEFAULT_FIXED_BILLS.find((d) => d.id === 'mortgage_installment');
+  if (installmentDef && !normalized.some((b) => b.id === 'mortgage_installment')) {
+    const overpaymentIdx = normalized.findIndex((b) => b.id === 'mortgage_overpayment');
+    if (overpaymentIdx >= 0) {
+      normalized.splice(overpaymentIdx, 0, installmentDef);
+    } else {
+      normalized.push(installmentDef);
+    }
+  }
+
+  return normalized;
 }
 
 /**

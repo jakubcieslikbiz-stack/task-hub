@@ -445,6 +445,11 @@ export function App() {
           return;
         }
 
+        // Rata kredytu jest pobierana automatycznie przez Bank Pekao (i wspomniana w mailu nadpłaty) – nie dublujemy maila
+        if (bill.id === 'mortgage_installment') {
+          return;
+        }
+
         // Standardowe opłaty stałe (Czynsz, Prąd, Księgowość, ZUS/Podatki)
         const entry = curEntries[bill.id];
         if (entry?.paid) return;

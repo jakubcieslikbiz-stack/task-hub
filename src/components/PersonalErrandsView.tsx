@@ -81,6 +81,7 @@ const BILL_ACCENTS: Record<string, { color: string; bg: string; border: string }
   rent: { color: '#d99b5a', bg: 'rgba(217, 155, 90, 0.12)', border: 'rgba(217, 155, 90, 0.35)' },
   electricity: { color: '#e8b84d', bg: 'rgba(232, 184, 77, 0.12)', border: 'rgba(232, 184, 77, 0.35)' },
   accounting: { color: '#7ec29a', bg: 'rgba(126, 194, 154, 0.12)', border: 'rgba(126, 194, 154, 0.35)' },
+  mortgage_installment: { color: '#e07a68', bg: 'rgba(224, 122, 104, 0.12)', border: 'rgba(224, 122, 104, 0.35)' },
   mortgage_overpayment: { color: '#b49be2', bg: 'rgba(180, 155, 226, 0.12)', border: 'rgba(180, 155, 226, 0.35)' },
   taxes_zus: { color: '#6ba4cd', bg: 'rgba(107, 164, 205, 0.12)', border: 'rgba(107, 164, 205, 0.35)' },
 };
