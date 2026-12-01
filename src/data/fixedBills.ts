@@ -13,7 +13,8 @@ export const DEFAULT_FIXED_BILLS: FixedBillItem[] = [
     reminderDay: 8,
     category: 'home',
     iconName: 'Home',
-    notes: 'Opłata za mieszkanie / lokal',
+    defaultAmount: 750,
+    notes: 'Opłata za mieszkanie / lokal (stała kwota 750 zł)',
   },
   {
     id: 'electricity',
