@@ -4,9 +4,6 @@ import { DEFAULT_FIXED_BILLS, calculateMonthlyBillsSummary } from '../data/fixed
 import { useAnimatedCounter } from '../hooks/useAnimatedCounter';
 import {
   Clock,
-  DollarSign,
-  Wallet,
-  Settings2,
   Layers,
   ZoomIn,
   MoveHorizontal,
@@ -169,18 +166,14 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
   const totalCosts = monthlyBillsTotal > 0 ? monthlyBillsTotal : fallbackCosts;
   const netProfit = Math.round((paidValue - totalCosts) * 100) / 100;
 
-  // Animated number counters for the 4 KPI boxes (rolling up on mount & filter switch)
+  // Animated number counters for KPI boxes (rolling up on mount & filter switch)
   const animInProgressValue = useAnimatedCounter(inProgressValue, 1100);
   const animInProgressCount = useAnimatedCounter(inProgressTasks.length, 800);
 
   const animDoneValue = useAnimatedCounter(doneValue, 1100);
   const animDoneCount = useAnimatedCounter(doneTasks.length, 800);
 
-  const animPaidValue = useAnimatedCounter(paidValue, 1100);
   const animPaidCount = useAnimatedCounter(paidTasks.length, 800);
-
-  const animNetProfit = useAnimatedCounter(netProfit, 1100);
-  const animTotalCount = useAnimatedCounter(currentMonthTasks.length, 800);
 
   // Animated chart rise effect ("wykres się podnosi")
   const [chartRise, setChartRise] = useState(0);
@@ -393,10 +386,23 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
 
         {/* 3 Main Numbers Breakdown */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
-          <div className="p-3.5 rounded-2xl bg-[#140f0c] border border-[#2e231c]">
-            <div className="text-[11px] font-mono text-[#9e8f82] flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#f5ede4]" />
-              Przychód zrealizowany (Opłacone)
+          <div
+            onClick={() => onFilterChange(statusFilter === 'paid' ? 'all' : 'paid')}
+            className={`p-3.5 rounded-2xl bg-[#140f0c] border transition-all cursor-pointer group ${
+              statusFilter === 'paid'
+                ? 'border-[#f5ede4]/60 ring-1 ring-[#f5ede4]/20'
+                : 'border-[#2e231c] hover:border-[#3d2c20]'
+            }`}
+            title="Kliknij, aby przefiltrować opłacone zlecenia"
+          >
+            <div className="text-[11px] font-mono text-[#9e8f82] flex items-center justify-between">
+              <span className="flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#f5ede4]" />
+                Przychód zrealizowany
+              </span>
+              <span className="text-[10px] text-[#7a6b5e] group-hover:text-[#f5ede4] transition-colors">
+                {animPaidCount} opł. →
+              </span>
             </div>
             <div className="text-2xl sm:text-3xl font-light text-[#f5ede4] tracking-tight mt-1 font-mono privacy-mask">
               {paidValue.toLocaleString('pl-PL')} zł
@@ -404,37 +410,42 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
           </div>
 
           <div
-            onClick={onOpenPersonalView}
-            className={`p-3.5 rounded-2xl bg-[#140f0c] border border-[#2e231c] transition-all ${
-              onOpenPersonalView ? 'hover:border-[#3d2c20] cursor-pointer group' : ''
-            }`}
-            title="Koszty stałe wyliczane na podstawie kwot wpisanych w Moich Sprawach (Czynsz, Prąd, ZUS, itp.). Kliknij, aby przejść do edycji."
+            onClick={onOpenPersonalView || (() => setShowCostSettings(true))}
+            className="p-3.5 rounded-2xl bg-[#140f0c] border border-[#2e231c] hover:border-[#3d2c20] transition-all cursor-pointer group"
+            title="Koszty stałe z Moich Spraw. Kliknij, aby edytować."
           >
             <div className="text-[11px] font-mono text-[#9e8f82] flex items-center justify-between">
               <span className="flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#e07a68]" />
-                Koszty stałe (Stałe opłaty)
+                Koszty stałe
               </span>
-              {onOpenPersonalView && (
-                <span className="text-[10px] text-[#7a6b5e] group-hover:text-[#d99b5a] transition-colors">
-                  Moje Sprawy →
-                </span>
-              )}
+              <span className="text-[10px] text-[#7a6b5e] group-hover:text-[#d99b5a] transition-colors">
+                Moje Sprawy →
+              </span>
             </div>
             <div className="text-2xl sm:text-3xl font-light text-[#e07a68] tracking-tight mt-1 font-mono privacy-mask">
               {totalCosts.toLocaleString('pl-PL')} zł
             </div>
             <div className="text-[10px] text-[#7a6b5e] font-mono mt-0.5">
               {monthlyBillsTotal > 0
-                ? `Wpisano ${filledBillsCount} ${filledBillsCount === 1 ? 'opłatę' : filledBillsCount < 5 ? 'opłaty' : 'opłat'} w Moich Sprawach`
-                : 'Uzupełnij kwoty w Moich Sprawach'}
+                ? `${filledBillsCount} ${filledBillsCount === 1 ? 'opłata' : filledBillsCount < 5 ? 'opłaty' : 'opłat'} w tym miesiącu`
+                : 'Uzupełnij w Moich Sprawach'}
             </div>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-[#140f0c] border border-[#2e231c]">
-            <div className="text-[11px] font-mono text-[#9e8f82] flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#7ec29a]" />
-              Zysk netto (Na czysto)
+          <div
+            onClick={onOpenFinancesView}
+            className="p-3.5 rounded-2xl bg-[#140f0c] border border-[#2e231c] hover:border-[#3d2c20] transition-all cursor-pointer group"
+            title="Kliknij, aby otworzyć pełny panel finansów"
+          >
+            <div className="text-[11px] font-mono text-[#9e8f82] flex items-center justify-between">
+              <span className="flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#7ec29a]" />
+                Zysk netto (Na czysto)
+              </span>
+              <span className="text-[10px] text-[#7a6b5e] group-hover:text-[#7ec29a] transition-colors">
+                Finanse →
+              </span>
             </div>
             <div className="text-2xl sm:text-3xl font-semibold text-[#7ec29a] tracking-tight mt-1 font-mono privacy-mask">
               {netProfit >= 0 ? `+${netProfit.toLocaleString('pl-PL')}` : netProfit.toLocaleString('pl-PL')} zł
@@ -739,57 +750,29 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
           </div>
         </div>
 
-        {/* Card Footer */}
-        <div className="pt-3 border-t border-[#2e231c] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#9e8f82]">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-[#7ec29a]" />
-            <span>
-              {monthlyBillsTotal > 0 ? (
-                <>
-                  Koszty stałe z Moich Spraw:{' '}
-                  <strong className="text-[#f5ede4] font-mono privacy-mask">{totalCosts.toLocaleString('pl-PL')} zł</strong>{' '}
-                  ({filledBillsCount} pozycji)
-                </>
-              ) : (
-                <>
-                  Domyślne koszty stałe:{' '}
-                  <strong className="text-[#f5ede4] font-mono privacy-mask">{totalCosts.toLocaleString('pl-PL')} zł</strong>{' '}
-                  (ZUS + Podatek)
-                </>
-              )}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {onCloseMonth && (
-              <button
-                onClick={onCloseMonth}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#d99b5a]/15 hover:bg-[#d99b5a]/25 text-[#f1c38e] border border-[#d99b5a]/40 text-[11px] font-semibold transition-all active:scale-95"
-                title="Zakończ miesiąc: czyści gotowe i opłacone zlecenia, przenosi w toku na nowy miesiąc i generuje oficjalny raport"
-              >
-                <Flag className="w-3.5 h-3.5 text-[#d99b5a]" />
-                <span>Zakończ miesiąc</span>
-              </button>
-            )}
+        {/* Card Footer (czyste akcje bez powielania kosztów stałych) */}
+        <div className="pt-3 border-t border-[#2e231c] flex items-center justify-end gap-3 text-xs text-[#9e8f82]">
+          {onCloseMonth && (
             <button
-              onClick={onOpenPersonalView || (() => setShowCostSettings(true))}
-              className="text-[#d99b5a] hover:text-[#f1c38e] flex items-center gap-1 text-[11px] font-medium transition-colors"
+              onClick={onCloseMonth}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#d99b5a]/15 hover:bg-[#d99b5a]/25 text-[#f1c38e] border border-[#d99b5a]/40 text-[11px] font-semibold transition-all active:scale-95"
+              title="Zakończ miesiąc: czyści gotowe i opłacone zlecenia, przenosi w toku na nowy miesiąc i generuje oficjalny raport"
             >
-              <Settings2 className="w-3.5 h-3.5" />
-              <span>Edytuj stałe opłaty</span>
+              <Flag className="w-3.5 h-3.5 text-[#d99b5a]" />
+              <span>Zakończ miesiąc</span>
             </button>
-            <button
-              onClick={onOpenFinancesView}
-              className="text-[#f5ede4] hover:text-white flex items-center gap-1 text-[11px] font-medium transition-colors"
-            >
-              <span>Pełny panel finansów →</span>
-            </button>
-          </div>
+          )}
+          <button
+            onClick={onOpenFinancesView}
+            className="text-[#f5ede4] hover:text-white flex items-center gap-1 text-[11px] font-medium transition-colors"
+          >
+            <span>Pełny panel finansów →</span>
+          </button>
         </div>
       </div>
 
-      {/* 4 Interactive Order Status & Profit Boxes below */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* 2 Unikalne boksy statusu realizacji zleceń (bez powielania Opłaconych i Zysku netto z góry) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {/* Box 1: W toku */}
         <div
           onClick={() => onFilterChange(statusFilter === 'in_progress' ? 'all' : 'in_progress')}
@@ -813,7 +796,7 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
           </div>
           <div className="mt-1 text-[11px] text-[#9e8f82] flex items-center justify-between">
             <span title={carriedOverCount > 0 ? `${carriedOverCount} ${carriedOverCount === 1 ? 'zlecenie' : 'zlecenia'} (${carriedOverValue.toLocaleString('pl-PL')} zł) przeszło automatycznie z poprz. miesiąca` : undefined}>
-              {carriedOverCount > 0 ? `w tym ${carriedOverCount} z poprz. m-ca` : 'W trakcie renderów'}
+              {carriedOverCount > 0 ? `w tym ${carriedOverCount} z poprz. m-ca` : 'W trakcie realizacji'}
             </span>
             <span className="text-[10px] text-[#d99b5a] group-hover:underline transition-all">filtruj →</span>
           </div>
@@ -843,62 +826,6 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
           <div className="mt-1 text-[11px] text-[#9e8f82] flex items-center justify-between">
             <span>Czeka na rozliczenie</span>
             <span className="text-[10px] text-[#7ec29a] group-hover:underline transition-all">filtruj →</span>
-          </div>
-        </div>
-
-        {/* Box 3: Opłacone */}
-        <div
-          onClick={() => onFilterChange(statusFilter === 'paid' ? 'all' : 'paid')}
-          className={`cursor-pointer rounded-2xl p-4 transition-all duration-200 hover:-translate-y-1 active:scale-[0.98] border shadow-lg relative group stagger-3 ${
-            statusFilter === 'paid'
-              ? 'bg-[#2a1e16] border-[#f5ede4]/60 shadow-black/30 ring-1 ring-[#f5ede4]/30'
-              : 'glass-panel hover:border-[#3d2f24] hover:shadow-xl'
-          }`}
-        >
-          <div className="flex items-center justify-between text-xs text-[#f5ede4] font-medium mb-1">
-            <span className="flex items-center gap-1.5 truncate">
-              <DollarSign className="w-3.5 h-3.5 shrink-0 transition-transform group-hover:rotate-12 duration-200" />
-              Opłacone
-            </span>
-            <span className="shrink-0 text-xs font-mono font-semibold px-2 py-0.5 rounded-full bg-[#f5ede4]/15 text-[#f5ede4] border border-[#f5ede4]/30 transition-transform group-hover:scale-105">
-              {animPaidCount}
-            </span>
-          </div>
-          <div className="text-xl sm:text-2xl font-light text-[#f5ede4] tracking-tight font-mono privacy-mask">
-            {animPaidValue.toLocaleString('pl-PL')} zł
-          </div>
-          <div className="mt-1 text-[11px] text-[#9e8f82] flex items-center justify-between">
-            <span>Rzeczywisty przychód</span>
-            <span className="text-[10px] text-[#f5ede4] group-hover:underline transition-all">filtruj →</span>
-          </div>
-        </div>
-
-        {/* Box 4: Na czysto */}
-        <div
-          onClick={onOpenFinancesView}
-          className="cursor-pointer glass-panel hover:border-[#3d2f24] hover:shadow-xl rounded-2xl p-4 transition-all duration-200 hover:-translate-y-1 active:scale-[0.98] border shadow-lg relative group flex flex-col justify-between stagger-4"
-        >
-          <div className="flex items-center justify-between text-xs font-medium mb-1">
-            <span className={`flex items-center gap-1.5 truncate ${netProfit >= 0 ? 'text-[#7ec29a]' : 'text-[#e07a68]'}`}>
-              <Wallet className="w-3.5 h-3.5 shrink-0 transition-transform group-hover:rotate-12 duration-200" />
-              Zysk netto
-            </span>
-            <span className="shrink-0 text-xs font-mono font-semibold px-2 py-0.5 rounded-full bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/30" title="Łącznie zleceń w miesiącu">
-              {animTotalCount}
-            </span>
-          </div>
-
-          <div
-            className={`text-xl sm:text-2xl font-semibold tracking-tight font-mono privacy-mask ${
-              netProfit >= 0 ? 'text-[#7ec29a]' : 'text-[#e07a68]'
-            }`}
-          >
-            {animNetProfit.toLocaleString('pl-PL')} zł
-          </div>
-
-          <div className="mt-1 text-[11px] text-[#9e8f82] flex items-center justify-between">
-            <span>Koszty: <strong className="privacy-mask">{totalCosts} zł</strong></span>
-            <span className="text-[10px] text-[#d99b5a] group-hover:underline">panel →</span>
           </div>
         </div>
       </div>

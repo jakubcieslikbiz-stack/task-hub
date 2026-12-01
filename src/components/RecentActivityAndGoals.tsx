@@ -95,15 +95,7 @@ export const RecentActivityAndGoals: React.FC<RecentActivityAndGoalsProps> = ({
               )}
             </div>
           </div>
-          <div className="flex items-center gap-4">
-            <div className="text-right">
-              <span className="text-[10px] font-mono uppercase text-[#7a6b5e] block">
-                Cel miesięczny
-              </span>
-              <span className="text-sm font-medium text-[#7ec29a] font-mono privacy-mask">
-                {animQ4Progress}% realizacji
-              </span>
-            </div>
+          <div className="flex items-center gap-3">
             {onNavigateToFinances && (
               <button
                 onClick={onNavigateToFinances}
@@ -130,7 +122,7 @@ export const RecentActivityAndGoals: React.FC<RecentActivityAndGoalsProps> = ({
               Przychód miesięczny (opłacone zlecenia)
             </span>
             <span className={`font-mono font-medium text-sm privacy-mask ${isGoalReached ? 'text-[#7ec29a]' : 'text-[#d99b5a]'}`}>
-              {animQ4Progress}%
+              {animQ4Progress}% realizacji
             </span>
           </div>
 
