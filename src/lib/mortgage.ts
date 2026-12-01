@@ -378,11 +378,42 @@ export function calculateTotalOverpayment(payments: MortgagePaymentRecord[]): nu
 }
 
 /**
- * Sprawdza ile nadpłacono w danym miesiącu (np. '2026-11')
+ * Wyznacza miesiąc rozliczeniowy (YYYY-MM) dla nadpłaty kredytu.
+ * Ponieważ dyspozycja składana pod koniec miesiąca jest pobierana przez Pekao
+ * na początku kolejnego miesiąca (dni 1–5), nadpłaty z dni 1–5 automatycznie
+ * wpadają w koszty i statystyki POPRZEDNIEGO miesiąca (np. 2026-12-01 -> 2026-11).
+ */
+export function getOverpaymentBillingMonth(dateStr: string): string {
+  if (!dateStr || dateStr.length < 7) return dateStr;
+  const parts = dateStr.split('-');
+  if (parts.length < 3) return dateStr.slice(0, 7);
+
+  const year = parseInt(parts[0], 10);
+  const month = parseInt(parts[1], 10); // 1-12
+  const day = parseInt(parts[2], 10);
+
+  if (isNaN(year) || isNaN(month) || isNaN(day)) return dateStr.slice(0, 7);
+
+  if (day >= 1 && day <= 5) {
+    let prevYear = year;
+    let prevMonth = month - 1;
+    if (prevMonth < 1) {
+      prevMonth = 12;
+      prevYear -= 1;
+    }
+    return `${prevYear}-${String(prevMonth).padStart(2, '0')}`;
+  }
+
+  return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+/**
+ * Sprawdza ile nadpłacono w danym miesiącu rozliczeniowym (np. '2026-11').
+ * Uwzględnia zasadę, że nadpłaty z początku miesiąca (dni 1–5) dotyczą miesiąca poprzedniego.
  */
 export function calculateOverpaymentInMonth(payments: MortgagePaymentRecord[], yearMonthPrefix: string): number {
   return payments
-    .filter((p) => p.date.startsWith(yearMonthPrefix))
+    .filter((p) => (p.overpayment || 0) > 0 && getOverpaymentBillingMonth(p.date) === yearMonthPrefix)
     .reduce((acc, p) => acc + (p.overpayment || 0), 0);
 }
 

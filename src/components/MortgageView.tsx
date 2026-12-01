@@ -12,6 +12,7 @@ import {
   calculateRequiredOverpaymentForTargetDate,
   calculateOverpaymentPacing,
   calculateSingleOverpaymentImpact,
+  getOverpaymentBillingMonth,
 } from '../lib/mortgage';
 import confetti from 'canvas-confetti';
 import { sendTaskReminderEmail } from '../lib/email';
@@ -332,10 +333,16 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
     saveStoredMortgagePayments(updatedPayments);
 
     // Automatyczna dwukierunkowa synchronizacja: Kredyt -> Moje Sprawy
+    // Nadpłaty z początku miesiąca (dni 1–5) przypisywane są do poprzedniego miesiąca rozliczeniowego
+    let billingMonthLabel = '';
     if (overpaymentNum > 0) {
-      const ym = paymentDate.slice(0, 7);
+      const ym = getOverpaymentBillingMonth(paymentDate);
+      const [bmY, bmM] = ym.split('-').map(Number);
+      if (bmY && bmM) {
+        billingMonthLabel = `${POLISH_MONTHS[bmM - 1]} ${bmY}`;
+      }
       const totalMonthOver = updatedPayments
-        .filter((p) => p.date.slice(0, 7) === ym)
+        .filter((p) => (p.overpayment || 0) > 0 && getOverpaymentBillingMonth(p.date) === ym)
         .reduce((sum, p) => sum + (p.overpayment || 0), 0);
 
       syncMortgagePaymentsToMonthlyBills(updatedPayments);
@@ -363,10 +370,11 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
     }
 
     const shortenedMsg = impact.bankMonthsReduced > 0 ? ` i skracasz okres kredytu o ${impact.monthsShortenedText}` : '';
+    const billingHint = billingMonthLabel ? ` – rozliczono w kosztach za ${billingMonthLabel}` : '';
     showToast(
       impact.savedInterestFromPayment > 0
-        ? `Zarejestrowano nadpłatę ${overpaymentNum.toLocaleString('pl-PL')} zł (zsynchronizowano z Moimi Sprawami)! Oszczędzasz dodatkowo ~${impact.savedInterestFromPayment.toLocaleString('pl-PL')} zł na odsetkach${shortenedMsg}.`
-        : `Zarejestrowano nadpłatę ${overpaymentNum.toLocaleString('pl-PL')} zł!`
+        ? `Zarejestrowano nadpłatę ${overpaymentNum.toLocaleString('pl-PL')} zł${billingHint}! Oszczędzasz dodatkowo ~${impact.savedInterestFromPayment.toLocaleString('pl-PL')} zł na odsetkach${shortenedMsg}.`
+        : `Zarejestrowano nadpłatę ${overpaymentNum.toLocaleString('pl-PL')} zł${billingHint}!`
     );
   };
 
@@ -397,10 +405,10 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
       }
 
       // Synchronizacja usunięcia wpisu z Moimi Sprawami
-      const deletedYm = toDelete.date ? toDelete.date.slice(0, 7) : null;
+      const deletedYm = toDelete.date ? getOverpaymentBillingMonth(toDelete.date) : null;
       if (deletedYm && (toDelete.overpayment || 0) > 0) {
         const remainingMonthOver = updated
-          .filter((p) => p.date.slice(0, 7) === deletedYm)
+          .filter((p) => (p.overpayment || 0) > 0 && getOverpaymentBillingMonth(p.date) === deletedYm)
           .reduce((sum, p) => sum + (p.overpayment || 0), 0);
 
         syncMortgagePaymentsToMonthlyBills(updated);
@@ -1181,6 +1189,19 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
                   className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-3 py-2 text-xs text-[#f5ede4] outline-none"
                   required
                 />
+                {(() => {
+                  const billingYm = getOverpaymentBillingMonth(paymentDate);
+                  if (paymentDate && billingYm && billingYm !== paymentDate.slice(0, 7)) {
+                    const [by, bm] = billingYm.split('-').map(Number);
+                    const prevMonthLabel = by && bm ? `${POLISH_MONTHS[bm - 1]} ${by}` : billingYm;
+                    return (
+                      <div className="mt-1.5 px-2.5 py-1.5 rounded-xl bg-[#251b14] border border-[#d99b5a]/35 text-[10px] font-mono text-[#f1c38e]">
+                        Wpłata z początku miesiąca (dni 1–5) — w kosztach wpadnie do <strong>{prevMonthLabel}</strong>.
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
               </div>
 
               <div>

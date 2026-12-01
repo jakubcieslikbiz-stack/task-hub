@@ -96,6 +96,7 @@ const sanitizeTasks = (tasksList: Task[]): Task[] => {
 
 // Globalna blokada w pamięci zapobiegająca wielokrotnym wysyłkom e-mail w równoległych cyklach renderowania
 const inFlightBillReminders = new Set<string>();
+const inFlightPreviewReminders = new Set<string>();
 
 export function App() {
   // Tasks state
@@ -342,8 +343,16 @@ export function App() {
             const previewInfo = getInitialPreviewsInfo(t);
             const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
-            // Wysyłaj w ostatni dzień fazy ujęć wstępnych
-            if (previewInfo.isApplicable && previewInfo.previewDate === todayStr) {
+            // Wysyłaj w ostatni dzień fazy ujęć wstępnych (automatycznie bez żadnego ptaszka, z blokadą duplikatów)
+            const previewSentKey = `taskhub_preview_sent_${t.id}_${previewInfo.previewDate}`;
+            if (
+              previewInfo.isApplicable &&
+              previewInfo.previewDate === todayStr &&
+              !inFlightPreviewReminders.has(previewSentKey) &&
+              !localStorage.getItem(previewSentKey)
+            ) {
+              inFlightPreviewReminders.add(previewSentKey);
+              localStorage.setItem(previewSentKey, now.toISOString());
               changed = true;
               sendTaskReminderEmail({
                 title: `Ujęcia wstępne: ${t.title}`,

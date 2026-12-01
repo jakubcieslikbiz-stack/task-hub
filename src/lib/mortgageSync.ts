@@ -9,6 +9,7 @@ import {
   getStoredMortgageConfig,
   saveStoredMortgageConfig,
   DEFAULT_MORTGAGE_CONFIG,
+  getOverpaymentBillingMonth,
 } from './mortgage';
 import {
   getStoredMonthlyBills,
@@ -32,12 +33,12 @@ export function syncMortgagePaymentsToMonthlyBills(
     ? { ...existingMonthlyBills }
     : getStoredMonthlyBills();
 
-  // Grupujemy nadpłaty według miesięcy kalendarzowych (YYYY-MM)
+  // Grupujemy nadpłaty według miesięcy rozliczeniowych (dni 1–5 należą do poprzedniego miesiąca)
   const monthlyOverpaymentMap = new Map<string, { total: number; latestDate: string }>();
 
   for (const p of payments) {
     if (p.overpayment && p.overpayment > 0) {
-      const ym = p.date.slice(0, 7);
+      const ym = getOverpaymentBillingMonth(p.date);
       const cur = monthlyOverpaymentMap.get(ym) || { total: 0, latestDate: p.date };
       cur.total = Math.round((cur.total + p.overpayment) * 100) / 100;
       if (p.date > cur.latestDate) cur.latestDate = p.date;
@@ -140,9 +141,9 @@ export function syncMonthlyBillToMortgagePayment(
   const newAmount = typeof billEntry.amount === 'number' ? Math.max(0, billEntry.amount) : 0;
   const targetOverpayment = isPaid ? newAmount : 0;
 
-  // Szukamy istniejącego wpisu z nadpłatą dla danego miesiąca
+  // Szukamy istniejącego wpisu z nadpłatą dla danego miesiąca rozliczeniowego
   const existingIdx = payments.findIndex((p) => {
-    const ym = p.date.slice(0, 7);
+    const ym = getOverpaymentBillingMonth(p.date);
     return ym === monthKey && ((p.overpayment || 0) > 0 || p.id.includes(monthKey));
   });
 
@@ -182,11 +183,15 @@ export function syncMonthlyBillToMortgagePayment(
     } else {
       // Tworzymy nowy wpis nadpłaty w historii kredytu
       const today = new Date().toISOString().split('T')[0];
-      const recordDate = billEntry.paidAt
+      const [mkYear, mkMonth] = monthKey.split('-').map(Number);
+      const lastDayOfMonthKey = new Date(mkYear, mkMonth, 0).getDate();
+      const candidateDate = billEntry.paidAt
         ? billEntry.paidAt.split('T')[0]
-        : today.startsWith(monthKey)
-        ? today
-        : `${monthKey}-01`;
+        : today;
+      const recordDate =
+        getOverpaymentBillingMonth(candidateDate) === monthKey
+          ? candidateDate
+          : `${monthKey}-${String(lastDayOfMonthKey).padStart(2, '0')}`;
 
       const newRecord: MortgagePaymentRecord = {
         id: `pekao-overpayment-${monthKey}-${Date.now()}`,
