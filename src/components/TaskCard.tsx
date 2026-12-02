@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import type { Task, Priority, Status } from '../types';
 import { CATEGORIES } from '../data/initialData';
 import { getInitialPreviewsInfo } from '../utils/initialPreviews';
@@ -55,6 +55,29 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   const [showMenu, setShowMenu] = useState(false);
   const [isSendingEmail, setIsSendingEmail] = useState(false);
   const [emailSentStatus, setEmailSentStatus] = useState<string | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Close 3-dots menu when tapping/clicking anywhere outside (works reliably even inside backdrop-filter cards)
+  useEffect(() => {
+    if (!showMenu) return;
+
+    const handleOutsidePointerDown = (e: PointerEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setShowMenu(false);
+      }
+    };
+
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowMenu(false);
+    };
+
+    document.addEventListener('pointerdown', handleOutsidePointerDown, true);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsidePointerDown, true);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [showMenu]);
 
   const isDone = task.status === 'done';
   const isPaid = Boolean(task.isPaid || task.status === 'paid');
@@ -185,16 +208,19 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             );
           })()}
 
-          <button
-            onClick={() => setShowMenu(!showMenu)}
-            className="p-2 rounded-full text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors"
-          >
-            <MoreVertical className="w-4 h-4" />
-          </button>
+          <div ref={menuContainerRef} className="relative">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowMenu((prev) => !prev);
+              }}
+              className="p-2 rounded-full text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors"
+            >
+              <MoreVertical className="w-4 h-4" />
+            </button>
 
-          {showMenu && (
-            <>
-              <div className="fixed inset-0 z-40" onClick={() => setShowMenu(false)} />
+            {showMenu && (
               <div className="absolute right-0 top-9 z-50 w-52 rounded-2xl glass-panel border border-[#382b20] shadow-2xl py-1.5 text-xs text-[#f5ede4]">
                 <button
                   onClick={() => {
@@ -302,8 +328,8 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                   <span>Usuń zlecenie</span>
                 </button>
               </div>
-            </>
-          )}
+            )}
+          </div>
         </div>
       </div>
 

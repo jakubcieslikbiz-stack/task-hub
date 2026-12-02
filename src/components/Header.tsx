@@ -48,7 +48,7 @@ export const Header: React.FC<HeaderProps> = ({
   completedTodayCount,
   totalTodayCount,
 }) => {
-  const { title, subtitle, short } = VIEW_TITLES[currentView];
+  const { title, short } = VIEW_TITLES[currentView];
   const percent = totalTodayCount > 0 ? Math.round((completedTodayCount / totalTodayCount) * 100) : 0;
   const animPercent = useAnimatedCounter(percent, 1000);
   const { isPrivacyMode, togglePrivacyMode } = usePrivacyMode();
@@ -72,9 +72,6 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             )}
           </div>
-          <p className="text-xs sm:text-sm text-[#9e8f82] mt-1 font-light max-w-xl">
-            {subtitle}
-          </p>
         </div>
 
         {/* Action Controls: Privacy Mode Button (Desktop only - on mobile lives in floating dock) */}

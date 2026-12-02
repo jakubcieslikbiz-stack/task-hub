@@ -12,6 +12,7 @@ import {
   calculateSingleOverpaymentImpact,
   getOverpaymentBillingMonth,
   formatYearsMonthsPolish,
+  calculateInstallmentBreakdownHistory,
 } from '../lib/mortgage';
 import confetti from 'canvas-confetti';
 import { sendTaskReminderEmail } from '../lib/email';
@@ -86,6 +87,7 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
   // Zwijane sekcje szczegółowe
   const [showComparison, setShowComparison] = useState(false);
   const [showHistory, setShowHistory] = useState(true);
+  const [breakdownTab, setBreakdownTab] = useState<'history' | 'forecast'>('history');
 
   // Modal: Zarejestruj wpłatę / nadpłatę
   const [isAddPaymentOpen, setIsAddPaymentOpen] = useState(false);
@@ -208,6 +210,26 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
       regularInstallment: config.regularInstallment,
     });
   }, [payments, baseTarget, config.regularInstallment]);
+
+  // Struktura każdej raty od początku kredytu: Kapitał % vs Odsetki %
+  const installmentBreakdown = useMemo(() => {
+    return calculateInstallmentBreakdownHistory({
+      originalLoanAmount: initialLoanAmount,
+      currentRemainingCapital,
+      annualInterestRate: config.interestRate,
+      regularInstallment: config.regularInstallment,
+      payments,
+      targetMonthlyOverpayment: sim.requiredMonthlyOverpayment || baseTarget,
+    });
+  }, [
+    initialLoanAmount,
+    currentRemainingCapital,
+    config.interestRate,
+    config.regularInstallment,
+    payments,
+    sim.requiredMonthlyOverpayment,
+    baseTarget,
+  ]);
 
   // Nazwa kredytu w czystej, krótkiej formie ("Kredyt mieszkaniowy")
   const displayLoanName = (config.loanName || 'Kredyt mieszkaniowy')
@@ -746,6 +768,166 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* SEKCJA: STRUKTURA RATY — KAPITAŁ VS ODSETKI MIESIĄC PO MIESIĄCU OD POCZĄTKU */}
+      <div className="glass-panel rounded-3xl border border-[#2e231c] p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <Percent className="w-4 h-4 text-[#7ec29a] shrink-0" />
+            <h3 className="text-sm sm:text-base font-medium text-[#f5ede4]">
+              Struktura raty: Kapitał vs Odsetki
+            </h3>
+          </div>
+
+          <div className="flex items-center gap-1 p-1 rounded-full bg-[#120e0a] border border-[#2e231c] text-[11px] font-mono">
+            <button
+              type="button"
+              onClick={() => setBreakdownTab('history')}
+              className={`px-3 py-1 rounded-full transition-all whitespace-nowrap ${
+                breakdownTab === 'history'
+                  ? 'bg-[#f5ede4] text-[#120e0a] font-semibold'
+                  : 'text-[#9e8f82] hover:text-[#f5ede4]'
+              }`}
+            >
+              Od początku
+            </button>
+            <button
+              type="button"
+              onClick={() => setBreakdownTab('forecast')}
+              className={`px-3 py-1 rounded-full transition-all whitespace-nowrap ${
+                breakdownTab === 'forecast'
+                  ? 'bg-[#f5ede4] text-[#120e0a] font-semibold'
+                  : 'text-[#9e8f82] hover:text-[#f5ede4]'
+              }`}
+            >
+              Prognoza
+            </button>
+          </div>
+        </div>
+
+        {/* Porównanie Start vs Teraz */}
+        {installmentBreakdown.startRow && installmentBreakdown.currentRow && (
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+            <div className="p-3 rounded-2xl bg-[#140e0a] border border-[#2e231c] space-y-1.5">
+              <div className="flex items-center justify-between text-[10px] font-mono text-[#9e8f82] uppercase">
+                <span>Start ({installmentBreakdown.startRow.label})</span>
+              </div>
+              <div className="flex items-baseline justify-between gap-1 font-mono text-xs sm:text-sm">
+                <span className="text-[#7ec29a] font-semibold whitespace-nowrap">
+                  {installmentBreakdown.startRow.principalPercent.toFixed(1)}% kap.
+                </span>
+                <span className="text-[#d99b5a] whitespace-nowrap">
+                  {installmentBreakdown.startRow.interestPercent.toFixed(1)}% ods.
+                </span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-[#1e1713] overflow-hidden flex">
+                <div
+                  style={{ width: `${installmentBreakdown.startRow.principalPercent}%` }}
+                  className="bg-[#7ec29a] h-full"
+                />
+                <div
+                  style={{ width: `${installmentBreakdown.startRow.interestPercent}%` }}
+                  className="bg-[#d99b5a] h-full"
+                />
+              </div>
+            </div>
+
+            <div className="p-3 rounded-2xl bg-[#140e0a] border border-[#7ec29a]/35 space-y-1.5">
+              <div className="flex items-center justify-between text-[10px] font-mono uppercase">
+                <span className="text-[#9ee2b9]">Teraz ({installmentBreakdown.currentRow.label})</span>
+                {installmentBreakdown.principalGainPp > 0 && (
+                  <span className="text-[#7ec29a] font-semibold whitespace-nowrap">
+                    +{installmentBreakdown.principalGainPp.toFixed(1)} pp
+                  </span>
+                )}
+              </div>
+              <div className="flex items-baseline justify-between gap-1 font-mono text-xs sm:text-sm">
+                <span className="text-[#7ec29a] font-semibold whitespace-nowrap">
+                  {installmentBreakdown.currentRow.principalPercent.toFixed(1)}% kap.
+                </span>
+                <span className="text-[#d99b5a] whitespace-nowrap">
+                  {installmentBreakdown.currentRow.interestPercent.toFixed(1)}% ods.
+                </span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-[#1e1713] overflow-hidden flex">
+                <div
+                  style={{ width: `${installmentBreakdown.currentRow.principalPercent}%` }}
+                  className="bg-[#7ec29a] h-full"
+                />
+                <div
+                  style={{ width: `${installmentBreakdown.currentRow.interestPercent}%` }}
+                  className="bg-[#d99b5a] h-full"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Info o punkcie zwrotnym 50/50 */}
+        {installmentBreakdown.crossoverRow && (
+          <div className="flex items-center justify-between px-3 py-2 rounded-2xl bg-[#162118]/70 border border-[#7ec29a]/25 text-[11px] font-mono">
+            <span className="text-[#9e8f82]">Kapitał &gt; 50% raty:</span>
+            <span className="text-[#9ee2b9] font-semibold whitespace-nowrap">
+              {installmentBreakdown.crossoverRow.label} ({installmentBreakdown.crossoverRow.principalPercent.toFixed(1)}%)
+            </span>
+          </div>
+        )}
+
+        {/* Lista miesiąc po miesiącu */}
+        <div className="space-y-1.5 max-h-[300px] overflow-y-auto sidebar-scroll pr-0.5">
+          <div className="grid grid-cols-[68px_1fr_76px_76px] sm:grid-cols-[80px_1fr_125px_125px] items-center gap-2 px-2.5 pb-1 text-[10px] font-mono uppercase text-[#7a6b5e] border-b border-[#2e231c]/70">
+            <span>Miesiąc</span>
+            <span>Proporcja</span>
+            <span className="text-right text-[#7ec29a]">Kapitał</span>
+            <span className="text-right text-[#d99b5a]">Odsetki</span>
+          </div>
+
+          {(breakdownTab === 'history'
+            ? installmentBreakdown.historyRows
+            : installmentBreakdown.forecastRows
+          ).map((row) => (
+            <div
+              key={row.monthKey}
+              className={`grid grid-cols-[68px_1fr_76px_76px] sm:grid-cols-[80px_1fr_125px_125px] items-center gap-2 px-2.5 py-2 rounded-xl text-[11px] font-mono transition-colors ${
+                row.isCurrent
+                  ? 'bg-[#241b14] border border-[#d99b5a]/40'
+                  : 'bg-[#140e0a]/60 hover:bg-[#1b1410] border border-transparent'
+              }`}
+            >
+              <span className={`whitespace-nowrap ${row.isCurrent ? 'text-[#f1c38e] font-semibold' : 'text-[#c4b5a5]'}`}>
+                {row.label}
+              </span>
+
+              <div className="w-full h-2 rounded-full bg-[#1e1713] overflow-hidden flex border border-[#2e231c]/80">
+                <div
+                  style={{ width: `${row.principalPercent}%` }}
+                  className="bg-[#7ec29a] h-full"
+                  title={`Kapitał: ${row.principalPercent.toFixed(1)}% (${row.principalPart.toLocaleString('pl-PL')} zł)`}
+                />
+                <div
+                  style={{ width: `${row.interestPercent}%` }}
+                  className="bg-[#d99b5a] h-full"
+                  title={`Odsetki: ${row.interestPercent.toFixed(1)}% (${row.interestPart.toLocaleString('pl-PL')} zł)`}
+                />
+              </div>
+
+              <div className="text-right whitespace-nowrap">
+                <span className="text-[#7ec29a] font-semibold">{row.principalPercent.toFixed(1)}%</span>
+                <span className="hidden sm:inline text-[10px] text-[#7a6b5e] ml-1.5 privacy-mask">
+                  ({Math.round(row.principalPart).toLocaleString('pl-PL')} zł)
+                </span>
+              </div>
+
+              <div className="text-right whitespace-nowrap">
+                <span className="text-[#d99b5a]">{row.interestPercent.toFixed(1)}%</span>
+                <span className="hidden sm:inline text-[10px] text-[#7a6b5e] ml-1.5 privacy-mask">
+                  ({Math.round(row.interestPart).toLocaleString('pl-PL')} zł)
+                </span>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 

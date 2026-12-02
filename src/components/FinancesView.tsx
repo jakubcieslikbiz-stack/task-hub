@@ -6,8 +6,7 @@ import {
   DollarSign,
   TrendingUp,
   TrendingDown,
-  ChevronLeft,
-  ChevronRight,
+  ChevronDown,
   FileText,
   Sparkles,
   FileCheck2,
@@ -61,28 +60,27 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
   const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
   const nextScheduledDateStr = `${daysInMonth}.${String(currentMonth + 1).padStart(2, '0')}.${currentYear} o 23:50`;
 
-  // Month navigation
-  const handlePrevMonth = () => {
-    if (currentMonth === 0) {
-      setCurrentMonth(11);
-      setCurrentYear((y) => y - 1);
-    } else {
-      setCurrentMonth((m) => m - 1);
+  // Month selector options (dropdown directly on month pill — no left/right arrows)
+  const minYear = Math.min(2025, now.getFullYear() - 1, ...reports.map((r) => r.year));
+  const maxYear = Math.max(now.getFullYear() + 1, ...reports.map((r) => r.year));
+  const monthOptions: { value: string; label: string }[] = [];
+  for (let y = maxYear; y >= minYear; y--) {
+    for (let m = 11; m >= 0; m--) {
+      monthOptions.push({
+        value: `${y}-${m}`,
+        label: `${POLISH_MONTH_NAMES[m]} ${y}`,
+      });
     }
-  };
+  }
 
-  const handleNextMonth = () => {
-    if (currentMonth === 11) {
-      setCurrentMonth(0);
-      setCurrentYear((y) => y + 1);
-    } else {
-      setCurrentMonth((m) => m + 1);
+  const handleSelectMonthValue = (val: string) => {
+    const [yStr, mStr] = val.split('-');
+    const y = parseInt(yStr, 10);
+    const m = parseInt(mStr, 10);
+    if (!isNaN(y) && !isNaN(m)) {
+      setCurrentYear(y);
+      setCurrentMonth(m);
     }
-  };
-
-  const handleJumpToCurrent = () => {
-    setCurrentYear(now.getFullYear());
-    setCurrentMonth(now.getMonth());
   };
 
   const isCurrentMonth = currentYear === now.getFullYear() && currentMonth === now.getMonth();
@@ -155,14 +153,6 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
     isArchivedMonthView && archivedReport
       ? Math.max(liveEarnings, archivedReport.financials.paidRevenue || 0)
       : liveEarnings;
-  const paidCountDisplay =
-    isArchivedMonthView && archivedReport
-      ? Math.max(paidTasks.length, archivedReport.metrics.paidCount || 0)
-      : paidTasks.length;
-  const totalTasksCountDisplay =
-    isArchivedMonthView && archivedReport
-      ? Math.max(monthTasks.length, archivedReport.metrics.totalTasks || 0)
-      : monthTasks.length;
 
   // Total potential value (all orders with price)
   const liveTotalValue = monthTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
@@ -259,40 +249,25 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
             <DollarSign className="w-5 h-5 text-[#7ec29a] shrink-0" />
             <span className="truncate">Finanse & Koszty — JC Studio</span>
           </h2>
-          <p className="text-xs text-[#9e8f82] mt-0.5 font-light">
-            Zarobki ze zleceń, koszty ZUS/podatków oraz dochód netto w wybranym miesiącu
-          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end">
-          <div className="flex items-center justify-between sm:justify-start gap-1.5 flex-1 sm:flex-initial min-w-0">
-            <button
-              onClick={handlePrevMonth}
-              className="p-2 rounded-xl text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors shrink-0"
-              title="Poprzedni miesiąc"
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end">
+          {/* Direct clickable Month Picker (no left/right arrows) */}
+          <div className="relative">
+            <select
+              value={`${currentYear}-${currentMonth}`}
+              onChange={(e) => handleSelectMonthValue(e.target.value)}
+              aria-label="Wybierz miesiąc rozliczeniowy"
+              className="w-full sm:w-auto appearance-none pl-4 pr-8 py-2 rounded-full bg-[#1a1410] hover:bg-[#221914] font-mono font-medium text-xs text-[#f5ede4] border border-[#2e231c] focus:border-[#d99b5a] outline-none cursor-pointer shadow-inner text-center sm:text-left transition-colors [color-scheme:dark]"
             >
-              <ChevronLeft className="w-5 h-5" />
-            </button>
-            <span className="px-3.5 sm:px-5 py-2 rounded-full bg-[#1a1410] font-mono font-medium text-xs text-[#f5ede4] border border-[#2e231c] min-w-[130px] sm:min-w-[165px] text-center shadow-inner whitespace-nowrap">
-              {POLISH_MONTH_NAMES[currentMonth]} {currentYear}
-            </span>
-            <button
-              onClick={handleNextMonth}
-              className="p-2 rounded-xl text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors shrink-0"
-              title="Następny miesiąc"
-            >
-              <ChevronRight className="w-5 h-5" />
-            </button>
+              {monthOptions.map((opt) => (
+                <option key={opt.value} value={opt.value} className="bg-[#140f0c] text-[#f5ede4]">
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-[#9e8f82] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
           </div>
-
-          {!isCurrentMonth && (
-            <button
-              onClick={handleJumpToCurrent}
-              className="text-xs text-[#d99b5a] hover:text-[#f1c38e] px-3.5 py-2 rounded-full border border-[#d99b5a]/30 bg-[#d99b5a]/10 transition-colors font-medium whitespace-nowrap"
-            >
-              Bieżący miesiąc
-            </button>
-          )}
 
           <button
             onClick={handleGeneratePreviewReport}
@@ -305,7 +280,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
 
           <button
             onClick={() => setIsCloseMonthModalOpen(true)}
-            className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-gradient-to-r from-[#d99b5a] to-[#e6ab6e] hover:from-[#e6ab6e] hover:to-[#f1c38e] text-[#120e0a] border border-[#f1c38e]/40 text-xs font-semibold shadow-lg shadow-[#d99b5a]/15 transition-all active:scale-95 whitespace-nowrap"
+            className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full bg-gradient-to-r from-[#d99b5a] to-[#e6ab6e] hover:from-[#e6ab6e] hover:to-[#f1c38e] text-[#120e0a] border border-[#f1c38e]/40 text-xs font-semibold shadow-lg shadow-[#d99b5a]/15 transition-all active:scale-95 whitespace-nowrap"
             title={`Zakończ miesiąc ${POLISH_MONTH_NAMES[currentMonth]}: czyści opłacone zlecenia, przenosi zlecenia w toku na nowy miesiąc i generuje oficjalny raport`}
           >
             <Flag className="w-3.5 h-3.5 text-[#120e0a] shrink-0" />
@@ -325,9 +300,6 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
           <div className="mt-2.5 sm:mt-3 text-[17px] sm:text-2xl lg:text-3xl font-light text-[#f5ede4] font-mono privacy-mask whitespace-nowrap tracking-tight">
             {animEarnings.toLocaleString('pl-PL')} zł
           </div>
-          <div className="mt-1 text-[10px] sm:text-[11px] text-[#9e8f82]">
-            {paidCountDisplay} z {totalTasksCountDisplay} zleceń opłacone
-          </div>
         </div>
 
         {/* W toku / Do opłacenia */}
@@ -339,9 +311,6 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
           <div className="mt-2.5 sm:mt-3 text-[17px] sm:text-2xl lg:text-3xl font-light text-[#f5ede4] font-mono privacy-mask whitespace-nowrap tracking-tight">
             {animPendingValue.toLocaleString('pl-PL')} zł
           </div>
-          <div className="mt-1 text-[10px] sm:text-[11px] text-[#9e8f82]">
-            W toku lub do rozliczenia
-          </div>
         </div>
 
         {/* Koszty miesięczne */}
@@ -352,11 +321,6 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
           </div>
           <div className="mt-2.5 sm:mt-3 text-[17px] sm:text-2xl lg:text-3xl font-light text-[#e07a68] font-mono privacy-mask whitespace-nowrap tracking-tight">
             {animTotalCosts.toLocaleString('pl-PL')} zł
-          </div>
-          <div className="mt-1 text-[10px] sm:text-[11px] text-[#9e8f82]">
-            {monthlyBillsTotal > 0
-              ? 'Wszystkie opłaty z Moich Spraw (ZUS, podatek, media)'
-              : 'Wszystkie koszty stałe'}
           </div>
         </div>
 
@@ -374,15 +338,12 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
             {netProfit >= 0 ? '+' : ''}
             {animNetProfit.toLocaleString('pl-PL')} zł
           </div>
-          <div className="mt-1 text-[10px] sm:text-[11px] text-[#9e8f82]">
-            Po odliczeniu wszystkich kosztów
-          </div>
         </div>
       </div>
 
       {/* Month Orders Table (Pełna szerokość) */}
-      <div className="glass-panel border border-[#2b211a] rounded-3xl p-6 shadow-2xl">
-          <h3 className="font-medium text-[#f5ede4] text-sm mb-1 flex items-center justify-between flex-wrap gap-2">
+      <div className="glass-panel border border-[#2b211a] rounded-3xl p-4 sm:p-6 shadow-2xl">
+          <h3 className="font-medium text-[#f5ede4] text-sm mb-4 flex items-center justify-between flex-wrap gap-2">
             <span className="flex items-center gap-2">
               <span>Zlecenia w miesiącu: {POLISH_MONTH_NAMES[currentMonth]} {currentYear}</span>
               {isArchivedMonthView && (
@@ -395,9 +356,6 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
               Łączna wartość: <strong className="text-[#f5ede4] font-mono privacy-mask">{totalValue.toLocaleString('pl-PL')} zł</strong>
             </span>
           </h3>
-          <p className="text-xs text-[#9e8f82] mb-4 font-light">
-            Lista zleceń powiązanych z tym okresem rozliczeniowym (1 – {daysInMonth} {POLISH_MONTH_NAMES[currentMonth].slice(0, 3)})
-          </p>
 
           {/* Banner: Przeniesione zlecenia z ubiegłego miesiąca */}
           {carriedOverTasks.length > 0 && (

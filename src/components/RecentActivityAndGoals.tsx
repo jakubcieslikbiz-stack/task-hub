@@ -116,12 +116,12 @@ export const RecentActivityAndGoals: React.FC<RecentActivityAndGoalsProps> = ({
               : 'border-[#2e231c] hover:border-[#3d2f24]'
           }`}
         >
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-[#f5ede4] font-medium flex items-center gap-1.5">
-              <Target className={`w-4 h-4 ${isGoalReached ? 'text-[#7ec29a]' : 'text-[#d99b5a]'}`} />
-              Przychód miesięczny (opłacone zlecenia)
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-[#f5ede4] font-medium flex items-center gap-1.5 min-w-0">
+              <Target className={`w-4 h-4 shrink-0 ${isGoalReached ? 'text-[#7ec29a]' : 'text-[#d99b5a]'}`} />
+              <span className="truncate">Przychód miesięczny</span>
             </span>
-            <span className={`font-mono font-medium text-sm privacy-mask ${isGoalReached ? 'text-[#7ec29a]' : 'text-[#d99b5a]'}`}>
+            <span className={`font-mono font-medium text-xs sm:text-sm whitespace-nowrap shrink-0 privacy-mask ${isGoalReached ? 'text-[#7ec29a]' : 'text-[#d99b5a]'}`}>
               {animQ4Progress}% realizacji
             </span>
           </div>
@@ -149,11 +149,11 @@ export const RecentActivityAndGoals: React.FC<RecentActivityAndGoalsProps> = ({
           </div>
         </div>
 
-        <div className="text-[11px] text-[#7a6b5e] pt-1 text-center font-mono">
-          {isGoalReached
-            ? 'Gratulacje! Cel miesięczny JC Studio został osiągnięty 🎉'
-            : 'Automatyczna kalkulacja celów studia na podstawie opłaconych zleceń'}
-        </div>
+        {isGoalReached && (
+          <div className="text-[11px] text-[#7ec29a] pt-1 text-center font-mono">
+            Gratulacje! Cel miesięczny JC Studio został osiągnięty 🎉
+          </div>
+        )}
       </div>
     </div>
   );

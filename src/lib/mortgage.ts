@@ -1292,3 +1292,182 @@ export function saveStoredMortgagePayments(payments: MortgagePaymentRecord[]): v
     }
   } catch {}
 }
+
+export interface InstallmentBreakdownRow {
+  monthKey: string;
+  label: string;
+  installmentAmount: number;
+  principalPart: number;
+  interestPart: number;
+  principalPercent: number;
+  interestPercent: number;
+  balanceBefore: number;
+  isCurrent?: boolean;
+  isForecast?: boolean;
+}
+
+export interface InstallmentBreakdownResult {
+  historyRows: InstallmentBreakdownRow[];
+  forecastRows: InstallmentBreakdownRow[];
+  startRow: InstallmentBreakdownRow | null;
+  currentRow: InstallmentBreakdownRow | null;
+  principalGainPp: number;
+  crossoverRow: InstallmentBreakdownRow | null;
+}
+
+const BREAKDOWN_MONTHS_SHORT = [
+  'Sty', 'Lut', 'Mar', 'Kwi', 'Maj', 'Cze',
+  'Lip', 'Sie', 'Wrz', 'Paź', 'Lis', 'Gru',
+];
+
+/**
+ * Oblicza miesiąc po miesiącu dokładną strukturę każdej raty (Kapitał % vs Odsetki %)
+ * od samego początku kredytu na podstawie rzeczywistej historii wpłat i nadpłat,
+ * oraz prognozę do całkowitej spłaty przy aktualnym celu nadpłat.
+ */
+export function calculateInstallmentBreakdownHistory(params: {
+  originalLoanAmount: number;
+  currentRemainingCapital: number;
+  annualInterestRate: number;
+  regularInstallment: number;
+  payments: MortgagePaymentRecord[];
+  targetMonthlyOverpayment: number;
+}): InstallmentBreakdownResult {
+  const {
+    originalLoanAmount,
+    currentRemainingCapital,
+    annualInterestRate,
+    regularInstallment,
+    payments,
+    targetMonthlyOverpayment,
+  } = params;
+
+  const monthlyRate = annualInterestRate / 100 / 12;
+  const sorted = [...payments].sort((a, b) => a.date.localeCompare(b.date));
+
+  const formatMonthLabel = (y: number, m1to12: number) =>
+    `${BREAKDOWN_MONTHS_SHORT[Math.max(0, Math.min(11, m1to12 - 1))]} ${y}`;
+
+  const computeRow = (
+    monthKey: string,
+    label: string,
+    balanceBefore: number,
+    installmentAmt: number,
+    flags?: { isCurrent?: boolean; isForecast?: boolean }
+  ): InstallmentBreakdownRow => {
+    const interestPart = Math.round(balanceBefore * monthlyRate * 100) / 100;
+    const effectiveInstallment = Math.min(installmentAmt, balanceBefore + interestPart);
+    const principalPart = Math.max(0, Math.round((effectiveInstallment - interestPart) * 100) / 100);
+    const denom = principalPart + interestPart;
+    const principalPercent = denom > 0 ? Math.min(100, Math.max(0, Math.round((principalPart / denom) * 1000) / 10)) : 0;
+    const interestPercent = Math.round((100 - principalPercent) * 10) / 10;
+
+    return {
+      monthKey,
+      label,
+      installmentAmount: Math.round(effectiveInstallment * 100) / 100,
+      principalPart,
+      interestPart,
+      principalPercent,
+      interestPercent,
+      balanceBefore: Math.round(balanceBefore * 100) / 100,
+      isCurrent: flags?.isCurrent,
+      isForecast: flags?.isForecast,
+    };
+  };
+
+  let runningBalance = originalLoanAmount;
+  const historyRows: InstallmentBreakdownRow[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const p of sorted) {
+    const reg = Number(p.regularInstallment) || 0;
+    const over = Number(p.overpayment) || 0;
+
+    if (reg > 0) {
+      const [yStr, mStr, dStr] = p.date.split('-');
+      let y = parseInt(yStr, 10);
+      let m = parseInt(mStr, 10);
+      const d = parseInt(dStr, 10);
+      // Raty pobrane 1–4 dnia miesiąca (przesunięte z weekendu/święta na koniec poprz. miesiąca)
+      if (d <= 4 && (/przesunięta/i.test(p.notes || '') || d <= 3)) {
+        if (m === 1) {
+          m = 12;
+          y -= 1;
+        } else {
+          m -= 1;
+        }
+      }
+      const key = `${y}-${String(m).padStart(2, '0')}`;
+      const row = computeRow(key, formatMonthLabel(y, m), runningBalance, reg, { isForecast: false });
+      historyRows.push(row);
+      seenKeys.add(key);
+      runningBalance = Math.max(0, Math.round((runningBalance - row.principalPart) * 100) / 100);
+    }
+
+    if (over > 0) {
+      runningBalance = Math.max(0, Math.round((runningBalance - over) * 100) / 100);
+    }
+  }
+
+  // Dodaj bieżący miesiąc zakotwiczony w aktualnym saldzie kapitału z Banku Pekao
+  const now = new Date();
+  const curY = now.getFullYear();
+  const curM = now.getMonth() + 1;
+  const curKey = `${curY}-${String(curM).padStart(2, '0')}`;
+
+  let currentRow: InstallmentBreakdownRow;
+  if (!seenKeys.has(curKey)) {
+    currentRow = computeRow(curKey, formatMonthLabel(curY, curM), currentRemainingCapital, regularInstallment, {
+      isCurrent: true,
+      isForecast: false,
+    });
+    historyRows.push(currentRow);
+    seenKeys.add(curKey);
+  } else {
+    currentRow = historyRows[historyRows.length - 1];
+    currentRow.isCurrent = true;
+  }
+
+  // Prognoza przyszłych miesięcy od kolejnego miesiąca do pełnej spłaty
+  const forecastRows: InstallmentBreakdownRow[] = [];
+  let projBalance = Math.max(0, Math.round((currentRemainingCapital - currentRow.principalPart) * 100) / 100);
+  let projY = curM === 12 ? curY + 1 : curY;
+  let projM = curM === 12 ? 1 : curM + 1;
+
+  for (let i = 0; i < 360 && projBalance > 1; i++) {
+    const key = `${projY}-${String(projM).padStart(2, '0')}`;
+    const row = computeRow(key, formatMonthLabel(projY, projM), projBalance, regularInstallment, {
+      isForecast: true,
+    });
+    forecastRows.push(row);
+    projBalance = Math.max(
+      0,
+      Math.round((projBalance - row.principalPart - Math.max(0, targetMonthlyOverpayment)) * 100) / 100
+    );
+    if (projM === 12) {
+      projM = 1;
+      projY += 1;
+    } else {
+      projM += 1;
+    }
+  }
+
+  const startRow = historyRows[0] || null;
+  const principalGainPp =
+    startRow && currentRow
+      ? Math.round((currentRow.principalPercent - startRow.principalPercent) * 10) / 10
+      : 0;
+
+  const allRows = [...historyRows, ...forecastRows];
+  const crossoverRow = allRows.find((r) => r.principalPercent >= 50) || null;
+
+  return {
+    historyRows,
+    forecastRows,
+    startRow,
+    currentRow,
+    principalGainPp,
+    crossoverRow,
+  };
+}
