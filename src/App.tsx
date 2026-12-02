@@ -68,7 +68,7 @@ import {
   clearSessionAuthentication,
   type AuthCredentials,
 } from './lib/auth';
-import { Cloud, CloudOff, RefreshCw, Table, LayoutGrid, Lock, Loader2, Settings, Bell } from 'lucide-react';
+import { Cloud, CloudOff, RefreshCw, Lock, Loader2, Settings, Bell } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import {
   checkAndAutoGenerateReports,
@@ -218,7 +218,6 @@ export function App() {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'in_progress' | 'todo' | 'done' | 'paid'>('all');
-  const [tasksLayoutMode, setTasksLayoutMode] = useState<'table' | 'cards'>('table');
 
   // Modals state
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
@@ -1806,37 +1805,7 @@ export function App() {
             />
           ) : currentView === 'all' ? (
             <div className="space-y-4">
-              {/* Desktop-only Layout Mode Switch (mobile always renders Cards, no status/category filter bar) */}
-              <div className="hidden md:flex items-center justify-end mb-4 pb-3 border-b border-[#2e231c]">
-                <div className="flex items-center gap-1 glass-pill p-1 rounded-full border border-[#2e231c] text-xs shrink-0">
-                  <button
-                    onClick={() => setTasksLayoutMode('table')}
-                    className={`flex items-center gap-1.5 px-3 py-1 rounded-full transition-all ${
-                      tasksLayoutMode === 'table'
-                        ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
-                        : 'text-[#9e8f82] hover:text-[#f5ede4]'
-                    }`}
-                    title="Widok tabeli"
-                  >
-                    <Table className="w-3.5 h-3.5" />
-                    <span>Tabela</span>
-                  </button>
-                  <button
-                    onClick={() => setTasksLayoutMode('cards')}
-                    className={`flex items-center gap-1.5 px-3 py-1 rounded-full transition-all ${
-                      tasksLayoutMode === 'cards'
-                        ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
-                        : 'text-[#9e8f82] hover:text-[#f5ede4]'
-                    }`}
-                    title="Widok kafelków"
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                    <span>Karty</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* View Rendering: Mobile ALWAYS Cards, Desktop Table (Default) or Cards */}
+              {/* View Rendering: Desktop ALWAYS Table, Mobile ALWAYS Cards */}
               {filteredTasks.length === 0 ? (
                 <div className="py-16 text-center flex flex-col items-center justify-center border border-dashed border-[#2e231c] rounded-3xl p-6 glass-panel">
                   <h3 className="text-base font-light text-[#f5ede4]">
@@ -1852,9 +1821,9 @@ export function App() {
                     + Dodaj nowe zlecenie
                   </button>
                 </div>
-              ) : tasksLayoutMode === 'table' ? (
+              ) : (
                 <>
-                  {/* Desktop: Table */}
+                  {/* Desktop: Always Table */}
                   <div className="hidden md:block">
                     <TaskTable
                       tasks={filteredTasks}
@@ -1885,22 +1854,6 @@ export function App() {
                     ))}
                   </div>
                 </>
-              ) : (
-                <div className="space-y-3">
-                  {filteredTasks.map((task) => (
-                    <TaskCard
-                      key={task.id}
-                      task={task}
-                      onToggleStatus={handleToggleStatus}
-                      onTogglePaid={handleTogglePaid}
-                      onUpdateStatus={handleUpdateStatus}
-                      onToggleSubtask={handleToggleSubtask}
-                      onEdit={handleOpenEdit}
-                      onDelete={handleDeleteTask}
-                      onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
-                    />
-                  ))}
-                </div>
               )}
             </div>
           ) : (
