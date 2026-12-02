@@ -25,7 +25,6 @@ export const DEFAULT_FIXED_BILLS: FixedBillItem[] = [
     reminderDay: 25,
     category: 'utilities',
     iconName: 'Zap',
-    notes: 'Energia elektryczna (prognoza / rozliczenie)',
   },
   {
     id: 'accounting',
@@ -53,14 +52,13 @@ export const DEFAULT_FIXED_BILLS: FixedBillItem[] = [
   },
   {
     id: 'mortgage_overpayment',
-    title: 'Dyspozycja nadpłaty kredytu',
+    title: 'Dyspozycja',
     dueDayDescription: 'W ostatni dzień każdego miesiąca',
     reminderDayDescription: 'Przypomnienie: W ostatni dzień miesiąca',
     dueDay: -1, // ostatni dzień miesiąca
     reminderDay: -1, // ostatni dzień miesiąca
     category: 'finance',
     iconName: 'TrendingDown',
-    notes: 'Złożenie w banku dyspozycji nadpłaty kapitału',
   },
   {
     id: 'taxes_zus',
@@ -71,7 +69,6 @@ export const DEFAULT_FIXED_BILLS: FixedBillItem[] = [
     reminderDay: 18,
     category: 'business',
     iconName: 'Landmark',
-    notes: 'Składka ZUS oraz zaliczka PIT / VAT',
   },
 ];
 

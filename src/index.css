@@ -106,21 +106,11 @@ html {
 }
 
 .sidebar-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(217, 155, 90, 0.35) transparent;
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 .sidebar-scroll::-webkit-scrollbar {
-  width: 3px;
-}
-.sidebar-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-.sidebar-scroll::-webkit-scrollbar-thumb {
-  background: rgba(217, 155, 90, 0.32);
-  border-radius: 9999px;
-}
-.sidebar-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(217, 155, 90, 0.6);
+  display: none;
 }
 
 @keyframes fadeInFast {

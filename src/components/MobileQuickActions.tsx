@@ -21,6 +21,7 @@ import {
   Landmark,
   Eye,
   EyeOff,
+  X,
 } from 'lucide-react';
 import { usePrivacyMode } from '../context/PrivacyContext';
 import { executeAiCommand, speakText } from '../lib/ai';
@@ -34,6 +35,7 @@ import { triggerAiTaskAddedEffect } from '../lib/effects';
 interface MobileQuickActionsProps {
   currentView: ViewMode;
   onOpenMobileMenu: () => void;
+  onSelectView: (view: ViewMode) => void;
   onQuickAdd: () => void;
   apiKey: string;
   onAddTask: (task: {
@@ -54,6 +56,33 @@ interface MobileQuickActionsProps {
   onAddNoteToTask: (taskName: string, text: string) => boolean;
 }
 
+interface RadialNavItem {
+  id: ViewMode;
+  label: string;
+  shortLabel: string;
+  ring: 'outer' | 'inner';
+  accent?: string;
+  icon: React.ReactNode;
+}
+
+const RADIAL_NAV_ITEMS: RadialNavItem[] = [
+  // Outer arc (7 core daily views)
+  { id: 'today', label: 'Mój Dzień', shortLabel: 'Dzień', ring: 'outer', icon: <Calendar className="w-4 h-4" /> },
+  { id: 'all', label: 'Zlecenia & Projekty', shortLabel: 'Zlecenia', ring: 'outer', icon: <CheckSquare className="w-4 h-4" /> },
+  { id: 'personal', label: 'Moje Sprawy', shortLabel: 'Sprawy', ring: 'outer', accent: 'text-[#7ec29a]', icon: <User className="w-4 h-4" /> },
+  { id: 'finances', label: 'Finanse & Koszty', shortLabel: 'Finanse', ring: 'outer', accent: 'text-[#7ec29a]', icon: <DollarSign className="w-4 h-4" /> },
+  { id: 'mortgage', label: 'Kredyt Mieszkaniowy', shortLabel: 'Kredyt', ring: 'outer', accent: 'text-[#d99b5a]', icon: <Landmark className="w-4 h-4" /> },
+  { id: 'timeline', label: 'Timeline', shortLabel: 'Timeline', ring: 'outer', icon: <Clock className="w-4 h-4" /> },
+  { id: 'pomodoro', label: 'Stoper Sesji 1h', shortLabel: 'Stoper', ring: 'outer', icon: <Timer className="w-4 h-4" /> },
+  // Inner arc (6 tools & settings)
+  { id: 'reminders', label: 'Powiadomienia', shortLabel: 'Alerty', ring: 'inner', accent: 'text-[#d99b5a]', icon: <Bell className="w-3.5 h-3.5" /> },
+  { id: 'offers', label: 'Oferty & Umowy AI', shortLabel: 'Oferty', ring: 'inner', accent: 'text-[#d99b5a]', icon: <MailCheck className="w-3.5 h-3.5" /> },
+  { id: 'converter', label: 'Konwerter Grafiki', shortLabel: 'Grafika', ring: 'inner', icon: <ImageIcon className="w-3.5 h-3.5" /> },
+  { id: 'dwg_converter', label: 'Konwerter DWG → PDF', shortLabel: 'DWG', ring: 'inner', accent: 'text-[#d99b5a]', icon: <DraftingCompass className="w-3.5 h-3.5" /> },
+  { id: 'portfolio_manager', label: 'Portfolio Klienta', shortLabel: 'Portfolio', ring: 'inner', icon: <Globe className="w-3.5 h-3.5" /> },
+  { id: 'settings', label: 'Ustawienia', shortLabel: 'Opcje', ring: 'inner', accent: 'text-[#d99b5a]', icon: <Settings className="w-3.5 h-3.5" /> },
+];
+
 const VIEW_ICONS: Record<ViewMode, React.ReactNode> = {
   today: <Calendar className="w-4 h-4" />,
   all: <CheckSquare className="w-4 h-4" />,
@@ -73,6 +102,7 @@ const VIEW_ICONS: Record<ViewMode, React.ReactNode> = {
 export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
   currentView,
   onOpenMobileMenu,
+  onSelectView,
   onQuickAdd,
   apiKey,
   onAddTask,
@@ -85,6 +115,223 @@ export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
   const [transcript, setTranscript] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
   const { isPrivacyMode, togglePrivacyMode } = usePrivacyMode();
+
+  // Radial semi-circle navigation wheel (press & hold Menu button -> slide -> release)
+  const [isRadialOpen, setIsRadialOpen] = useState(false);
+  const [hoveredRadialView, setHoveredRadialView] = useState<ViewMode | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const radialOpenedViaHoldRef = useRef(false);
+  const suppressNextClickRef = useRef(false);
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const hasDraggedWhileRadialRef = useRef(false);
+  const hoveredRadialRef = useRef<ViewMode | null>(null);
+  const isRadialOpenRef = useRef(false);
+  const wheelCenterRef = useRef<HTMLDivElement | null>(null);
+
+  // Prevent background page scroll on mobile while sliding over the radial semi-circle
+  useEffect(() => {
+    if (!isRadialOpen) return;
+    const preventScroll = (e: TouchEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('touchmove', preventScroll, { passive: false });
+    return () => {
+      window.removeEventListener('touchmove', preventScroll);
+    };
+  }, [isRadialOpen]);
+
+  // Compute polar coordinates for both rings relative to bottom-center of wheel
+  const getRadialNodeOffsets = () => {
+    const viewportW = typeof window !== 'undefined' ? window.innerWidth : 390;
+    const scale = Math.min(1, (viewportW - 24) / 348);
+    const outerRadius = 144 * scale;
+    const innerRadius = 83 * scale;
+
+    const outerItems = RADIAL_NAV_ITEMS.filter((i) => i.ring === 'outer');
+    const innerItems = RADIAL_NAV_ITEMS.filter((i) => i.ring === 'inner');
+
+    const mapRing = (items: RadialNavItem[], radius: number, startDeg: number, endDeg: number) =>
+      items.map((item, idx) => {
+        const t = items.length > 1 ? idx / (items.length - 1) : 0.5;
+        const deg = startDeg + t * (endDeg - startDeg);
+        const rad = (deg * Math.PI) / 180;
+        return {
+          item,
+          dx: Math.cos(rad) * radius,
+          dy: Math.sin(rad) * radius, // negative = upwards
+        };
+      });
+
+    return {
+      scale,
+      outerRadius,
+      innerRadius,
+      nodes: [
+        ...mapRing(outerItems, outerRadius, -166, -14),
+        ...mapRing(innerItems, innerRadius, -158, -22),
+      ],
+    };
+  };
+
+  const findNearestRadialItem = (clientX: number, clientY: number): ViewMode | null => {
+    const wheelEl = wheelCenterRef.current;
+    if (!wheelEl) return null;
+    const rect = wheelEl.getBoundingClientRect();
+    const originX = rect.left + rect.width / 2;
+    const originY = rect.bottom - 18;
+
+    const { nodes, scale } = getRadialNodeOffsets();
+    let bestId: ViewMode | null = null;
+    let bestDist = Infinity;
+    const maxHitDist = 44 * Math.max(0.85, scale);
+
+    for (const n of nodes) {
+      const nx = originX + n.dx;
+      const ny = originY + n.dy;
+      const d = Math.hypot(clientX - nx, clientY - ny);
+      if (d < bestDist) {
+        bestDist = d;
+        bestId = n.item.id;
+      }
+    }
+
+    return bestDist <= maxHitDist ? bestId : null;
+  };
+
+  useEffect(() => {
+    isRadialOpenRef.current = isRadialOpen;
+  }, [isRadialOpen]);
+
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!isRadialOpenRef.current && pointerStartRef.current) {
+        const moved = Math.hypot(
+          e.clientX - pointerStartRef.current.x,
+          e.clientY - pointerStartRef.current.y
+        );
+        // Cancel pending hold if user swiped away before hold triggered
+        if (moved > 18 && holdTimerRef.current !== null) {
+          window.clearTimeout(holdTimerRef.current);
+          holdTimerRef.current = null;
+        }
+        return;
+      }
+
+      if (!isRadialOpenRef.current || !radialOpenedViaHoldRef.current) return;
+
+      if (pointerStartRef.current) {
+        const distFromStart = Math.hypot(
+          e.clientX - pointerStartRef.current.x,
+          e.clientY - pointerStartRef.current.y
+        );
+        if (distFromStart > 16) {
+          hasDraggedWhileRadialRef.current = true;
+        }
+      }
+
+      const nearest = findNearestRadialItem(e.clientX, e.clientY);
+      if (nearest !== hoveredRadialRef.current) {
+        hoveredRadialRef.current = nearest;
+        setHoveredRadialView(nearest);
+        if (nearest && navigator.vibrate) {
+          try {
+            navigator.vibrate(6);
+          } catch {
+            // ignore
+          }
+        }
+      }
+    };
+
+    const handlePointerUp = () => {
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
+
+      if (isRadialOpenRef.current && radialOpenedViaHoldRef.current) {
+        const chosen = hoveredRadialRef.current;
+        if (chosen) {
+          if (navigator.vibrate) {
+            try {
+              navigator.vibrate(10);
+            } catch {
+              // ignore
+            }
+          }
+          onSelectView(chosen);
+          setIsRadialOpen(false);
+          setHoveredRadialView(null);
+          hoveredRadialRef.current = null;
+          radialOpenedViaHoldRef.current = false;
+        } else if (hasDraggedWhileRadialRef.current) {
+          // User dragged away and released on empty space -> dismiss
+          setIsRadialOpen(false);
+          setHoveredRadialView(null);
+          hoveredRadialRef.current = null;
+          radialOpenedViaHoldRef.current = false;
+        } else {
+          // User held in place & lifted without dragging -> keep wheel open for tap selection
+          radialOpenedViaHoldRef.current = false;
+        }
+      }
+
+      pointerStartRef.current = null;
+      hasDraggedWhileRadialRef.current = false;
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('pointerup', handlePointerUp, { passive: true });
+    window.addEventListener('pointercancel', handlePointerUp, { passive: true });
+
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [onSelectView]);
+
+  const handleMenuPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    pointerStartRef.current = { x: e.clientX, y: e.clientY };
+    hasDraggedWhileRadialRef.current = false;
+    radialOpenedViaHoldRef.current = false;
+
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+    }
+
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null;
+      radialOpenedViaHoldRef.current = true;
+      suppressNextClickRef.current = true;
+      isRadialOpenRef.current = true;
+      hoveredRadialRef.current = null;
+      setHoveredRadialView(null);
+      setIsRadialOpen(true);
+      if (navigator.vibrate) {
+        try {
+          navigator.vibrate(15);
+        } catch {
+          // ignore
+        }
+      }
+    }, 220);
+  };
+
+  const handleMenuClick = () => {
+    // If radial wheel was just opened via hold, suppress click so sidebar doesn't toggle
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
+    if (isRadialOpen || isRadialOpenRef.current) return;
+    onOpenMobileMenu();
+  };
+
+  const radialLayout = isRadialOpen ? getRadialNodeOffsets() : null;
+  const activeRadialMeta = hoveredRadialView
+    ? RADIAL_NAV_ITEMS.find((i) => i.id === hoveredRadialView)
+    : null;
 
   const recognitionRef = useRef<any>(null);
   const transcriptAccumulatorRef = useRef('');
@@ -350,7 +597,125 @@ export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
   };
 
   return (
-    <div className="md:hidden fixed bottom-5 right-4 z-40 flex flex-col items-end gap-2 pointer-events-none select-none">
+    <>
+      {/* Radial Semi-Circle Navigation Wheel Overlay (Mobile Hold-to-Select) */}
+      {isRadialOpen && radialLayout && (
+        <div
+          className="md:hidden fixed inset-0 z-50 touch-none select-none animate-in fade-in duration-150"
+          onClick={() => {
+            setIsRadialOpen(false);
+            setHoveredRadialView(null);
+            hoveredRadialRef.current = null;
+          }}
+        >
+          {/* Dimmed frosted backdrop */}
+          <div className="absolute inset-0 bg-black/65 backdrop-blur-[5px]" />
+
+          {/* Active hovered tab floating indicator pill above the semi-circle */}
+          <div
+            className="fixed left-1/2 -translate-x-1/2 z-50 pointer-events-none transition-all duration-150"
+            style={{ bottom: `${Math.round(202 * radialLayout.scale + 22)}px` }}
+          >
+            <div
+              className={`px-4 py-2 rounded-full border backdrop-blur-2xl shadow-2xl flex items-center gap-2 whitespace-nowrap transition-all duration-150 ${
+                activeRadialMeta
+                  ? 'bg-[#241a13]/95 border-[#d99b5a]/60 text-[#f5ede4] scale-105 shadow-[0_0_25px_rgba(217,155,90,0.3)]'
+                  : 'bg-[#140f0c]/90 border-[#382b20] text-[#9e8f82]'
+              }`}
+            >
+              {activeRadialMeta ? (
+                <>
+                  <span className="text-[#d99b5a]">{activeRadialMeta.icon}</span>
+                  <span className="text-xs font-medium tracking-wide">{activeRadialMeta.label}</span>
+                </>
+              ) : (
+                <span className="text-[11px] font-mono">Przesuń na zakładkę</span>
+              )}
+            </div>
+          </div>
+
+          {/* Bottom Semi-Circle Dome */}
+          <div
+            ref={wheelCenterRef}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed left-1/2 -translate-x-1/2 bottom-0 z-50 pointer-events-auto"
+            style={{
+              width: `${Math.round(356 * radialLayout.scale)}px`,
+              height: `${Math.round(196 * radialLayout.scale)}px`,
+            }}
+          >
+            {/* Outer frosted glass semi-circle */}
+            <div
+              className="absolute inset-x-0 bottom-0 rounded-t-full bg-gradient-to-t from-[#110c09]/98 via-[#1a130e]/95 to-[#251b14]/90 backdrop-blur-2xl border-t border-x border-[#d99b5a]/35 shadow-[0_-15px_50px_rgba(0,0,0,0.85)]"
+              style={{ height: `${Math.round(186 * radialLayout.scale)}px` }}
+            />
+
+            {/* Subtle inner concentric guide arc */}
+            <div
+              className="absolute left-1/2 -translate-x-1/2 bottom-0 rounded-t-full border-t border-x border-[#3a2c22]/70 pointer-events-none"
+              style={{
+                width: `${Math.round(226 * radialLayout.scale)}px`,
+                height: `${Math.round(113 * radialLayout.scale)}px`,
+              }}
+            />
+
+            {/* Radial Navigation Nodes (Outer 7 + Inner 6) */}
+            {radialLayout.nodes.map(({ item, dx, dy }) => {
+              const isHovered = hoveredRadialView === item.id;
+              const isCurrent = currentView === item.id;
+              const isOuter = item.ring === 'outer';
+              const sizePx = Math.round((isOuter ? 44 : 38) * Math.max(0.88, radialLayout.scale));
+
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectView(item.id);
+                    setIsRadialOpen(false);
+                    setHoveredRadialView(null);
+                    hoveredRadialRef.current = null;
+                  }}
+                  style={{
+                    left: `calc(50% + ${dx}px)`,
+                    bottom: `${18 - dy}px`,
+                    width: `${sizePx}px`,
+                    height: `${sizePx}px`,
+                  }}
+                  className={`absolute -translate-x-1/2 translate-y-1/2 rounded-full flex items-center justify-center transition-all duration-150 ${
+                    isHovered
+                      ? 'bg-[#d99b5a] text-[#120e0a] scale-125 z-20 shadow-[0_0_24px_rgba(217,155,90,0.75)] ring-2 ring-[#f5ede4]/70'
+                      : isCurrent
+                      ? 'bg-[#2e2117] text-[#f5ede4] border border-[#d99b5a]/65 shadow-[0_0_12px_rgba(217,155,90,0.25)]'
+                      : `bg-[#18120e]/95 border border-[#382b20] ${item.accent || 'text-[#c4b5a5]'} hover:border-[#d99b5a]/50`
+                  }`}
+                >
+                  {item.icon}
+                  {isCurrent && !isHovered && (
+                    <span className="absolute -bottom-0.5 w-1.5 h-1.5 rounded-full bg-[#d99b5a]" />
+                  )}
+                </button>
+              );
+            })}
+
+            {/* Center bottom dismiss button */}
+            <button
+              type="button"
+              onClick={() => {
+                setIsRadialOpen(false);
+                setHoveredRadialView(null);
+                hoveredRadialRef.current = null;
+              }}
+              aria-label="Zamknij koło zakładek"
+              className="absolute left-1/2 -translate-x-1/2 bottom-2.5 w-9 h-9 rounded-full bg-[#1a1410] border border-[#382b20] text-[#9e8f82] hover:text-[#f5ede4] flex items-center justify-center shadow-lg active:scale-90 transition-all"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="md:hidden fixed bottom-5 right-4 z-40 flex flex-col items-end gap-2 pointer-events-none select-none">
       {/* Live Voice Recording Floating Card / Result Toast */}
       {(isRecording || isProcessing || feedback || transcript) && (
         <div className="pointer-events-auto max-w-[280px] p-3 rounded-2xl bg-[#140f0c]/95 backdrop-blur-xl border border-[#382b20] shadow-2xl space-y-1.5 animate-in fade-in slide-in-from-bottom-2 duration-200">
@@ -395,11 +760,17 @@ export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
 
       {/* Main Floating Capsule Dock (Menu + Privacy + Plus + Mic) */}
       <div className="pointer-events-auto flex items-center gap-1.5 p-1.5 rounded-full bg-[#140f0c]/90 backdrop-blur-2xl border border-[#382b20] shadow-[0_10px_35px_rgba(0,0,0,0.8)]">
-        {/* Menu / Sidebar Slide-out Trigger */}
+        {/* Menu / Sidebar Slide-out Trigger (Tap = Sidebar, Hold = Semi-Circle Radial Wheel) */}
         <button
-          onClick={onOpenMobileMenu}
-          title="Otwórz menu widoków"
-          className="w-10 h-10 rounded-full flex items-center justify-center text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] active:scale-90 transition-all"
+          onPointerDown={handleMenuPointerDown}
+          onClick={handleMenuClick}
+          onContextMenu={(e) => e.preventDefault()}
+          title="Kliknij: menu boczne • Przytrzymaj: półokrąg zakładek"
+          className={`w-10 h-10 rounded-full flex items-center justify-center touch-none select-none active:scale-90 transition-all ${
+            isRadialOpen
+              ? 'bg-[#d99b5a]/25 text-[#f1c38e] ring-1 ring-[#d99b5a]/50'
+              : 'text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14]'
+          }`}
         >
           {VIEW_ICONS[currentView] || <Menu className="w-4 h-4" />}
         </button>
@@ -459,6 +830,7 @@ export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
           )}
         </button>
       </div>
-    </div>
+      </div>
+    </>
   );
 };

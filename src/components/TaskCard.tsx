@@ -4,8 +4,6 @@ import { CATEGORIES } from '../data/initialData';
 import { getInitialPreviewsInfo } from '../utils/initialPreviews';
 import { sendTaskReminderEmail, formatScheduledReminder } from '../lib/email';
 import {
-  CheckCircle2,
-  Circle,
   Calendar,
   AlertCircle,
   MoreVertical,
@@ -127,20 +125,8 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           : 'border-[#2b211a]'
       } ${showMenu ? 'z-40' : 'z-0'}`}
     >
-      {/* Top row: Checkbox, Title, Price, Menu */}
+      {/* Top row: Title, Price, Menu */}
       <div className="flex items-start gap-3">
-        <button
-          onClick={handleToggle}
-          className="mt-0.5 flex-shrink-0 text-[#9e8f82] hover:text-[#f5ede4] transition-all duration-150 active:scale-90 hover:scale-110 focus:outline-none"
-          title={isDone ? 'Oznacz jako w toku' : 'Oznacz jako gotowe'}
-        >
-          {isDone ? (
-            <CheckCircle2 className="w-6 h-6 text-[#7ec29a] fill-[#7ec29a]/20" />
-          ) : (
-            <Circle className="w-6 h-6 hover:stroke-[#f5ede4] transition-transform active:scale-90" />
-          )}
-        </button>
-
         <div className="flex-1 min-w-0">
           <div className="flex items-start justify-between gap-2">
             <h3
@@ -153,31 +139,13 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               {task.title}
             </h3>
 
-            {/* Price & Payment Badge */}
+            {/* Price Badge */}
             <div className="flex items-center gap-1.5 flex-shrink-0">
               {task.price !== undefined && task.price !== null && (
-                <span className="inline-flex items-center gap-0.5 px-3 py-1 rounded-full text-xs font-medium font-mono bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/30 privacy-mask" title="Kwota zlecenia">
+                <span className="inline-flex items-center gap-0.5 px-3 py-1 rounded-full text-xs font-medium font-mono bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/30 privacy-mask whitespace-nowrap" title="Kwota zlecenia">
                   <DollarSign className="w-3 h-3 text-[#7ec29a] -mr-0.5" />
                   {Number(task.price).toLocaleString('pl-PL')} zł
                 </span>
-              )}
-              {onTogglePaid && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onTogglePaid(task.id);
-                  }}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono transition-all active:scale-95 ${
-                    isPaid
-                      ? 'bg-[#7ec29a]/20 text-[#9ee2b9] border border-[#7ec29a]/40 shadow-sm shadow-[#7ec29a]/20'
-                      : 'bg-[#1e1713] text-[#9e8f82] border border-[#2e231c] hover:border-[#d99b5a]/40 hover:text-[#f1c38e]'
-                  }`}
-                  title={isPaid ? 'Zlecenie opłacone. Kliknij, aby zmienić.' : 'Zlecenie oczekuje na płatność. Kliknij, aby oznaczyć jako opłacone.'}
-                >
-                  <DollarSign className="w-3 h-3" />
-                  <span>{isPaid ? 'Opłacone' : 'Oczekuje'}</span>
-                </button>
               )}
             </div>
           </div>
@@ -194,8 +162,78 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             </div>
           )}
 
+          {/* Quick Symbol Toggles: ✓ (Gotowe) • $ (Opłacone) • 💬 (Czekam na uwagi) */}
+          <div className="mt-3 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleToggle();
+              }}
+              aria-label={isDone ? 'Oznacz jako w toku' : 'Oznacz jako gotowe'}
+              title={isDone ? 'Gotowe — kliknij, aby cofnąć' : 'Oznacz jako gotowe'}
+              className={`h-9 flex-1 rounded-2xl border flex items-center justify-center transition-all active:scale-95 ${
+                isDone
+                  ? 'bg-[#7ec29a]/25 text-[#9ee2b9] border-[#7ec29a]/60 shadow-sm shadow-[#7ec29a]/20'
+                  : 'bg-[#18120e] text-[#9e8f82] border-[#2e231c] hover:border-[#7ec29a]/40 hover:text-[#f5ede4]'
+              }`}
+            >
+              <Check className={`w-4 h-4 ${isDone ? 'stroke-[2.75] text-[#7ec29a]' : 'stroke-[2]'}`} />
+            </button>
+
+            {onTogglePaid && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!isPaid) {
+                    confetti({
+                      particleCount: 50,
+                      spread: 60,
+                      origin: { y: 0.8 },
+                      colors: ['#f5ede4', '#d99b5a', '#7ec29a', '#c88d51'],
+                    });
+                  }
+                  onTogglePaid(task.id);
+                }}
+                aria-label={isPaid ? 'Cofnij status opłacone' : 'Oznacz jako opłacone'}
+                title={isPaid ? 'Opłacone — kliknij, aby cofnąć' : 'Oznacz jako opłacone'}
+                className={`h-9 flex-1 rounded-2xl border flex items-center justify-center transition-all active:scale-95 ${
+                  isPaid
+                    ? 'bg-[#7ec29a]/25 text-[#9ee2b9] border-[#7ec29a]/60 shadow-sm shadow-[#7ec29a]/20'
+                    : 'bg-[#18120e] text-[#9e8f82] border-[#2e231c] hover:border-[#d99b5a]/40 hover:text-[#f1c38e]'
+                }`}
+              >
+                <DollarSign className={`w-4 h-4 ${isPaid ? 'stroke-[2.5] text-[#7ec29a]' : ''}`} />
+              </button>
+            )}
+
+            {onToggleWaitingForFeedback && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleWaitingForFeedback(task.id);
+                }}
+                aria-label="Czekam na uwagi"
+                title={
+                  task.isWaitingForFeedback
+                    ? 'Czekam na uwagi — kliknij, aby wyłączyć'
+                    : 'Włącz: Czekam na uwagi klienta'
+                }
+                className={`h-9 flex-1 rounded-2xl border flex items-center justify-center transition-all active:scale-95 ${
+                  task.isWaitingForFeedback
+                    ? 'bg-[#7c3aed]/25 text-[#e9d5ff] border-[#a855f7]/60 shadow-sm shadow-[#a855f7]/20'
+                    : 'bg-[#18120e] text-[#9e8f82] border-[#2e231c] hover:border-[#a855f7]/40 hover:text-[#d8b4fe]'
+                }`}
+              >
+                <MessageSquare className={`w-4 h-4 ${task.isWaitingForFeedback ? 'text-[#c084fc]' : ''}`} />
+              </button>
+            )}
+          </div>
+
           {/* Badges and metadata */}
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+          <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
             {/* Wskaźnik przeniesienia z poprzedniego miesiąca */}
             {(() => {
               const rollover = getTaskRolloverInfo(task);
@@ -210,42 +248,6 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                 </span>
               );
             })()}
-
-            {/* Przełącznik: Czekam na uwagi */}
-            {onToggleWaitingForFeedback && !isDone && !isPaid && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleWaitingForFeedback(task.id);
-                }}
-                className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-full border text-[11px] font-medium transition-all active:scale-95 ${
-                  task.isWaitingForFeedback
-                    ? 'bg-[#7c3aed]/25 text-[#e9d5ff] border-[#a855f7]/60 shadow-sm shadow-[#a855f7]/20 ring-1 ring-[#a855f7]/30'
-                    : 'bg-[#1e1713] text-[#9e8f82] border-[#2e231c] hover:border-[#a855f7]/40 hover:text-[#d8b4fe]'
-                }`}
-                title={
-                  task.isWaitingForFeedback
-                    ? 'Włączone: Czekam na uwagi klienta (zlecenie na dole listy). Kliknij, aby wyłączyć.'
-                    : 'Kliknij, aby włączyć: Czekam na uwagi klienta (zlecenie poleci na dół listy w toku).'
-                }
-              >
-                <MessageSquare className={`w-3 h-3 ${task.isWaitingForFeedback ? 'text-[#c084fc]' : 'text-[#7a6b5e]'}`} />
-                <span>Czekam na uwagi</span>
-                {/* Mini przełącznik iOS-style */}
-                <span
-                  className={`w-6 h-3.5 rounded-full flex items-center p-0.5 transition-colors duration-200 ${
-                    task.isWaitingForFeedback ? 'bg-[#9333ea]' : 'bg-[#2b211a]'
-                  }`}
-                >
-                  <span
-                    className={`w-2.5 h-2.5 rounded-full bg-white transition-transform duration-200 ${
-                      task.isWaitingForFeedback ? 'translate-x-2.5 shadow-sm' : 'translate-x-0 bg-[#857567]'
-                    }`}
-                  />
-                </span>
-              </button>
-            )}
 
             {/* Status Badge */}
             <span

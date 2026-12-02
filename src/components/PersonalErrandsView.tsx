@@ -762,7 +762,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="text-base font-semibold text-[#f5ede4] leading-tight">
-                            {bill.title}
+                            {bill.id === 'mortgage_overpayment' ? 'Dyspozycja' : bill.title}
                           </h3>
                           {bill.id === 'mortgage_overpayment' && (
                             <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-[#b49be2]/20 text-[#d4bcf6] border border-[#b49be2]/35">
@@ -775,11 +775,6 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                             </span>
                           )}
                         </div>
-                        {bill.notes && (
-                          <span className="text-[11px] text-[#9e8f82] line-clamp-1 mt-0.5">
-                            {bill.notes}
-                          </span>
-                        )}
                       </div>
                     </div>
 

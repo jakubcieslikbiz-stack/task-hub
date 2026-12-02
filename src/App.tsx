@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import type { Task, Note, ViewMode, Status, MonthlyCosts, PortfolioProject, MonthlyReport } from './types';
 import confetti from 'canvas-confetti';
 import { isTaskPaid } from './types';
-import { INITIAL_TASKS, INITIAL_NOTES, CATEGORIES } from './data/initialData';
+import { INITIAL_TASKS, INITIAL_NOTES } from './data/initialData';
 import { INITIAL_PORTFOLIO_PROJECTS } from './data/initialPortfolio';
 import { Sidebar } from './components/Sidebar';
 import { MobileQuickActions } from './components/MobileQuickActions';
@@ -1806,138 +1806,39 @@ export function App() {
             />
           ) : currentView === 'all' ? (
             <div className="space-y-4">
-              {/* Filter pills: Status, Category & Layout Switcher */}
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-[#2e231c]">
-                <div className="flex flex-wrap items-center gap-2 max-w-full">
-                  {/* Status Pills */}
-                  <div className="flex items-center gap-1 glass-pill p-1 rounded-full border border-[#2e231c] text-xs overflow-x-auto max-w-full scrollbar-none">
-                    <button
-                      onClick={() => setStatusFilter('all')}
-                      className={`px-2.5 sm:px-3 py-1 rounded-full whitespace-nowrap shrink-0 transition-all ${
-                        statusFilter === 'all'
-                          ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
-                          : 'text-[#9e8f82] hover:text-[#f5ede4]'
-                      }`}
-                    >
-                      Wszystkie
-                    </button>
-                    <button
-                      onClick={() => setStatusFilter('in_progress')}
-                      className={`px-2.5 sm:px-3 py-1 rounded-full whitespace-nowrap shrink-0 transition-all ${
-                        statusFilter === 'in_progress'
-                          ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
-                          : 'text-[#9e8f82] hover:text-[#f5ede4]'
-                      }`}
-                    >
-                      W toku
-                    </button>
-                    <button
-                      onClick={() => setStatusFilter('todo')}
-                      className={`px-2.5 sm:px-3 py-1 rounded-full whitespace-nowrap shrink-0 transition-all ${
-                        statusFilter === 'todo'
-                          ? 'bg-[#c084fc] text-[#120e0a] font-semibold shadow-sm'
-                          : 'text-[#c084fc]/80 hover:text-[#e9d5ff]'
-                      }`}
-                    >
-                      📋 Do decyzji
-                    </button>
-                    <button
-                      onClick={() => setStatusFilter('done')}
-                      className={`px-2.5 sm:px-3 py-1 rounded-full whitespace-nowrap shrink-0 transition-all ${
-                        statusFilter === 'done'
-                          ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
-                          : 'text-[#9e8f82] hover:text-[#f5ede4]'
-                      }`}
-                    >
-                      Gotowe
-                    </button>
-                    <button
-                      onClick={() => setStatusFilter('paid')}
-                      className={`px-2.5 sm:px-3 py-1 rounded-full whitespace-nowrap shrink-0 transition-all ${
-                        statusFilter === 'paid'
-                          ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
-                          : 'text-[#9e8f82] hover:text-[#f5ede4]'
-                      }`}
-                    >
-                      Opłacone
-                    </button>
-                  </div>
-
-                  {/* Layout Mode Switch: Tabela (Default) vs Karty */}
-                  <div className="flex items-center gap-1 glass-pill p-1 rounded-full border border-[#2e231c] text-xs">
-                    <button
-                      onClick={() => setTasksLayoutMode('table')}
-                      className={`flex items-center gap-1.5 px-3 py-1 rounded-full transition-all ${
-                        tasksLayoutMode === 'table'
-                          ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
-                          : 'text-[#9e8f82] hover:text-[#f5ede4]'
-                      }`}
-                      title="Widok tabeli"
-                    >
-                      <Table className="w-3.5 h-3.5" />
-                      <span>Tabela</span>
-                    </button>
-                    <button
-                      onClick={() => setTasksLayoutMode('cards')}
-                      className={`flex items-center gap-1.5 px-3 py-1 rounded-full transition-all ${
-                        tasksLayoutMode === 'cards'
-                          ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
-                          : 'text-[#9e8f82] hover:text-[#f5ede4]'
-                      }`}
-                      title="Widok kafelków"
-                    >
-                      <LayoutGrid className="w-3.5 h-3.5" />
-                      <span>Karty</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Categories filter (only for Zlecenia & Projekty) */}
-                <div className="flex items-center gap-1.5 overflow-x-auto max-w-full py-1">
+              {/* Desktop-only Layout Mode Switch (mobile always renders Cards, no status/category filter bar) */}
+              <div className="hidden md:flex items-center justify-end mb-4 pb-3 border-b border-[#2e231c]">
+                <div className="flex items-center gap-1 glass-pill p-1 rounded-full border border-[#2e231c] text-xs shrink-0">
                   <button
-                    onClick={() => setSelectedCategory(null)}
-                    className={`px-3 py-1 rounded-full text-xs font-medium border whitespace-nowrap transition-all ${
-                      selectedCategory === null
-                        ? 'bg-[#f5ede4] text-[#120e0a] border-[#f5ede4] font-semibold shadow-sm'
-                        : 'glass-pill text-[#9e8f82] border-[#2e231c] hover:text-[#f5ede4] hover:bg-[#251b14]'
+                    onClick={() => setTasksLayoutMode('table')}
+                    className={`flex items-center gap-1.5 px-3 py-1 rounded-full transition-all ${
+                      tasksLayoutMode === 'table'
+                        ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
+                        : 'text-[#9e8f82] hover:text-[#f5ede4]'
                     }`}
+                    title="Widok tabeli"
                   >
-                    Wszystkie kategorie
+                    <Table className="w-3.5 h-3.5" />
+                    <span>Tabela</span>
                   </button>
-                  {CATEGORIES.filter((c) => c.id !== 'personal').map((cat) => {
-                    const isSelected = selectedCategory === cat.id;
-                    return (
-                      <button
-                        key={cat.id}
-                        onClick={() => setSelectedCategory(isSelected ? null : cat.id)}
-                        className={`px-3 py-1 rounded-full text-xs font-medium border whitespace-nowrap transition-all ${
-                          isSelected
-                            ? 'bg-[#f5ede4] text-[#120e0a] border-[#f5ede4] font-semibold shadow-sm'
-                            : `${cat.color} hover:opacity-100`
-                        }`}
-                      >
-                        {cat.name}
-                      </button>
-                    );
-                  })}
+                  <button
+                    onClick={() => setTasksLayoutMode('cards')}
+                    className={`flex items-center gap-1.5 px-3 py-1 rounded-full transition-all ${
+                      tasksLayoutMode === 'cards'
+                        ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
+                        : 'text-[#9e8f82] hover:text-[#f5ede4]'
+                    }`}
+                    title="Widok kafelków"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span>Karty</span>
+                  </button>
                 </div>
               </div>
 
-              {/* View Rendering: Table (Default) or Cards */}
-              {tasksLayoutMode === 'table' ? (
-                <TaskTable
-                  tasks={filteredTasks}
-                  onToggleStatus={handleToggleStatus}
-                  onTogglePaid={handleTogglePaid}
-                  onUpdateStatus={handleUpdateStatus}
-                  onToggleSubtask={handleToggleSubtask}
-                  onEdit={handleOpenEdit}
-                  onDelete={handleDeleteTask}
-                  onOpenNew={() => handleOpenNew('in_progress', 'work')}
-                  onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
-                />
-              ) : filteredTasks.length === 0 ? (
-                <div className="py-16 text-center flex flex-col items-center justify-center border border-dashed border-[#2e231c] rounded-3xl p-6">
+              {/* View Rendering: Mobile ALWAYS Cards, Desktop Table (Default) or Cards */}
+              {filteredTasks.length === 0 ? (
+                <div className="py-16 text-center flex flex-col items-center justify-center border border-dashed border-[#2e231c] rounded-3xl p-6 glass-panel">
                   <h3 className="text-base font-light text-[#f5ede4]">
                     Brak zleceń do wyświetlenia
                   </h3>
@@ -1951,6 +1852,39 @@ export function App() {
                     + Dodaj nowe zlecenie
                   </button>
                 </div>
+              ) : tasksLayoutMode === 'table' ? (
+                <>
+                  {/* Desktop: Table */}
+                  <div className="hidden md:block">
+                    <TaskTable
+                      tasks={filteredTasks}
+                      onToggleStatus={handleToggleStatus}
+                      onTogglePaid={handleTogglePaid}
+                      onUpdateStatus={handleUpdateStatus}
+                      onToggleSubtask={handleToggleSubtask}
+                      onEdit={handleOpenEdit}
+                      onDelete={handleDeleteTask}
+                      onOpenNew={() => handleOpenNew('in_progress', 'work')}
+                      onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
+                    />
+                  </div>
+                  {/* Mobile: Always Cards */}
+                  <div className="md:hidden space-y-3">
+                    {filteredTasks.map((task) => (
+                      <TaskCard
+                        key={task.id}
+                        task={task}
+                        onToggleStatus={handleToggleStatus}
+                        onTogglePaid={handleTogglePaid}
+                        onUpdateStatus={handleUpdateStatus}
+                        onToggleSubtask={handleToggleSubtask}
+                        onEdit={handleOpenEdit}
+                        onDelete={handleDeleteTask}
+                        onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
+                      />
+                    ))}
+                  </div>
+                </>
               ) : (
                 <div className="space-y-3">
                   {filteredTasks.map((task) => (
@@ -1977,7 +1911,7 @@ export function App() {
                 onToggleStatus={handleToggleStatus}
                 onNavigateToAll={() => {
                   setCurrentView('all');
-                  setStatusFilter('in_progress');
+                  setStatusFilter('all');
                 }}
               />
               <RecentActivityAndGoals
@@ -1990,10 +1924,15 @@ export function App() {
         </div>
       </main>
 
-      {/* Mobile Floating Quick Action Capsule (FAB with Menu + Plus + Mic) */}
+      {/* Mobile Floating Quick Action Capsule (FAB with Menu + Privacy + Plus + Mic) */}
       <MobileQuickActions
         currentView={currentView}
         onOpenMobileMenu={() => setIsMobileMenuOpen((prev) => !prev)}
+        onSelectView={(view) => {
+          setCurrentView(view);
+          setIsMobileMenuOpen(false);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
         onQuickAdd={() => handleOpenNew('in_progress')}
         apiKey={apiKey}
         onAddTask={handleAiAddTask}
