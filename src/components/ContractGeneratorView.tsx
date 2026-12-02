@@ -106,8 +106,9 @@ WYKONAWCĄ: Jakub Cieślik — JC Studio, tel. +48 600 113 078, e-mail: jc.visua
 3. Po ok. 3–4 dniach roboczych Wykonawca przedstawi ujęcia wstępne / wersję roboczą do akceptacji kierunku prac.
 
 § 2. Poprawki i odbiór
-1. W cenie ujęte są 2 bezpłatne rundy poprawek, zgłaszane zbiorczo w ramach pierwotnego zakresu zlecenia.
-2. Zmiany wykraczające poza ustalony zakres lub dodatkowe rundy poprawek są wyceniane osobno przed realizacją.
+1. W cenie ujęte są 2 bezpłatne rundy poprawek, zgłaszane zbiorczo w ramach pierwotnego zakresu zlecenia; zmiany wykraczające poza zakres wyceniane są osobno.
+2. Zamawiający przekazuje uwagi w ciągu 3 dni roboczych od otrzymania etapu. Brak odpowiedzi w terminie 5 dni roboczych oznacza akceptację etapu (a przy wersji końcowej — odbiór dzieła i podstawę do wystawienia faktury).
+3. W przypadku przestoju z winy Zamawiającego (brak odpowiedzi lub materiałów) przekraczającego 14 dni Wykonawca ma prawo rozliczyć zrealizowany etap (nie mniej niż 70% wynagrodzenia po przesłaniu ujęć wstępnych), a ewentualna kontynuacja prac wymaga ustalenia nowego terminu w grafiku.
 
 § 3. Wynagrodzenie i płatność
 1. Wynagrodzenie wynosi 3 600 zł netto (+ 23% VAT).
