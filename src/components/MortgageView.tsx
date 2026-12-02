@@ -11,6 +11,7 @@ import {
   calculateOverpaymentPacing,
   calculateSingleOverpaymentImpact,
   getOverpaymentBillingMonth,
+  formatYearsMonthsPolish,
 } from '../lib/mortgage';
 import confetti from 'canvas-confetti';
 import { sendTaskReminderEmail } from '../lib/email';
@@ -208,8 +209,11 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
     });
   }, [payments, baseTarget, config.regularInstallment]);
 
-  // Nazwa kredytu bez zbędnego dopisku Pekao w nawiasie
-  const displayLoanName = (config.loanName || 'Kredyt mieszkaniowy').replace(/\s*\(?Bank Pekao\)?/gi, '').trim();
+  // Nazwa kredytu w czystej, krótkiej formie ("Kredyt mieszkaniowy")
+  const displayLoanName = (config.loanName || 'Kredyt mieszkaniowy')
+    .replace(/\s*-\s*r\.\s*równe/gi, '')
+    .replace(/\s*\(?Bank Pekao\)?/gi, '')
+    .trim() || 'Kredyt mieszkaniowy';
 
   // Live podgląd oszczędności i skrócenia czasu przy wpisywaniu kwoty nadpłaty w modalu
   const previewOverpaymentNum = parseFloat(paymentOverpayment) || 0;
@@ -231,18 +235,6 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
 
   // Wymagana nadpłata miesięczna do trzymania się terminu
   const requiredMonthlyOverpayment = Math.round(sim.requiredMonthlyOverpayment);
-
-  // Szybki wybór terminu (np. 5, 7, 10, 15 lat)
-  const handleSetQuickTerm = (years: number) => {
-    const targetDate = new Date(now.getFullYear() + years, now.getMonth(), 1);
-    setCustomTargetYear(targetDate.getFullYear());
-    setCustomTargetMonth(targetDate.getMonth() + 1);
-  };
-
-  const isQuickSelected = (years: number) => {
-    const targetDate = new Date(now.getFullYear() + years, now.getMonth(), 1);
-    return customTargetYear === targetDate.getFullYear() && customTargetMonth === targetDate.getMonth() + 1;
-  };
 
   // Ustawienie wyliczonej nadpłaty jako cel bazowy
   const handleApplyAsTarget = () => {
@@ -518,63 +510,36 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
       <div className="p-4 sm:p-5 rounded-3xl border border-[#d99b5a]/35 bg-gradient-to-r from-[#1c140e] via-[#16100c] to-[#120e0a] flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <CalendarDays className="w-4 h-4 text-[#d99b5a]" />
+            <CalendarDays className="w-4 h-4 text-[#d99b5a] shrink-0" />
             <span className="text-xs font-medium text-[#f5ede4]">Wskaż kiedy chcesz spłacić kredyt:</span>
           </div>
-          <div className="flex items-center gap-2 text-xs text-[#9e8f82] font-mono">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[#9e8f82] font-mono">
             <span>Docelowo: <strong className="text-[#f1c38e] font-semibold">{sim.payoffDateFormatted}</strong></span>
             <span>•</span>
-            <span>za {sim.yearsRemaining} l. {sim.monthsRemainder} m. • <strong className="text-[#f5ede4] font-semibold">{sim.monthsRemaining} rat</strong> do końca</span>
+            <span className="text-[#f5ede4] font-medium">{formatYearsMonthsPolish(sim.monthsRemaining)}</span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Szybkie przyciski */}
-          <div className="flex items-center gap-1 p-1 rounded-2xl bg-[#120e0a] border border-[#2e231c]">
-            {[5, 7, 10, 15].map((yr) => (
-              <button
-                key={yr}
-                onClick={() => handleSetQuickTerm(yr)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-mono font-medium transition-all ${
-                  isQuickSelected(yr)
-                    ? 'bg-[#d99b5a] text-[#120e0a] shadow-md'
-                    : 'text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14]'
-                }`}
-              >
-                {yr} lat
-              </button>
-            ))}
-          </div>
-
-          {/* Ręczny wybór miesiąca i roku */}
-          <div className="flex items-center gap-1.5">
-            <select
-              value={customTargetMonth}
-              onChange={(e) => setCustomTargetMonth(parseInt(e.target.value, 10))}
-              className="bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] text-[#f5ede4] text-xs rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
-            >
-              {POLISH_MONTHS.map((m, idx) => (
-                <option key={idx} value={idx + 1} className="bg-[#140f0c]">
-                  {m}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={customTargetYear}
-              onChange={(e) => setCustomTargetYear(parseInt(e.target.value, 10))}
-              className="bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] text-[#f5ede4] text-xs font-mono rounded-xl px-2.5 py-1.5 outline-none cursor-pointer"
-            >
-              {Array.from({ length: 29 }).map((_, i) => {
-                const yr = 2027 + i;
-                return (
-                  <option key={yr} value={yr} className="bg-[#140f0c]">
-                    {yr}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
+        {/* Pojedyncze pole edycji docelowej daty spłaty */}
+        <div className="flex items-center">
+          <input
+            type="month"
+            value={`${customTargetYear}-${String(customTargetMonth).padStart(2, '0')}`}
+            min={`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`}
+            max="2055-12"
+            onChange={(e) => {
+              const val = e.target.value;
+              if (!val) return;
+              const [yStr, mStr] = val.split('-');
+              const y = parseInt(yStr, 10);
+              const m = parseInt(mStr, 10);
+              if (!isNaN(y) && !isNaN(m)) {
+                setCustomTargetYear(y);
+                setCustomTargetMonth(m);
+              }
+            }}
+            className="bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] text-[#f5ede4] text-xs font-mono rounded-xl px-3 py-2 outline-none cursor-pointer [color-scheme:dark]"
+          />
         </div>
       </div>
 
@@ -787,18 +752,13 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
       {/* SEKCJA: HISTORIA OPERACJI PEKAO (CZYSTA, PRZEJRZYSTA) */}
       <div className="glass-panel rounded-3xl border border-[#2e231c] overflow-hidden">
         <div className="p-4 sm:p-5 border-b border-[#2e231c] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <h3 className="text-base font-medium text-[#f5ede4]">
-              Historia spłat i nadpłat
-            </h3>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#d99b5a]/20 text-[#f1c38e] border border-[#d99b5a]/30">
-              {payments.length} wpisów
-            </span>
-          </div>
+          <h3 className="text-base font-medium text-[#f5ede4]">
+            Historia spłat i nadpłat
+          </h3>
 
           <button
             onClick={() => setShowHistory(!showHistory)}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#9e8f82] hover:text-[#f5ede4] transition-colors"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#9e8f82] hover:text-[#f5ede4] transition-colors whitespace-nowrap shrink-0"
           >
             <span>{showHistory ? 'Zwiń tabelę' : 'Rozwiń tabelę'}</span>
             {showHistory ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}

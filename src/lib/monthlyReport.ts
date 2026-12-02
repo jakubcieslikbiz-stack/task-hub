@@ -133,6 +133,7 @@ export const generateMonthlyReport = (
     title: t.title,
     price: Number(t.price) || 0,
     status: t.status,
+    isPaid: Boolean(t.isPaid || t.status === 'paid'),
     category: t.category,
     dueDate: t.dueDate,
     completedAt: t.completedAt,

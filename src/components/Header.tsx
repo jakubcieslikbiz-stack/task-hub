@@ -77,8 +77,8 @@ export const Header: React.FC<HeaderProps> = ({
           </p>
         </div>
 
-        {/* Action Controls: Privacy Mode Button */}
-        <div className="flex items-center gap-2 self-start sm:self-end">
+        {/* Action Controls: Privacy Mode Button (Desktop only - on mobile lives in floating dock) */}
+        <div className="hidden md:flex items-center gap-2 self-start sm:self-end">
           <button
             type="button"
             onClick={togglePrivacyMode}

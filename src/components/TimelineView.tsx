@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React from 'react';
 import type { Task } from '../types';
 import { sortTasksByClosestDeadline } from '../utils/taskSort';
 import { getInitialPreviewsInfo } from '../utils/initialPreviews';
-import { ChevronLeft, ChevronRight, Clock, Camera } from 'lucide-react';
+import { Camera } from 'lucide-react';
 
 interface TimelineViewProps {
   tasks: Task[];
@@ -18,8 +18,8 @@ const DAY_NAMES = ['Nd', 'Pn', 'Wt', 'Śr', 'Czw', 'Pt', 'Sob'];
 
 export const TimelineView: React.FC<TimelineViewProps> = ({ tasks, onEditTask }) => {
   const now = new Date();
-  const [currentYear, setCurrentYear] = useState(now.getFullYear());
-  const [currentMonth, setCurrentMonth] = useState(now.getMonth()); // 0-indexed
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth(); // 0-indexed
 
   // Format date to local YYYY-MM-DD
   const toLocalDateStr = (d: Date): string => {
@@ -41,31 +41,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ tasks, onEditTask })
   const monthStart = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-01`;
   const monthEnd = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
 
-  const handlePrevMonth = () => {
-    if (currentMonth === 0) {
-      setCurrentMonth(11);
-      setCurrentYear((y) => y - 1);
-    } else {
-      setCurrentMonth((m) => m - 1);
-    }
-  };
-
-  const handleNextMonth = () => {
-    if (currentMonth === 11) {
-      setCurrentMonth(0);
-      setCurrentYear((y) => y + 1);
-    } else {
-      setCurrentMonth((m) => m + 1);
-    }
-  };
-
-  const handleJumpToCurrent = () => {
-    setCurrentYear(now.getFullYear());
-    setCurrentMonth(now.getMonth());
-  };
-
-  const isCurrentMonth = currentYear === now.getFullYear() && currentMonth === now.getMonth();
-
   // Filter tasks that overlap with the current month (od 1 do ostatniego dnia) and sort by closest deadline
   const relevantTasks = sortTasksByClosestDeadline(
     tasks.filter((task) => {
@@ -81,107 +56,33 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ tasks, onEditTask })
 
   return (
     <div className="space-y-4">
-      {/* Header & Month Navigation */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 glass-panel p-5 rounded-3xl border border-[#2b211a] shadow-2xl">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-[#d99b5a] flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#d99b5a] animate-pulse" />
-              Harmonogram miesięczny (1 – {daysInMonth} {MONTH_NAMES[currentMonth].slice(0, 3)})
-            </span>
+      {/* Key Metrics Summary (Ilość zleceń, Opłacone, Łączna wartość) */}
+      <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
+        <div className="glass-panel rounded-2xl border border-[#2e231c] px-3 py-3 sm:px-5 sm:py-4 text-center sm:text-left">
+          <div className="text-[10px] sm:text-xs font-mono uppercase tracking-wider text-[#9e8f82] truncate">
+            Ilość zleceń
           </div>
-          <h2 className="text-lg font-light text-[#f5ede4] flex items-center gap-2 mt-0.5">
-            <Clock className="w-5 h-5 text-[#d99b5a]" />
-            Timeline zleceń — {MONTH_NAMES[currentMonth]} {currentYear}
-          </h2>
-          <p className="text-xs text-[#9e8f82] font-light mt-0.5">
-            Zlecenia i terminy rozłożone od 1 do {daysInMonth} dnia bieżącego miesiąca
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handlePrevMonth}
-            className="p-2 rounded-xl text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors"
-            title="Poprzedni miesiąc"
-          >
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-
-          <span className="px-4 py-1.5 rounded-full bg-[#1a1410] font-mono text-xs text-[#f5ede4] border border-[#2e231c] min-w-[170px] text-center shadow-inner font-medium">
-            {MONTH_NAMES[currentMonth]} {currentYear}
-          </span>
-
-          <button
-            onClick={handleNextMonth}
-            className="p-2 rounded-xl text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors"
-            title="Następny miesiąc"
-          >
-            <ChevronRight className="w-5 h-5" />
-          </button>
-
-          {!isCurrentMonth && (
-            <button
-              onClick={handleJumpToCurrent}
-              className="text-xs text-[#d99b5a] hover:text-[#f1c38e] px-3 py-1.5 rounded-full border border-[#d99b5a]/30 bg-[#d99b5a]/10 ml-1 transition-colors font-medium"
-            >
-              Bieżący miesiąc
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Month Metrics Summary Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 rounded-2xl bg-[#140f0c] border border-[#2e231c] text-xs">
-        <div className="flex items-center gap-4 text-[#9e8f82]">
-          <span>
-            Zleceń w miesiącu: <strong className="text-[#f5ede4] font-mono">{relevantTasks.length}</strong>
-          </span>
-          <span>•</span>
-          <span>
-            Opłacone: <strong className="text-[#7ec29a] font-mono">{paidCount}</strong>
-          </span>
-          <span>•</span>
-          <span>
-            Łączna wartość: <strong className="text-[#f5ede4] font-mono">{monthTotalValue.toLocaleString('pl-PL')} zł</strong>
-          </span>
-        </div>
-        <div className="text-[11px] text-[#7a6b5e] font-mono">
-          Przesuwaj w poziomie, aby zobaczyć cały miesiąc (1 – {daysInMonth})
-        </div>
-      </div>
-
-      {/* Visual Timeline Legend: Ujęcia wstępne vs Realizacja */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 rounded-2xl bg-[#140f0c] border border-[#2e231c] text-xs">
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="flex items-center gap-2">
-            <span className="w-5 h-3 rounded-full bg-gradient-to-r from-[#d99b5a] to-[#e6ab6e] shadow-sm flex items-center justify-center text-[8px] font-bold text-[#120e0a]">
-              📸
-            </span>
-            <span className="text-[#f1c38e] font-mono text-[11px]">
-              Ujęcia wstępne (3 dni rob. &lt; 1500 zł • 4 dni rob. ≥ 1500 zł)
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="w-5 h-3 rounded-full bg-[#f5ede4] shadow-sm flex items-center justify-center text-[8px] text-[#120e0a] font-bold">
-              •
-            </span>
-            <span className="text-[#c4b5a5] font-mono text-[11px]">
-              Faza realizacji & Finał
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="w-5 h-3 rounded-full bg-[#7ec29a] shadow-sm flex items-center justify-center text-[8px] text-[#120e0a] font-bold">
-              ✓
-            </span>
-            <span className="text-[#7ec29a] font-mono text-[11px]">
-              Opłacone
-            </span>
+          <div className="mt-1 text-lg sm:text-2xl font-light text-[#f5ede4] font-mono">
+            {relevantTasks.length}
           </div>
         </div>
 
-        <div className="text-[11px] text-[#7a6b5e] font-mono">
-          Kliknij zlecenie, aby edytować
+        <div className="glass-panel rounded-2xl border border-[#7ec29a]/25 px-3 py-3 sm:px-5 sm:py-4 text-center sm:text-left">
+          <div className="text-[10px] sm:text-xs font-mono uppercase tracking-wider text-[#7ec29a] truncate">
+            Opłacone
+          </div>
+          <div className="mt-1 text-lg sm:text-2xl font-light text-[#7ec29a] font-mono">
+            {paidCount}
+          </div>
+        </div>
+
+        <div className="glass-panel rounded-2xl border border-[#d99b5a]/25 px-3 py-3 sm:px-5 sm:py-4 text-center sm:text-left">
+          <div className="text-[10px] sm:text-xs font-mono uppercase tracking-wider text-[#d99b5a] truncate">
+            Łączna wartość
+          </div>
+          <div className="mt-1 text-base sm:text-2xl font-light text-[#f5ede4] font-mono privacy-mask whitespace-nowrap">
+            {monthTotalValue.toLocaleString('pl-PL')} zł
+          </div>
         </div>
       </div>
 

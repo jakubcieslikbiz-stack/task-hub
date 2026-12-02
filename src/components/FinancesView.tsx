@@ -87,9 +87,14 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
 
   const isCurrentMonth = currentYear === now.getFullYear() && currentMonth === now.getMonth();
 
+  // Sprawdź czy wybrany miesiąc ma zapisany zarchiwizowany raport (np. po kliknięciu "Zakończ miesiąc")
+  const archivedReport = reports.find(
+    (r) => r.year === currentYear && r.month === currentMonth + 1
+  );
+
   // Filter tasks belonging to selected month (from 1st to last day, excluding personal errands) with uncompleted task rollover
   const ym = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
-  const monthTasks = tasks.filter((t) => {
+  const liveMonthTasks = tasks.filter((t) => {
     if (t.category === 'personal') return false;
     const createdYm = t.createdAt ? t.createdAt.slice(0, 7) : '';
     const dueYm = t.dueDate ? t.dueDate.slice(0, 7) : '';
@@ -105,6 +110,34 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
     return false;
   });
 
+  // Dla zamkniętych / zarchiwizowanych miesięcy połącz aktywne zlecenia ze zleceniami z raportu miesięcznego
+  const isArchivedMonthView = Boolean(
+    archivedReport &&
+      (archivedReport.orders.length > 0 || archivedReport.financials.paidRevenue > 0) &&
+      (!isCurrentMonth || liveMonthTasks.length === 0)
+  );
+
+  const liveTaskIds = new Set(liveMonthTasks.map((t) => t.id));
+  const archivedOnlyTasks: Task[] = isArchivedMonthView && archivedReport
+    ? archivedReport.orders
+        .filter((o) => !liveTaskIds.has(o.id))
+        .map((o) => ({
+          id: o.id,
+          title: o.title,
+          price: o.price,
+          status: o.status,
+          isPaid: o.isPaid !== undefined ? o.isPaid : o.status === 'paid' || o.status === 'done',
+          category: o.category,
+          priority: 'medium',
+          dueDate: o.dueDate,
+          completedAt: o.completedAt,
+          subtasks: [],
+          createdAt: o.completedAt || o.dueDate || `${ym}-01`,
+        }))
+    : [];
+
+  const monthTasks = [...liveMonthTasks, ...archivedOnlyTasks];
+
   // Calculate carried over tasks from prior months
   const carriedOverTasks = monthTasks.filter((t) => {
     const createdYm = t.createdAt ? t.createdAt.slice(0, 7) : '';
@@ -115,13 +148,32 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
   });
   const carriedOverValue = carriedOverTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
 
-  // Calculate earnings
+  // Calculate earnings (uwzględniając zarchiwizowany raport dla zamkniętych miesięcy)
   const paidTasks = monthTasks.filter((t) => t.isPaid || t.status === 'paid');
-  const earnings = paidTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
+  const liveEarnings = paidTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
+  const earnings =
+    isArchivedMonthView && archivedReport
+      ? Math.max(liveEarnings, archivedReport.financials.paidRevenue || 0)
+      : liveEarnings;
+  const paidCountDisplay =
+    isArchivedMonthView && archivedReport
+      ? Math.max(paidTasks.length, archivedReport.metrics.paidCount || 0)
+      : paidTasks.length;
+  const totalTasksCountDisplay =
+    isArchivedMonthView && archivedReport
+      ? Math.max(monthTasks.length, archivedReport.metrics.totalTasks || 0)
+      : monthTasks.length;
 
   // Total potential value (all orders with price)
-  const totalValue = monthTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
-  const pendingValue = totalValue - earnings;
+  const liveTotalValue = monthTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
+  const totalValue =
+    isArchivedMonthView && archivedReport
+      ? Math.max(liveTotalValue, archivedReport.financials.totalValue || 0)
+      : liveTotalValue;
+  const pendingValue =
+    isArchivedMonthView && archivedReport
+      ? Math.max(0, archivedReport.financials.pendingRevenue || 0)
+      : Math.max(0, totalValue - earnings);
 
   // Obliczenie wszystkich kosztów z sekcji Moje Sprawy (ZUS, podatek, prąd, czynsz, księgowość itd.)
   const currentMonthBillsMap = monthlyBills?.[ym] || {};
@@ -131,7 +183,13 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
   );
 
   const fallbackCosts = (costs.zus || 0) + (costs.tax || 0);
-  const totalCosts = monthlyBillsTotal > 0 ? monthlyBillsTotal : fallbackCosts;
+  const archivedCosts = archivedReport?.financials.totalCosts || 0;
+  const totalCosts =
+    monthlyBillsTotal > 0
+      ? monthlyBillsTotal
+      : isArchivedMonthView && archivedCosts > 0
+      ? archivedCosts
+      : fallbackCosts;
   const netProfit = Math.round((earnings - totalCosts) * 100) / 100;
 
   // Animated counters for KPI boxes
@@ -140,12 +198,17 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
   const animTotalCosts = useAnimatedCounter(totalCosts, 1000);
   const animNetProfit = useAnimatedCounter(netProfit, 1000);
 
-  // Generate / Preview report for selected month
+  // Generate / Preview report for selected month (nie nadpisuj zamkniętego raportu zerami!)
   const handleGeneratePreviewReport = () => {
+    if (isArchivedMonthView && archivedReport && liveMonthTasks.length === 0) {
+      setActiveReport(archivedReport);
+      setIsReportModalOpen(true);
+      return;
+    }
     const report = generateMonthlyReport(
       currentYear,
       currentMonth + 1,
-      tasks,
+      monthTasks,
       { zus: totalCosts, tax: 0 },
       false
     );
@@ -184,46 +247,48 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Month Navigator Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 glass-panel p-6 rounded-3xl border border-[#2b211a] shadow-2xl">
-        <div>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 glass-panel p-4 sm:p-6 rounded-3xl border border-[#2b211a] shadow-2xl overflow-hidden">
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-mono uppercase tracking-wider text-[#7ec29a] flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#7ec29a] animate-pulse" />
+              <span className="w-1.5 h-1.5 rounded-full bg-[#7ec29a] animate-pulse shrink-0" />
               Rozliczenie miesięczne (1 – {daysInMonth} {POLISH_MONTH_NAMES[currentMonth].slice(0, 3)})
             </span>
           </div>
-          <h2 className="text-xl font-light text-[#f5ede4] flex items-center gap-2 mt-0.5">
-            <DollarSign className="w-5 h-5 text-[#7ec29a]" />
-            Finanse & Koszty — JC Studio
+          <h2 className="text-lg sm:text-xl font-light text-[#f5ede4] flex items-center gap-2 mt-0.5">
+            <DollarSign className="w-5 h-5 text-[#7ec29a] shrink-0" />
+            <span className="truncate">Finanse & Koszty — JC Studio</span>
           </h2>
           <p className="text-xs text-[#9e8f82] mt-0.5 font-light">
             Zarobki ze zleceń, koszty ZUS/podatków oraz dochód netto w wybranym miesiącu
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handlePrevMonth}
-            className="p-2 rounded-xl text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors"
-            title="Poprzedni miesiąc"
-          >
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-          <span className="px-5 py-2 rounded-full bg-[#1a1410] font-mono font-medium text-xs text-[#f5ede4] border border-[#2e231c] min-w-[170px] text-center shadow-inner">
-            {POLISH_MONTH_NAMES[currentMonth]} {currentYear}
-          </span>
-          <button
-            onClick={handleNextMonth}
-            className="p-2 rounded-xl text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors"
-            title="Następny miesiąc"
-          >
-            <ChevronRight className="w-5 h-5" />
-          </button>
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end">
+          <div className="flex items-center justify-between sm:justify-start gap-1.5 flex-1 sm:flex-initial min-w-0">
+            <button
+              onClick={handlePrevMonth}
+              className="p-2 rounded-xl text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors shrink-0"
+              title="Poprzedni miesiąc"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+            <span className="px-3.5 sm:px-5 py-2 rounded-full bg-[#1a1410] font-mono font-medium text-xs text-[#f5ede4] border border-[#2e231c] min-w-[130px] sm:min-w-[165px] text-center shadow-inner whitespace-nowrap">
+              {POLISH_MONTH_NAMES[currentMonth]} {currentYear}
+            </span>
+            <button
+              onClick={handleNextMonth}
+              className="p-2 rounded-xl text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors shrink-0"
+              title="Następny miesiąc"
+            >
+              <ChevronRight className="w-5 h-5" />
+            </button>
+          </div>
 
           {!isCurrentMonth && (
             <button
               onClick={handleJumpToCurrent}
-              className="text-xs text-[#d99b5a] hover:text-[#f1c38e] px-3.5 py-2 rounded-full border border-[#d99b5a]/30 bg-[#d99b5a]/10 ml-1 transition-colors font-medium"
+              className="text-xs text-[#d99b5a] hover:text-[#f1c38e] px-3.5 py-2 rounded-full border border-[#d99b5a]/30 bg-[#d99b5a]/10 transition-colors font-medium whitespace-nowrap"
             >
               Bieżący miesiąc
             </button>
@@ -231,7 +296,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
 
           <button
             onClick={handleGeneratePreviewReport}
-            className="hidden sm:flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#d99b5a]/15 hover:bg-[#d99b5a]/25 text-[#f1c38e] border border-[#d99b5a]/30 text-xs font-medium ml-2 transition-all active:scale-95"
+            className="hidden sm:flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#d99b5a]/15 hover:bg-[#d99b5a]/25 text-[#f1c38e] border border-[#d99b5a]/30 text-xs font-medium transition-all active:scale-95 whitespace-nowrap"
             title="Generuj raport za ten miesiąc"
           >
             <Sparkles className="w-3.5 h-3.5 text-[#d99b5a]" />
@@ -240,55 +305,55 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
 
           <button
             onClick={() => setIsCloseMonthModalOpen(true)}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-gradient-to-r from-[#d99b5a] to-[#e6ab6e] hover:from-[#e6ab6e] hover:to-[#f1c38e] text-[#120e0a] border border-[#f1c38e]/40 text-xs font-semibold shadow-lg shadow-[#d99b5a]/15 ml-1 transition-all active:scale-95"
+            className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-gradient-to-r from-[#d99b5a] to-[#e6ab6e] hover:from-[#e6ab6e] hover:to-[#f1c38e] text-[#120e0a] border border-[#f1c38e]/40 text-xs font-semibold shadow-lg shadow-[#d99b5a]/15 transition-all active:scale-95 whitespace-nowrap"
             title={`Zakończ miesiąc ${POLISH_MONTH_NAMES[currentMonth]}: czyści opłacone zlecenia, przenosi zlecenia w toku na nowy miesiąc i generuje oficjalny raport`}
           >
-            <Flag className="w-3.5 h-3.5 text-[#120e0a]" />
+            <Flag className="w-3.5 h-3.5 text-[#120e0a] shrink-0" />
             <span>Zakończ miesiąc</span>
           </button>
         </div>
       </div>
 
       {/* KPI Stats Grid - 2 columns on vertical/tablet screens, 4 columns on wide landscape */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
         {/* Zarobki (Opłacone) */}
-        <div className="glass-panel border border-[#7ec29a]/30 rounded-3xl p-5 shadow-2xl flex flex-col justify-between stagger-1">
-          <div className="flex items-center justify-between text-xs text-[#7ec29a] font-medium">
-            <span>Zarobiono (Opłacone)</span>
-            <TrendingUp className="w-4 h-4" />
+        <div className="glass-panel border border-[#7ec29a]/30 rounded-3xl p-3.5 sm:p-5 shadow-2xl flex flex-col justify-between min-w-0 stagger-1">
+          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-[#7ec29a] font-medium">
+            <span className="truncate">Zarobiono (Opłacone)</span>
+            <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
           </div>
-          <div className="mt-3 text-2xl sm:text-3xl font-light text-[#f5ede4] font-mono privacy-mask">
+          <div className="mt-2.5 sm:mt-3 text-[17px] sm:text-2xl lg:text-3xl font-light text-[#f5ede4] font-mono privacy-mask whitespace-nowrap tracking-tight">
             {animEarnings.toLocaleString('pl-PL')} zł
           </div>
-          <div className="mt-1 text-[11px] text-[#9e8f82]">
-            {paidTasks.length} z {monthTasks.length} zleceń opłacone
+          <div className="mt-1 text-[10px] sm:text-[11px] text-[#9e8f82]">
+            {paidCountDisplay} z {totalTasksCountDisplay} zleceń opłacone
           </div>
         </div>
 
         {/* W toku / Do opłacenia */}
-        <div className="glass-panel border border-[#d99b5a]/30 rounded-3xl p-5 shadow-2xl flex flex-col justify-between stagger-2">
-          <div className="flex items-center justify-between text-xs text-[#d99b5a] font-medium">
-            <span>Oczekujące płatności</span>
-            <FileText className="w-4 h-4" />
+        <div className="glass-panel border border-[#d99b5a]/30 rounded-3xl p-3.5 sm:p-5 shadow-2xl flex flex-col justify-between min-w-0 stagger-2">
+          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-[#d99b5a] font-medium">
+            <span className="truncate">Oczekujące płatności</span>
+            <FileText className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
           </div>
-          <div className="mt-3 text-2xl sm:text-3xl font-light text-[#f5ede4] font-mono privacy-mask">
+          <div className="mt-2.5 sm:mt-3 text-[17px] sm:text-2xl lg:text-3xl font-light text-[#f5ede4] font-mono privacy-mask whitespace-nowrap tracking-tight">
             {animPendingValue.toLocaleString('pl-PL')} zł
           </div>
-          <div className="mt-1 text-[11px] text-[#9e8f82]">
+          <div className="mt-1 text-[10px] sm:text-[11px] text-[#9e8f82]">
             W toku lub do rozliczenia
           </div>
         </div>
 
         {/* Koszty miesięczne */}
-        <div className="glass-panel border border-[#e07a68]/30 rounded-3xl p-5 shadow-2xl flex flex-col justify-between stagger-3">
-          <div className="flex items-center justify-between text-xs text-[#e07a68] font-medium">
-            <span>Koszty</span>
-            <TrendingDown className="w-4 h-4" />
+        <div className="glass-panel border border-[#e07a68]/30 rounded-3xl p-3.5 sm:p-5 shadow-2xl flex flex-col justify-between min-w-0 stagger-3">
+          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-[#e07a68] font-medium">
+            <span className="truncate">Koszty</span>
+            <TrendingDown className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
           </div>
-          <div className="mt-3 text-2xl sm:text-3xl font-light text-[#e07a68] font-mono privacy-mask">
+          <div className="mt-2.5 sm:mt-3 text-[17px] sm:text-2xl lg:text-3xl font-light text-[#e07a68] font-mono privacy-mask whitespace-nowrap tracking-tight">
             {animTotalCosts.toLocaleString('pl-PL')} zł
           </div>
-          <div className="mt-1 text-[11px] text-[#9e8f82]">
+          <div className="mt-1 text-[10px] sm:text-[11px] text-[#9e8f82]">
             {monthlyBillsTotal > 0
               ? 'Wszystkie opłaty z Moich Spraw (ZUS, podatek, media)'
               : 'Wszystkie koszty stałe'}
@@ -296,20 +361,20 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
         </div>
 
         {/* Dochód na czysto */}
-        <div className="glass-panel rounded-3xl p-5 shadow-2xl flex flex-col justify-between border border-[#2b211a] stagger-4">
-          <div className="flex items-center justify-between text-xs font-medium">
-            <span className={netProfit >= 0 ? 'text-[#7ec29a]' : 'text-[#e07a68]'}>
+        <div className="glass-panel rounded-3xl p-3.5 sm:p-5 shadow-2xl flex flex-col justify-between min-w-0 border border-[#2b211a] stagger-4">
+          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-medium">
+            <span className={`truncate ${netProfit >= 0 ? 'text-[#7ec29a]' : 'text-[#e07a68]'}`}>
               Na czysto (Zysk)
             </span>
-            <span className="text-base">💰</span>
+            <span className="text-sm sm:text-base shrink-0">💰</span>
           </div>
-          <div className={`mt-3 text-2xl sm:text-3xl font-semibold font-mono privacy-mask ${
+          <div className={`mt-2.5 sm:mt-3 text-[17px] sm:text-2xl lg:text-3xl font-semibold font-mono privacy-mask whitespace-nowrap tracking-tight ${
             netProfit >= 0 ? 'text-[#7ec29a]' : 'text-[#e07a68]'
           }`}>
             {netProfit >= 0 ? '+' : ''}
             {animNetProfit.toLocaleString('pl-PL')} zł
           </div>
-          <div className="mt-1 text-[11px] text-[#9e8f82]">
+          <div className="mt-1 text-[10px] sm:text-[11px] text-[#9e8f82]">
             Po odliczeniu wszystkich kosztów
           </div>
         </div>
@@ -317,8 +382,15 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
 
       {/* Month Orders Table (Pełna szerokość) */}
       <div className="glass-panel border border-[#2b211a] rounded-3xl p-6 shadow-2xl">
-          <h3 className="font-medium text-[#f5ede4] text-sm mb-1 flex items-center justify-between">
-            <span>Zlecenia w miesiącu: {POLISH_MONTH_NAMES[currentMonth]} {currentYear}</span>
+          <h3 className="font-medium text-[#f5ede4] text-sm mb-1 flex items-center justify-between flex-wrap gap-2">
+            <span className="flex items-center gap-2">
+              <span>Zlecenia w miesiącu: {POLISH_MONTH_NAMES[currentMonth]} {currentYear}</span>
+              {isArchivedMonthView && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/30">
+                  Z archiwum raportu
+                </span>
+              )}
+            </span>
             <span className="text-xs text-[#9e8f82] font-light">
               Łączna wartość: <strong className="text-[#f5ede4] font-mono privacy-mask">{totalValue.toLocaleString('pl-PL')} zł</strong>
             </span>

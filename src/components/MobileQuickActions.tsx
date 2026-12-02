@@ -19,7 +19,10 @@ import {
   Settings,
   Bell,
   Landmark,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
+import { usePrivacyMode } from '../context/PrivacyContext';
 import { executeAiCommand, speakText } from '../lib/ai';
 import {
   sendTaskReminderEmail,
@@ -81,6 +84,7 @@ export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const { isPrivacyMode, togglePrivacyMode } = usePrivacyMode();
 
   const recognitionRef = useRef<any>(null);
   const transcriptAccumulatorRef = useRef('');
@@ -389,7 +393,7 @@ export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
         </div>
       )}
 
-      {/* Main Floating Capsule Dock (Menu + Plus + Mic) */}
+      {/* Main Floating Capsule Dock (Menu + Privacy + Plus + Mic) */}
       <div className="pointer-events-auto flex items-center gap-1.5 p-1.5 rounded-full bg-[#140f0c]/90 backdrop-blur-2xl border border-[#382b20] shadow-[0_10px_35px_rgba(0,0,0,0.8)]">
         {/* Menu / Sidebar Slide-out Trigger */}
         <button
@@ -398,6 +402,26 @@ export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
           className="w-10 h-10 rounded-full flex items-center justify-center text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] active:scale-90 transition-all"
         >
           {VIEW_ICONS[currentView] || <Menu className="w-4 h-4" />}
+        </button>
+
+        {/* Divider */}
+        <div className="w-[1px] h-5 bg-[#2e231c]" />
+
+        {/* Privacy Toggle (Hide/Show amounts across all tabs) */}
+        <button
+          onClick={togglePrivacyMode}
+          title={isPrivacyMode ? 'Pokaż kwoty (wyłącz tryb prywatności)' : 'Ukryj kwoty (tryb prywatności)'}
+          className={`w-10 h-10 rounded-full flex items-center justify-center active:scale-90 transition-all ${
+            isPrivacyMode
+              ? 'bg-[#2a1e16] text-[#f1c38e] border border-[#d99b5a]/50 shadow-[0_0_12px_rgba(217,155,90,0.3)]'
+              : 'text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14]'
+          }`}
+        >
+          {isPrivacyMode ? (
+            <EyeOff className="w-4 h-4 text-[#d99b5a]" />
+          ) : (
+            <Eye className="w-4 h-4" />
+          )}
         </button>
 
         {/* Divider */}

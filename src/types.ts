@@ -143,6 +143,7 @@ export interface MonthlyReportOrder {
   title: string;
   price: number;
   status: Status;
+  isPaid?: boolean;
   category: string;
   dueDate?: string;
   completedAt?: string;

@@ -511,135 +511,6 @@ export function App() {
     return () => clearInterval(interval);
   }, [fixedBills, monthlyBills, mortgageConfig]);
 
-  // Gest przeciągnięcia na mobile (Swipe gesture: lewa -> prawa otwiera sidebar, prawa -> lewa zamyka)
-  useEffect(() => {
-    let touchStartX = 0;
-    let touchStartY = 0;
-    let touchStartTime = 0;
-    let isEligible = false;
-    let hasTriggered = false;
-
-    const handleTouchStart = (e: TouchEvent) => {
-      // Tylko na ekranach mobilnych poniżej breakpointu md (768px)
-      if (window.innerWidth >= 768) return;
-      // Nie otwieraj podczas otwartych modali
-      if (isTaskModalOpen || isAiModalOpen || isPhoneModalOpen) return;
-
-      const touch = e.touches[0];
-      if (!touch) return;
-
-      touchStartX = touch.clientX;
-      touchStartY = touch.clientY;
-      touchStartTime = Date.now();
-      hasTriggered = false;
-
-      const target = e.target as HTMLElement | null;
-
-      // Ignoruj gesty na polach formularzy (input, textarea, select)
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) {
-        isEligible = false;
-        return;
-      }
-
-      // W strefie poziomego wykresu zezwalaj tylko na swipe z samej prawej krawędzi (<= 35px od prawej)
-      if (target?.closest('.touch-pan-x, [data-no-swipe]') && touchStartX < window.innerWidth - 35) {
-        isEligible = false;
-        return;
-      }
-
-      if (isMobileMenuOpen) {
-        // Gdy sidebar z prawej jest otwarty, jakikolwiek poziomy ruch w prawo zamyka go
-        isEligible = true;
-      } else {
-        // Gdy jest zamknięty, swipe musi startować z prawej strony ekranu (prawe 35% szerokości lub 120px)
-        const rightZoneWidth = Math.max(100, window.innerWidth * 0.35);
-        isEligible = touchStartX >= window.innerWidth - rightZoneWidth;
-      }
-    };
-
-    const handleTouchMove = (e: TouchEvent) => {
-      if (!isEligible || hasTriggered) return;
-      const touch = e.touches[0];
-      if (!touch) return;
-
-      const deltaX = touch.clientX - touchStartX;
-      const deltaY = touch.clientY - touchStartY;
-      const absX = Math.abs(deltaX);
-      const absY = Math.abs(deltaY);
-
-      // Gest musi być dominująco poziomy (aby nie kolidować z pionowym przewijaniem)
-      if (absX < 35 || absX <= absY * 1.25) return;
-
-      if (!isMobileMenuOpen && deltaX < -35) {
-        // Przeciągnięcie w lewo z prawej strony -> OTWÓRZ SIDEBAR Z PRAWEJ
-        hasTriggered = true;
-        setIsMobileMenuOpen(true);
-        if (navigator.vibrate) {
-          try {
-            navigator.vibrate(12);
-          } catch (_) {}
-        }
-      } else if (isMobileMenuOpen && deltaX > 30) {
-        // Przeciągnięcie w prawo przy otwartym z prawej -> ZAMKNIJ SIDEBAR
-        hasTriggered = true;
-        setIsMobileMenuOpen(false);
-        if (navigator.vibrate) {
-          try {
-            navigator.vibrate(8);
-          } catch (_) {}
-        }
-      }
-    };
-
-    const handleTouchEnd = (e: TouchEvent) => {
-      if (!isEligible || hasTriggered) {
-        isEligible = false;
-        return;
-      }
-
-      const touch = e.changedTouches[0];
-      if (!touch) return;
-
-      const deltaX = touch.clientX - touchStartX;
-      const deltaY = touch.clientY - touchStartY;
-      const absX = Math.abs(deltaX);
-      const absY = Math.abs(deltaY);
-      const elapsed = Date.now() - touchStartTime;
-
-      // Szybki gest (flick pod palcem < 300ms) o drodze min. 25px
-      if (elapsed < 300 && absX >= 25 && absX > absY) {
-        if (!isMobileMenuOpen && deltaX < -25) {
-          setIsMobileMenuOpen(true);
-          if (navigator.vibrate) {
-            try {
-              navigator.vibrate(12);
-            } catch (_) {}
-          }
-        } else if (isMobileMenuOpen && deltaX > 25) {
-          setIsMobileMenuOpen(false);
-          if (navigator.vibrate) {
-            try {
-              navigator.vibrate(8);
-            } catch (_) {}
-          }
-        }
-      }
-
-      isEligible = false;
-      hasTriggered = false;
-    };
-
-    window.addEventListener('touchstart', handleTouchStart, { passive: true });
-    window.addEventListener('touchmove', handleTouchMove, { passive: true });
-    window.addEventListener('touchend', handleTouchEnd, { passive: true });
-
-    return () => {
-      window.removeEventListener('touchstart', handleTouchStart);
-      window.removeEventListener('touchmove', handleTouchMove);
-      window.removeEventListener('touchend', handleTouchEnd);
-    };
-  }, [isMobileMenuOpen, isTaskModalOpen, isAiModalOpen, isPhoneModalOpen]);
-
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isInitialRemoteLoad = useRef(true);
 
@@ -1937,12 +1808,12 @@ export function App() {
             <div className="space-y-4">
               {/* Filter pills: Status, Category & Layout Switcher */}
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-[#2e231c]">
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 max-w-full">
                   {/* Status Pills */}
-                  <div className="flex items-center gap-1 glass-pill p-1 rounded-full border border-[#2e231c] text-xs">
+                  <div className="flex items-center gap-1 glass-pill p-1 rounded-full border border-[#2e231c] text-xs overflow-x-auto max-w-full scrollbar-none">
                     <button
                       onClick={() => setStatusFilter('all')}
-                      className={`px-3 py-1 rounded-full transition-all ${
+                      className={`px-2.5 sm:px-3 py-1 rounded-full whitespace-nowrap shrink-0 transition-all ${
                         statusFilter === 'all'
                           ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
                           : 'text-[#9e8f82] hover:text-[#f5ede4]'
@@ -1952,7 +1823,7 @@ export function App() {
                     </button>
                     <button
                       onClick={() => setStatusFilter('in_progress')}
-                      className={`px-3 py-1 rounded-full transition-all ${
+                      className={`px-2.5 sm:px-3 py-1 rounded-full whitespace-nowrap shrink-0 transition-all ${
                         statusFilter === 'in_progress'
                           ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
                           : 'text-[#9e8f82] hover:text-[#f5ede4]'
@@ -1962,7 +1833,7 @@ export function App() {
                     </button>
                     <button
                       onClick={() => setStatusFilter('todo')}
-                      className={`px-3 py-1 rounded-full transition-all ${
+                      className={`px-2.5 sm:px-3 py-1 rounded-full whitespace-nowrap shrink-0 transition-all ${
                         statusFilter === 'todo'
                           ? 'bg-[#c084fc] text-[#120e0a] font-semibold shadow-sm'
                           : 'text-[#c084fc]/80 hover:text-[#e9d5ff]'
@@ -1972,7 +1843,7 @@ export function App() {
                     </button>
                     <button
                       onClick={() => setStatusFilter('done')}
-                      className={`px-3 py-1 rounded-full transition-all ${
+                      className={`px-2.5 sm:px-3 py-1 rounded-full whitespace-nowrap shrink-0 transition-all ${
                         statusFilter === 'done'
                           ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
                           : 'text-[#9e8f82] hover:text-[#f5ede4]'
@@ -1982,7 +1853,7 @@ export function App() {
                     </button>
                     <button
                       onClick={() => setStatusFilter('paid')}
-                      className={`px-3 py-1 rounded-full transition-all ${
+                      className={`px-2.5 sm:px-3 py-1 rounded-full whitespace-nowrap shrink-0 transition-all ${
                         statusFilter === 'paid'
                           ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
                           : 'text-[#9e8f82] hover:text-[#f5ede4]'

@@ -989,7 +989,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
               className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#d99b5a] hover:bg-[#e6a867] text-[#120e0a] text-xs font-semibold shadow-lg shadow-[#d99b5a]/20 transition-all active:scale-95"
             >
               <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-              <span>+ Nowa sprawa</span>
+              <span>Nowa sprawa</span>
             </button>
           </div>
         </div>

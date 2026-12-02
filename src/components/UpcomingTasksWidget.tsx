@@ -72,8 +72,8 @@ export const UpcomingTasksWidget: React.FC<UpcomingTasksWidgetProps> = ({
           <div>
             <h3 className="text-sm font-medium text-[#f5ede4] flex items-center gap-2">
               <span>3 najbliższe zadania do realizacji</span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#d99b5a]/15 text-[#f1c38e] border border-[#d99b5a]/30">
-                {activeTasks.length} w toku
+              <span className="px-2 py-0.5 min-w-[22px] text-center whitespace-nowrap shrink-0 rounded-full text-[10px] font-mono bg-[#d99b5a]/15 text-[#f1c38e] border border-[#d99b5a]/30">
+                {activeTasks.length}<span className="hidden sm:inline"> w toku</span>
               </span>
             </h3>
           </div>
