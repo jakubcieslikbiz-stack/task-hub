@@ -125,268 +125,20 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           : 'border-[#2b211a]'
       } ${showMenu ? 'z-40' : 'z-0'}`}
     >
-      {/* Top row: Title, Price, Menu */}
-      <div className="flex items-start gap-3">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-start justify-between gap-2">
-            <h3
-              className={`text-base font-medium leading-snug break-words transition-all ${
-                isDone
-                  ? 'line-through text-[#7a6b5e]'
-                  : 'text-[#f5ede4]'
-              }`}
-            >
-              {task.title}
-            </h3>
-
-            {/* Price Badge */}
-            <div className="flex items-center gap-1.5 flex-shrink-0">
-              {task.price !== undefined && task.price !== null && (
-                <span className="inline-flex items-center gap-0.5 px-3 py-1 rounded-full text-xs font-medium font-mono bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/30 privacy-mask whitespace-nowrap" title="Kwota zlecenia">
-                  <DollarSign className="w-3 h-3 text-[#7ec29a] -mr-0.5" />
-                  {Number(task.price).toLocaleString('pl-PL')} zł
-                </span>
-              )}
-            </div>
-          </div>
-
-          {task.description && (
-            <p className="mt-1 text-sm text-[#9e8f82] line-clamp-2 leading-relaxed font-light">
-              {task.description}
-            </p>
-          )}
-
-          {task.notes && (
-            <div className="mt-2 text-xs text-[#f5ede4] bg-[#251b14]/90 px-3 py-2 rounded-2xl border border-[#382b20]">
-              💡 {task.notes}
-            </div>
-          )}
-
-          {/* Quick Symbol Toggles: ✓ (Gotowe) • $ (Opłacone) • 💬 (Czekam na uwagi) */}
-          <div className="mt-3 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleToggle();
-              }}
-              aria-label={isDone ? 'Oznacz jako w toku' : 'Oznacz jako gotowe'}
-              title={isDone ? 'Gotowe — kliknij, aby cofnąć' : 'Oznacz jako gotowe'}
-              className={`h-9 flex-1 rounded-2xl border flex items-center justify-center transition-all active:scale-95 ${
-                isDone
-                  ? 'bg-[#7ec29a]/25 text-[#9ee2b9] border-[#7ec29a]/60 shadow-sm shadow-[#7ec29a]/20'
-                  : 'bg-[#18120e] text-[#9e8f82] border-[#2e231c] hover:border-[#7ec29a]/40 hover:text-[#f5ede4]'
-              }`}
-            >
-              <Check className={`w-4 h-4 ${isDone ? 'stroke-[2.75] text-[#7ec29a]' : 'stroke-[2]'}`} />
-            </button>
-
-            {onTogglePaid && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (!isPaid) {
-                    confetti({
-                      particleCount: 50,
-                      spread: 60,
-                      origin: { y: 0.8 },
-                      colors: ['#f5ede4', '#d99b5a', '#7ec29a', '#c88d51'],
-                    });
-                  }
-                  onTogglePaid(task.id);
-                }}
-                aria-label={isPaid ? 'Cofnij status opłacone' : 'Oznacz jako opłacone'}
-                title={isPaid ? 'Opłacone — kliknij, aby cofnąć' : 'Oznacz jako opłacone'}
-                className={`h-9 flex-1 rounded-2xl border flex items-center justify-center transition-all active:scale-95 ${
-                  isPaid
-                    ? 'bg-[#7ec29a]/25 text-[#9ee2b9] border-[#7ec29a]/60 shadow-sm shadow-[#7ec29a]/20'
-                    : 'bg-[#18120e] text-[#9e8f82] border-[#2e231c] hover:border-[#d99b5a]/40 hover:text-[#f1c38e]'
-                }`}
-              >
-                <DollarSign className={`w-4 h-4 ${isPaid ? 'stroke-[2.5] text-[#7ec29a]' : ''}`} />
-              </button>
-            )}
-
-            {onToggleWaitingForFeedback && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleWaitingForFeedback(task.id);
-                }}
-                aria-label="Czekam na uwagi"
-                title={
-                  task.isWaitingForFeedback
-                    ? 'Czekam na uwagi — kliknij, aby wyłączyć'
-                    : 'Włącz: Czekam na uwagi klienta'
-                }
-                className={`h-9 flex-1 rounded-2xl border flex items-center justify-center transition-all active:scale-95 ${
-                  task.isWaitingForFeedback
-                    ? 'bg-[#7c3aed]/25 text-[#e9d5ff] border-[#a855f7]/60 shadow-sm shadow-[#a855f7]/20'
-                    : 'bg-[#18120e] text-[#9e8f82] border-[#2e231c] hover:border-[#a855f7]/40 hover:text-[#d8b4fe]'
-                }`}
-              >
-                <MessageSquare className={`w-4 h-4 ${task.isWaitingForFeedback ? 'text-[#c084fc]' : ''}`} />
-              </button>
-            )}
-          </div>
-
-          {/* Badges and metadata */}
-          <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
-            {/* Wskaźnik przeniesienia z poprzedniego miesiąca */}
-            {(() => {
-              const rollover = getTaskRolloverInfo(task);
-              if (!rollover.isCarriedOver) return null;
-              return (
-                <span
-                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-mono bg-[#8b5cf6]/20 text-[#d8b4fe] border-[#a855f7]/40 shadow-sm shadow-[#8b5cf6]/10"
-                  title={`Zlecenie nieukończone w poprzednim miesiącu (${rollover.originMonthName}) – automatycznie przeniesione do bieżącego rozliczenia`}
-                >
-                  <RotateCcw className="w-3 h-3 text-[#c084fc]" />
-                  Przeniesione z: {rollover.originMonthName}
-                </span>
-              );
-            })()}
-
-            {/* Status Badge */}
-            <span
-              className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-medium ${
-                isDone
-                  ? 'bg-[#251b14] text-[#9e8f82] border-[#382b20]'
-                  : task.status === 'in_progress'
-                  ? 'bg-[#d99b5a]/20 text-[#f1c38e] border-[#d99b5a]/40'
-                  : task.status === 'todo'
-                  ? 'bg-[#9333ea]/20 text-[#e9d5ff] border-[#a855f7]/40'
-                  : 'bg-[#251b14] text-[#9e8f82] border-[#382b20]'
-              }`}
-            >
-              {isDone
-                ? 'Gotowe ✓'
-                : task.status === 'in_progress'
-                ? 'W toku'
-                : task.status === 'todo'
-                ? '📋 Do decyzji (zastanawia się)'
-                : 'Do zrobienia'}
-            </span>
-
-            {/* Priority */}
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-medium ${priority.badge}`}
-            >
-              <span className={`w-1.5 h-1.5 rounded-full ${priority.color} bg-current`} />
-              {priority.label}
-            </span>
-
-            {/* Category */}
-            {category && (
-              <span
-                className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-medium ${category.color}`}
-              >
-                {category.name}
-              </span>
-            )}
-
-            {/* Due date */}
-            {task.dueDate && (
-              <span
-                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-mono ${
-                  isPast
-                    ? 'bg-[#e07a68]/15 text-[#f19b8c] border-[#e07a68]/30 font-semibold'
-                    : isToday
-                    ? 'bg-[#d99b5a]/15 text-[#f1c38e] border-[#d99b5a]/30'
-                    : 'bg-[#251b14] text-[#9e8f82] border-[#382b20]'
-                }`}
-              >
-                {isPast ? <AlertCircle className="w-3.5 h-3.5" /> : <Calendar className="w-3.5 h-3.5" />}
-                {isToday ? 'Dzisiaj' : task.dueDate}
-              </span>
-            )}
-
-            {/* Initial Previews badge for commercial orders */}
-            {task.category !== 'personal' && !isDone && !isPaid && (() => {
-              const previewInfo = getInitialPreviewsInfo(task);
-              if (!previewInfo.isApplicable) return null;
-              return (
-                <span
-                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-mono ${
-                    previewInfo.isPast
-                      ? 'bg-[#e07a68]/15 text-[#f19b8c] border-[#e07a68]/30 font-semibold'
-                      : previewInfo.isToday
-                      ? 'bg-[#d99b5a]/25 text-[#f1c38e] border-[#d99b5a]/50 font-semibold animate-pulse'
-                      : 'bg-[#2a1e16] text-[#d99b5a] border-[#d99b5a]/30'
-                  }`}
-                  title={`Ujęcia wstępne: termin oddania ${previewInfo.previewDateFullFormatted} (${previewInfo.businessDays} dni robocze dla kwoty ${previewInfo.priceThresholdText})`}
-                >
-                  <span>📸 Wstępne: {previewInfo.previewDateFormatted}</span>
-                </span>
-              );
-            })()}
-
-            {/* Email reminder badge */}
-            {task.remindByEmail && (
-              <span
-                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-medium bg-[#251b14] text-[#d99b5a] border-[#382b20]"
-                title="Powiadomienie e-mail skonfigurowane"
-              >
-                <Mail className="w-3 h-3 text-[#d99b5a]" />
-                Mail
-              </span>
-            )}
-
-            {/* Subtask count badge */}
-            {totalSubtasks > 0 && (
-              <button
-                onClick={() => setShowSubtasks(!showSubtasks)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#251b14] hover:bg-[#322319] text-[#9e8f82] hover:text-[#f5ede4] border border-[#382b20] transition-colors text-[11px]"
-              >
-                <ListTodo className="w-3.5 h-3.5 text-[#d99b5a]" />
-                <span>
-                  {completedSubtasks}/{totalSubtasks}
-                </span>
-                {showSubtasks ? (
-                  <ChevronUp className="w-3 h-3 text-[#9e8f82]" />
-                ) : (
-                  <ChevronDown className="w-3 h-3 text-[#9e8f82]" />
-                )}
-              </button>
-            )}
-          </div>
-
-          {/* Subtasks progress bar */}
-          {totalSubtasks > 0 && (
-            <div className="mt-2.5 w-full bg-[#251b14] rounded-full h-1.5 overflow-hidden">
-              <div
-                className="bg-[#f5ede4] h-1.5 rounded-full transition-all duration-300"
-                style={{ width: `${progressPercent}%` }}
-              />
-            </div>
-          )}
-
-          {/* Subtasks expand list */}
-          {showSubtasks && totalSubtasks > 0 && (
-            <div className="mt-3 space-y-1.5 pl-2 border-l border-[#382b20]">
-              {task.subtasks.map((st) => (
-                <div
-                  key={st.id}
-                  onClick={() => onToggleSubtask(task.id, st.id)}
-                  className="flex items-center gap-2 text-xs text-[#9e8f82] cursor-pointer hover:text-[#f5ede4] py-0.5"
-                >
-                  <input
-                    type="checkbox"
-                    checked={st.completed}
-                    onChange={() => {}}
-                    className="rounded border-[#382b20] bg-[#251b14] text-[#d99b5a] focus:ring-0 cursor-pointer"
-                  />
-                  <span className={st.completed ? 'line-through text-[#7a6b5e]' : ''}>{st.title}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+      {/* Row 1: Clean Title + Action Icons (Mail & Menu) */}
+      <div className="flex items-start justify-between gap-2">
+        <h3
+          className={`text-base font-medium leading-snug break-words flex-1 min-w-0 pt-0.5 transition-all ${
+            isDone
+              ? 'line-through text-[#7a6b5e]'
+              : 'text-[#f5ede4]'
+          }`}
+        >
+          {task.title}
+        </h3>
 
         {/* Right action buttons: Quick Email & Menu */}
-        <div className="flex items-center gap-1 relative">
+        <div className="flex items-center gap-0.5 relative shrink-0 -mr-1 -mt-1">
           {(() => {
             const isScheduled = Boolean(
               task.remindByEmail && task.emailReminderScheduledAt && !task.emailReminderSentAt
@@ -554,6 +306,231 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           )}
         </div>
       </div>
+
+      {task.description && (
+        <p className="mt-1 text-sm text-[#9e8f82] line-clamp-2 leading-relaxed font-light">
+          {task.description}
+        </p>
+      )}
+
+      {task.notes && (
+        <div className="mt-2 text-xs text-[#f5ede4] bg-[#251b14]/90 px-3 py-2 rounded-2xl border border-[#382b20]">
+          💡 {task.notes}
+        </div>
+      )}
+
+      {/* Row 2: Compact Symbol Toggles (left) + Green Price Pill (right) */}
+      <div className="mt-2.5 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleToggle();
+            }}
+            aria-label={isDone ? 'Oznacz jako w toku' : 'Oznacz jako gotowe'}
+            title={isDone ? 'Gotowe — kliknij, aby cofnąć' : 'Oznacz jako gotowe'}
+            className={`w-11 h-8 rounded-xl border flex items-center justify-center transition-all active:scale-95 ${
+              isDone
+                ? 'bg-[#7ec29a]/25 text-[#9ee2b9] border-[#7ec29a]/60 shadow-sm shadow-[#7ec29a]/20'
+                : 'bg-[#18120e] text-[#9e8f82] border-[#2e231c] hover:border-[#7ec29a]/40 hover:text-[#f5ede4]'
+            }`}
+          >
+            <Check className={`w-4 h-4 ${isDone ? 'stroke-[2.75] text-[#7ec29a]' : 'stroke-[2]'}`} />
+          </button>
+
+          {onTogglePaid && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!isPaid) {
+                  confetti({
+                    particleCount: 50,
+                    spread: 60,
+                    origin: { y: 0.8 },
+                    colors: ['#f5ede4', '#d99b5a', '#7ec29a', '#c88d51'],
+                  });
+                }
+                onTogglePaid(task.id);
+              }}
+              aria-label={isPaid ? 'Cofnij status opłacone' : 'Oznacz jako opłacone'}
+              title={isPaid ? 'Opłacone — kliknij, aby cofnąć' : 'Oznacz jako opłacone'}
+              className={`w-11 h-8 rounded-xl border flex items-center justify-center transition-all active:scale-95 ${
+                isPaid
+                  ? 'bg-[#7ec29a]/25 text-[#9ee2b9] border-[#7ec29a]/60 shadow-sm shadow-[#7ec29a]/20'
+                  : 'bg-[#18120e] text-[#9e8f82] border-[#2e231c] hover:border-[#d99b5a]/40 hover:text-[#f1c38e]'
+              }`}
+            >
+              <DollarSign className={`w-4 h-4 ${isPaid ? 'stroke-[2.5] text-[#7ec29a]' : ''}`} />
+            </button>
+          )}
+
+          {onToggleWaitingForFeedback && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleWaitingForFeedback(task.id);
+              }}
+              aria-label="Czekam na uwagi"
+              title={
+                task.isWaitingForFeedback
+                  ? 'Czekam na uwagi — kliknij, aby wyłączyć'
+                  : 'Włącz: Czekam na uwagi klienta'
+              }
+              className={`w-11 h-8 rounded-xl border flex items-center justify-center transition-all active:scale-95 ${
+                task.isWaitingForFeedback
+                  ? 'bg-[#7c3aed]/25 text-[#e9d5ff] border-[#a855f7]/60 shadow-sm shadow-[#a855f7]/20'
+                  : 'bg-[#18120e] text-[#9e8f82] border-[#2e231c] hover:border-[#a855f7]/40 hover:text-[#d8b4fe]'
+              }`}
+            >
+              <MessageSquare className={`w-3.5 h-3.5 ${task.isWaitingForFeedback ? 'text-[#c084fc]' : ''}`} />
+            </button>
+          )}
+        </div>
+
+        {/* Green Price Pill on the right */}
+        {task.price !== undefined && task.price !== null && (
+          <span
+            className="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium font-mono bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/35 privacy-mask whitespace-nowrap shrink-0"
+            title="Kwota zlecenia"
+          >
+            {Number(task.price).toLocaleString('pl-PL')} zł
+          </span>
+        )}
+      </div>
+
+      {/* Row 3: Priority + End Date right next to Wstępne */}
+      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs">
+        {/* Wskaźnik przeniesienia z poprzedniego miesiąca */}
+        {(() => {
+          const rollover = getTaskRolloverInfo(task);
+          if (!rollover.isCarriedOver) return null;
+          return (
+            <span
+              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-mono bg-[#8b5cf6]/20 text-[#d8b4fe] border-[#a855f7]/40 shadow-sm shadow-[#8b5cf6]/10 whitespace-nowrap"
+              title={`Zlecenie nieukończone w poprzednim miesiącu (${rollover.originMonthName}) – automatycznie przeniesione do bieżącego rozliczenia`}
+            >
+              <RotateCcw className="w-3 h-3 text-[#c084fc]" />
+              Przeniesione z: {rollover.originMonthName}
+            </span>
+          );
+        })()}
+
+        {/* Show status badge ONLY for 'Do decyzji' */}
+        {task.status === 'todo' && (
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-medium bg-[#9333ea]/20 text-[#e9d5ff] border-[#a855f7]/40 whitespace-nowrap">
+            📋 Do decyzji
+          </span>
+        )}
+
+        {/* Priority */}
+        <span
+          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-medium whitespace-nowrap ${priority.badge}`}
+        >
+          <span className={`w-1.5 h-1.5 rounded-full ${priority.color} bg-current`} />
+          {priority.label}
+        </span>
+
+        {/* End Date + Initial Previews side by side */}
+        <div className="inline-flex items-center gap-1.5 flex-wrap">
+          {task.dueDate && (
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-mono whitespace-nowrap ${
+                isPast
+                  ? 'bg-[#e07a68]/15 text-[#f19b8c] border-[#e07a68]/30 font-semibold'
+                  : isToday
+                  ? 'bg-[#d99b5a]/15 text-[#f1c38e] border-[#d99b5a]/30'
+                  : 'bg-[#251b14] text-[#9e8f82] border-[#382b20]'
+              }`}
+              title="Termin końcowy zlecenia"
+            >
+              {isPast ? <AlertCircle className="w-3 h-3" /> : <Calendar className="w-3 h-3" />}
+              {isToday ? 'Dzisiaj' : task.dueDate}
+            </span>
+          )}
+
+          {task.category !== 'personal' && !isDone && !isPaid && (() => {
+            const previewInfo = getInitialPreviewsInfo(task);
+            if (!previewInfo.isApplicable) return null;
+            return (
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-mono whitespace-nowrap ${
+                  previewInfo.isPast
+                    ? 'bg-[#e07a68]/15 text-[#f19b8c] border-[#e07a68]/30 font-semibold'
+                    : previewInfo.isToday
+                    ? 'bg-[#d99b5a]/25 text-[#f1c38e] border-[#d99b5a]/50 font-semibold animate-pulse'
+                    : 'bg-[#2a1e16] text-[#d99b5a] border-[#d99b5a]/30'
+                }`}
+                title={`Ujęcia wstępne: termin oddania ${previewInfo.previewDateFullFormatted} (${previewInfo.businessDays} dni robocze dla kwoty ${previewInfo.priceThresholdText})`}
+              >
+                <span>📸 Wstępne: {previewInfo.previewDateFormatted}</span>
+              </span>
+            );
+          })()}
+        </div>
+
+        {/* Email reminder badge */}
+        {task.remindByEmail && (
+          <span
+            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-medium bg-[#251b14] text-[#d99b5a] border-[#382b20] whitespace-nowrap"
+            title="Powiadomienie e-mail skonfigurowane"
+          >
+            <Mail className="w-3 h-3 text-[#d99b5a]" />
+            Mail
+          </span>
+        )}
+
+        {/* Subtask count badge */}
+        {totalSubtasks > 0 && (
+          <button
+            onClick={() => setShowSubtasks(!showSubtasks)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#251b14] hover:bg-[#322319] text-[#9e8f82] hover:text-[#f5ede4] border border-[#382b20] transition-colors text-[11px] whitespace-nowrap"
+          >
+            <ListTodo className="w-3.5 h-3.5 text-[#d99b5a]" />
+            <span>
+              {completedSubtasks}/{totalSubtasks}
+            </span>
+            {showSubtasks ? (
+              <ChevronUp className="w-3 h-3 text-[#9e8f82]" />
+            ) : (
+              <ChevronDown className="w-3 h-3 text-[#9e8f82]" />
+            )}
+          </button>
+        )}
+      </div>
+
+      {/* Subtasks progress bar */}
+      {totalSubtasks > 0 && (
+        <div className="mt-2.5 w-full bg-[#251b14] rounded-full h-1.5 overflow-hidden">
+          <div
+            className="bg-[#f5ede4] h-1.5 rounded-full transition-all duration-300"
+            style={{ width: `${progressPercent}%` }}
+          />
+        </div>
+      )}
+
+      {/* Subtasks expand list */}
+      {showSubtasks && totalSubtasks > 0 && (
+        <div className="mt-3 space-y-1.5 pl-2 border-l border-[#382b20]">
+          {task.subtasks.map((st) => (
+            <div
+              key={st.id}
+              onClick={() => onToggleSubtask(task.id, st.id)}
+              className="flex items-center gap-2 text-xs text-[#9e8f82] cursor-pointer hover:text-[#f5ede4] py-0.5"
+            >
+              <input
+                type="checkbox"
+                checked={st.completed}
+                onChange={() => {}}
+                className="rounded border-[#382b20] bg-[#251b14] text-[#d99b5a] focus:ring-0 cursor-pointer"
+              />
+              <span className={st.completed ? 'line-through text-[#7a6b5e]' : ''}>{st.title}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
