@@ -86,65 +86,40 @@ const CONTRACT_PRESETS: ContractPreset[] = [
 const DEFAULT_SAMPLE_CONTRACT: GenerateContractResult = {
   title: 'UMOWA O ŚWIADCZENIE USŁUG',
   contractNumber: `JC/${new Date().getFullYear()}/${String(new Date().getMonth() + 1).padStart(2, '0')}/01`,
-  summary: 'Uniwersalna umowa o świadczenie usług (wizualizacje 3D / strony internetowe) z podziałem na etapy i prawami autorskimi.',
+  summary: 'Krótka, konkretna umowa o świadczenie usług (1 strona) z kluczowymi zasadami współpracy i prawami autorskimi.',
   keyPoints: [
-    'Przedmiot: realizacja usług zgodnie ze specyfikacją zlecenia',
     'Wynagrodzenie: 3 600 zł netto (+ 23% VAT)',
-    'Termin: 10 dni roboczych od dostarczenia materiałów',
-    'Rundy poprawek: 2 bezpłatne serie uwag',
-    'Prawa autorskie: przejście praw po wpłacie 100% wynagrodzenia',
-    'Forma kontaktu: wiążące ustalenia i akceptacje wyłącznie e-mail',
+    'Termin: 10 dni roboczych od materiałów i zadatku',
+    'Poprawki: 2 bezpłatne rundy w cenie',
+    'Prawa autorskie: przechodzą po zapłacie 100% kwoty',
   ],
   contractText: `UMOWA O ŚWIADCZENIE USŁUG
 zawarta w Krakowie pomiędzy:
 
-ZAMAWIAJĄCYM:
-[Nazwa Firmy / Imię i Nazwisko Zamawiającego]
-NIP / PESEL: [NIP / PESEL Zamawiającego], adres: [Adres siedziby / zamieszkania], e-mail: [E-mail]
-
+ZAMAWIAJĄCYM: [Nazwa firmy / Imię i nazwisko], NIP/PESEL: [NIP/PESEL], adres: [Adres], e-mail: [E-mail]
 a
+WYKONAWCĄ: Jakub Cieślik — JC Studio, tel. +48 600 113 078, e-mail: jc.visualization.studio@gmail.com
 
-WYKONAWCĄ:
-Jakub Cieślik — JC Studio
-NIP: [Twój NIP], tel. +48 600 113 078, e-mail: jc.visualization.studio@gmail.com
+§ 1. Zakres i termin realizacji
+1. Wykonawca zrealizuje na rzecz Zamawiającego usługę zgodnie z ustaloną specyfikacją (wizualizacje 3D / strona internetowa).
+2. Termin realizacji wynosi 10 dni roboczych od przekazania kompletnych materiałów wyjściowych oraz wpłaty zadatku.
+3. Po ok. 3–4 dniach roboczych Wykonawca przedstawi ujęcia wstępne / wersję roboczą do akceptacji kierunku prac.
 
-§ 1. Przedmiot umowy
-1. Zamawiający zleca, a Wykonawca przyjmuje do wykonania usługi w zakresie grafiki komputerowej 3D / projektowania i wdrożenia stron internetowych, zgodnie z zakresem i specyfikacją ustaloną przez Strony.
-2. Usługi zostaną wykonane z najwyższą starannością oraz standardami branżowymi obowiązującymi w studiu graficznym i programistycznym.
+§ 2. Poprawki i odbiór
+1. W cenie ujęte są 2 bezpłatne rundy poprawek, zgłaszane zbiorczo w ramach pierwotnego zakresu zlecenia.
+2. Zmiany wykraczające poza ustalony zakres lub dodatkowe rundy poprawek są wyceniane osobno przed realizacją.
 
-§ 2. Materiały wyjściowe i współdziałanie
-1. Zamawiający zobowiązuje się do przekazania materiałów wyjściowych (wytyczne, rzuty, modele, teksty lub identyfikacja wizualna) niezbędnych do wykonania zlecenia.
-2. Bieg terminu realizacji rozpoczyna się od dnia dostarczenia kompletu materiałów wyjściowych oraz uregulowania ustalonego zadatku.
+§ 3. Wynagrodzenie i płatność
+1. Wynagrodzenie wynosi 3 600 zł netto (+ 23% VAT).
+2. Płatność następuje w dwóch transzach: 30% zadatku przed startem prac oraz 70% po akceptacji wersji końcowej (przed przekazaniem finalnych plików / wdrożeniem).
 
-§ 3. Terminy i etapy realizacji
-1. Termin realizacji dzieła wynosi 10 dni roboczych od spełnienia warunków z § 2 ust. 2.
-2. W toku prac Wykonawca przedstawia ujęcia wstępne / makietę poglądową w celu weryfikacji i akceptacji kierunku projektu.
-3. Zamawiający zobowiązuje się do zgłoszenia ewentualnych uwag w terminie do 3 dni roboczych od ich otrzymania.
+§ 4. Prawa autorskie i portfolio
+1. Autorskie prawa majątkowe przechodzą na Zamawiającego z chwilą zapłaty 100% wynagrodzenia.
+2. Wykonawca ma prawo prezentować zrealizowany projekt w portfolio JC Studio.
 
-§ 4. Rundy poprawek
-1. W ramach wynagrodzenia umownego Zamawiającemu przysługują 2 serie (rundy) poprawek autorskich, przekazane w formie zbiorczego zestawienia.
-2. Poprawki obejmują modyfikacje materiałowe, kolorystyczne, drobne zmiany układu lub elementów graficznych/kodu.
-3. Wszelkie zmiany wykraczające poza pierwotnie ustalony zakres lub kolejne tury uwag podlegają odrębnej wycenie.
-
-§ 5. Wynagrodzenie i warunki płatności
-1. Za prawidłowe wykonanie przedmiotu umowy Zamawiający zapłaci Wykonawcy wynagrodzenie w kwocie 3 600 zł netto (+ 23% VAT).
-2. Płatność następuje w dwóch transzach:
-   a) 30% zadatku przed rozpoczęciem prac projektowych,
-   b) 70% po akceptacji prac końcowych, przed przekazaniem plików źródłowych / wdrożeniem produkcyjnym.
-
-§ 6. Prawa autorskie
-1. Z chwilą zapłaty 100% całości wynagrodzenia autorskie prawa majątkowe do efektów prac przechodzą na Zamawiającego na polach eksploatacji niezbędnych do korzystania z projektu.
-2. Do momentu pełnego uregulowania wynagrodzenia prawa majątkowe pozostają własnością Wykonawcy.
-3. Wykonawca zachowuje prawo do prezentacji zrealizowanego projektu we własnym portfolio zawodowym JC Studio.
-
-§ 7. Komunikacja i forma kontaktu
-1. Oficjalnym kanałem bieżącej komunikacji, przekazywania wytycznych, zgłaszania rund poprawek oraz akceptacji poszczególnych etapów dzieła jest poczta elektroniczna (e-mail) na adresy wskazane w komparycji umowy.
-2. Ustalenia telefoniczne, ustne lub prowadzone za pośrednictwem komunikatorów mają charakter wyłącznie pomocniczy i dla wywołania skutków prawnych wymagają potwierdzenia w formie wiadomości e-mail.
-3. Strony zobowiązują się do sprawnego kontaktu roboczego – czas odpowiedzi na korespondencję projektową wynosi maksymalnie 2 dni robocze. Brak odpowiedzi ze strony Zamawiającego wstrzymuje bieg terminu realizacji określonego w § 3.
-
-§ 8. Postanowienia końcowe
-1. W sprawach nieuregulowanych niniejszą umową zastosowanie mają przepisy Kodeksu Cywilnego.
-2. Umowę sporządzono w dwóch jednobrzmiących egzemplarzach lub w formie dokumentowej.`,
+§ 5. Postanowienia końcowe
+1. Wiążące ustalenia, poprawki i akceptacje odbywają się mailowo. Brak odpowiedzi Zamawiającego powyżej 2 dni roboczych odpowiednio przesuwa termin realizacji.
+2. W sprawach nieuregulowanych stosuje się Kodeks Cywilny. Umowa może zostać zawarta w formie pisemnej lub dokumentowej (PDF/e-mail).`,
 };
 
 interface ContractGeneratorViewProps {

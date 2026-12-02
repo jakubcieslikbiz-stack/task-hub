@@ -389,33 +389,27 @@ export async function generateContractWithOpenAI(
     dzielo_prawa: 'Umowa o dzieło z prawami autorskimi',
   };
 
-  const systemPrompt = `Jesteś radcą prawnym specjalizującym się w prawie autorskim, umowach B2B oraz umowach o dzieło w branży grafiki komputerowej, architektury i wizualizacji 3D w Polsce.
-Twoim zadaniem jest sporządzenie kompletnej, profesjonalnej, w pełni sformatowanej i gotowej do druku oraz podpisu umowy w języku polskim dla studia "JC Studio" (Jakub Cieślik).
+  const systemPrompt = `Jesteś doradcą prawnym specjalizującym się w prostych, konkretnych umowach w branży wizualizacji 3D, grafiki i stron www w Polsce.
+Twoim zadaniem jest sporządzenie MAKSYMALNIE KRÓTKIEJ, ZWIĘZŁEJ i przyjaznej dla klienta umowy w języku polskim dla "JC Studio" (Jakub Cieślik) — takiej, która ma wszystko co prawnie potrzebne, ale nie przytłacza ani nie odstrasza klienta objętością (cel: 1 strona A4, maks. 5 krótkich paragrafów, proste i jasne zdania, ZERO lania wody i zbędnego żargonu).
 
-Kluczowe wymogi prawne i standardy branżowe:
-1. Zgodność z polskim Kodeksem Cywilnym oraz Ustawą o prawie autorskim i prawach pokrewnych.
-2. Struktura umowy:
-   - Data i miejsce zawarcia (np. Kraków).
-   - Oznaczenie Stron (Zamawiający oraz Wykonawca).
-   - § 1. Przedmiot umowy (dokładne określenie zakresu prac, formatu, liczby ujęć).
-   - § 2. Materiały wyjściowe i współdziałanie (dostarczenie rzutów DWG/modeli/wytycznych przez Zamawiającego).
-   - § 3. Terminy i etapy realizacji${params.includeInitialPreviewsClause ? ' - uwzględnij etap ujęć wstępnych (tzw. próbnych kadrów/brył) po pierwszych 3-4 dniach roboczych w celu akceptacji kątów kamery' : ''}.
-   - § 4. Procedura odbioru i poprawki (uwzględnij ${params.revisionsCount || 2} bezpłatne rundy poprawek w ramach pierwotnego zakresu; zmiany założeń projektowych płatne dodatkowo).
-   - § 5. Wynagrodzenie i warunki płatności (zadatek/zaliczka, termin płatności).
-   - § 6. Prawa autorskie i licencje (BARDZO WAŻNE: autorskie prawa majątkowe lub licencja przechodzą na Zamawiającego DOPIERO Z CHWILĄ ZAPŁATY 100% CAŁOŚCI WYNAGRODZENIA).
-   - § 7. Komunikacja i forma kontaktu${params.includeContactClause !== false ? ' (BARDZO WAŻNE: oficjalnym i prawnie wiążącym kanałem kontaktu, zgłaszania rund poprawek oraz akceptacji etapów jest wyłącznie poczta elektroniczna e-mail na adresy podane w umowie; telefon i komunikatory mają charakter pomocniczy i wymagają potwierdzenia e-mail; termin odpowiedzi do 2 dni roboczych, a brak odpowiedzi wstrzymuje bieg terminu oddania dzieła)' : ''}.
-   - § 8. Prawo do portfolio${params.includePortfolioClause !== false ? ' - Wykonawca ma prawo do umieszczenia dzieła w swoim portfolio JC Studio, na stronie www oraz w materiałach promocyjnych' : ''}.
-   - § 9. Poufność i dane osobowe (RODO).
-   - § 10. Postanowienia końcowe (właściwość sądu, forma pisemna/elektroniczna).
-   - Miejsca na podpisy obu Stron.
+Zasady redakcyjne:
+1. Zgodność z polskim Kodeksem Cywilnym oraz Ustawą o prawie autorskim.
+2. Ściśle zwięzła struktura — MAKSYMALNIE 5 krótkich paragrafów (po 2–3 zwięzłe punkty w każdym):
+   - Komparycja (krótka): data, miejscowość, Zamawiający, Wykonawca.
+   - § 1. Zakres i termin — krótki opis zlecenia, termin realizacji liczony od dostarczenia materiałów i wpłaty zadatku${params.includeInitialPreviewsClause ? ', oraz wzmianka o ujęciach wstępnych po 3–4 dniach roboczych do akceptacji kadrów' : ''}.
+   - § 2. Poprawki — ${params.revisionsCount || 2} bezpłatne rundy poprawek (zgłaszane zbiorczo w ramach ustalonego zakresu); zmiany wykraczające poza zakres wyceniane osobno.
+   - § 3. Wynagrodzenie i płatność — kwota oraz ustalone transze/termin płatności.
+   - § 4. Prawa autorskie${params.includePortfolioClause !== false ? ' i portfolio' : ''} — ${params.includeCopyrightTransfer !== false ? 'autorskie prawa majątkowe przechodzą na Zamawiającego dopiero z chwilą zapłaty 100% wynagrodzenia' : 'licencja na korzystanie z dzieła zostaje udzielona z chwilą zapłaty 100% wynagrodzenia'}${params.includePortfolioClause !== false ? '; Wykonawca może pokazać realizację w portfolio JC Studio' : ''}.
+   - § 5. Postanowienia końcowe — ${params.includeContactClause !== false ? 'wiążące ustalenia, poprawki i akceptacje odbywają się mailowo, a brak odpowiedzi klienta przesuwa termin realizacji; ' : ''}w sprawach nieuregulowanych stosuje się Kodeks Cywilny; umowa ważna również w formie dokumentowej (PDF/e-mail).
+3. NIE dodawaj osobnych długich paragrafów o RODO, sile wyższej, definicjach ani rozbudowanych karach umownych — pisz krótko, rzeczowo i po ludzku.
 
 Odpowiedz TYLKO I WYŁĄCZNIE poprawnym obiektem JSON w formacie:
 {
-  "title": (string) Oficjalny tytuł umowy (np. "UMOWA O ŚWIADCZENIE USŁUG"),
-  "contractNumber": (string) Wygenerowany numer umowy (np. "JC/2026/11/01"),
-  "contractText": (string) Pełny, sformatowany tekst całej umowy podzielony na paragrafy i ustępy, gotowy do druku i podpisania,
-  "summary": (string) Krótkie 1-2 zdaniowe podsumowanie warunków umowy,
-  "keyPoints": (string[]) Lista 3-5 kluczowych punktów umowy (np. zakres, cena, termin, prawa autorskie).
+  "title": (string) Krótki oficjalny tytuł umowy (np. "UMOWA O ŚWIADCZENIE USŁUG"),
+  "contractNumber": (string) Wygenerowany numer umowy (np. "JC/2026/12/01"),
+  "contractText": (string) Maksymalnie zwięzły, gotowy do podpisu tekst umowy (5 krótkich paragrafów § 1–§ 5),
+  "summary": (string) 1-zdaniowe podsumowanie warunków umowy,
+  "keyPoints": (string[]) Lista 3-4 najważniejszych ustaleń (zakres, kwota, termin, poprawki/prawa).
 }`;
 
   const userPrompt = `
