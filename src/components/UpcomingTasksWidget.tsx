@@ -93,7 +93,7 @@ export const UpcomingTasksWidget: React.FC<UpcomingTasksWidgetProps> = ({
           Brak aktywnych zleceń do realizacji 🎉
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 md:gap-3">
           {upcomingTasks.map((task) => {
             const dl = formatDeadline(task.dueDate);
             const isTodo = task.status === 'todo';
@@ -102,62 +102,105 @@ export const UpcomingTasksWidget: React.FC<UpcomingTasksWidgetProps> = ({
               <div
                 key={task.id}
                 onClick={() => onEditTask(task)}
-                className="group relative p-3.5 rounded-2xl bg-[#140e0a] hover:bg-[#1c140e] border border-[#2e231c] hover:border-[#d99b5a]/40 transition-all cursor-pointer shadow-md flex flex-col justify-between space-y-2.5 active:scale-[0.99]"
+                className="group relative p-3 md:p-3.5 rounded-2xl bg-[#140e0a] hover:bg-[#1c140e] border border-[#2e231c] hover:border-[#d99b5a]/40 transition-all cursor-pointer shadow-md active:scale-[0.99]"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-mono flex items-center gap-1 ${
-                      dl.isOverdue
-                        ? 'bg-[#ef4444]/20 text-[#f87171] border border-[#ef4444]/30'
-                        : dl.isUrgent
-                        ? 'bg-[#d99b5a]/20 text-[#f1c38e] border border-[#d99b5a]/30'
-                        : 'bg-[#251b14] text-[#9e8f82] border border-[#382b20]'
-                    }`}
-                  >
-                    {dl.isOverdue && <AlertCircle className="w-3 h-3 text-[#f87171]" />}
-                    {dl.label}
-                  </span>
-
-                  {task.price && (
-                    <span className="text-xs font-mono font-medium text-[#7ec29a] privacy-mask">
-                      {task.price.toLocaleString('pl-PL')} zł
+                {/* Mobile compact 2-line layout: Line 1 = Deadline + Title + Status; Line 2 = Price */}
+                <div className="md:hidden space-y-1.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-mono inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                        dl.isOverdue
+                          ? 'bg-[#ef4444]/20 text-[#f87171] border border-[#ef4444]/30'
+                          : dl.isUrgent
+                          ? 'bg-[#d99b5a]/20 text-[#f1c38e] border border-[#d99b5a]/30'
+                          : 'bg-[#251b14] text-[#9e8f82] border border-[#382b20]'
+                      }`}
+                    >
+                      {dl.isOverdue && <AlertCircle className="w-3 h-3 text-[#f87171]" />}
+                      {dl.label}
                     </span>
+
+                    <h4 className="text-xs font-medium text-[#f5ede4] group-hover:text-[#f1c38e] transition-colors truncate flex-1 min-w-0">
+                      {task.title}
+                    </h4>
+
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-mono whitespace-nowrap shrink-0 ${
+                        isTodo
+                          ? 'bg-[#c084fc]/15 text-[#d8b4fe] border border-[#c084fc]/30'
+                          : 'bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/30'
+                      }`}
+                    >
+                      {isTodo ? 'Do decyzji' : 'W toku'}
+                    </span>
+                  </div>
+
+                  {task.price !== undefined && task.price !== null && task.price > 0 && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-mono font-medium text-[#7ec29a] privacy-mask">
+                        {task.price.toLocaleString('pl-PL')} zł
+                      </span>
+                    </div>
                   )}
                 </div>
 
-                <div>
-                  <h4 className="text-xs font-medium text-[#f5ede4] group-hover:text-[#f1c38e] transition-colors line-clamp-2 leading-relaxed">
-                    {task.title}
-                  </h4>
-                  {task.subtasks && task.subtasks.length > 0 && (
-                    <span className="text-[10px] text-[#9e8f82] font-mono block mt-0.5 truncate">
-                      Podzadania: {task.subtasks.filter((s) => s.completed).length}/{task.subtasks.length}
+                {/* Desktop 3-column card layout */}
+                <div className="hidden md:flex flex-col justify-between space-y-2.5 h-full">
+                  <div className="flex items-start justify-between gap-2">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-mono flex items-center gap-1 ${
+                        dl.isOverdue
+                          ? 'bg-[#ef4444]/20 text-[#f87171] border border-[#ef4444]/30'
+                          : dl.isUrgent
+                          ? 'bg-[#d99b5a]/20 text-[#f1c38e] border border-[#d99b5a]/30'
+                          : 'bg-[#251b14] text-[#9e8f82] border border-[#382b20]'
+                      }`}
+                    >
+                      {dl.isOverdue && <AlertCircle className="w-3 h-3 text-[#f87171]" />}
+                      {dl.label}
                     </span>
-                  )}
-                </div>
 
-                <div className="pt-2 border-t border-[#221813] flex items-center justify-between text-[10px]">
-                  <span
-                    className={`px-2 py-0.5 rounded-full font-mono ${
-                      isTodo
-                        ? 'bg-[#c084fc]/15 text-[#d8b4fe] border border-[#c084fc]/30'
-                        : 'bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/30'
-                    }`}
-                  >
-                    {isTodo ? '📋 Do decyzji' : '⚡ W toku'}
-                  </span>
+                    {task.price && (
+                      <span className="text-xs font-mono font-medium text-[#7ec29a] privacy-mask">
+                        {task.price.toLocaleString('pl-PL')} zł
+                      </span>
+                    )}
+                  </div>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleStatus(task.id);
-                    }}
-                    className="p-1 rounded-lg text-[#7a6b5e] hover:text-[#7ec29a] hover:bg-[#251b14] transition-colors"
-                    title="Oznacz jako ukończone"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                  </button>
+                  <div>
+                    <h4 className="text-xs font-medium text-[#f5ede4] group-hover:text-[#f1c38e] transition-colors line-clamp-2 leading-relaxed">
+                      {task.title}
+                    </h4>
+                    {task.subtasks && task.subtasks.length > 0 && (
+                      <span className="text-[10px] text-[#9e8f82] font-mono block mt-0.5 truncate">
+                        Podzadania: {task.subtasks.filter((s) => s.completed).length}/{task.subtasks.length}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="pt-2 border-t border-[#221813] flex items-center justify-between text-[10px]">
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-mono ${
+                        isTodo
+                          ? 'bg-[#c084fc]/15 text-[#d8b4fe] border border-[#c084fc]/30'
+                          : 'bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/30'
+                      }`}
+                    >
+                      {isTodo ? '📋 Do decyzji' : '⚡ W toku'}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleStatus(task.id);
+                      }}
+                      className="p-1 rounded-lg text-[#7a6b5e] hover:text-[#7ec29a] hover:bg-[#251b14] transition-colors"
+                      title="Oznacz jako ukończone"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
             );
