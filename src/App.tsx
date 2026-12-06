@@ -2621,7 +2621,10 @@ export function App() {
               onEditTask={handleOpenEdit}
             />
           ) : currentView === 'pomodoro' ? (
-            <PomodoroView tasks={tasks} />
+            <PomodoroView
+              tasks={tasks}
+              onToggleStatus={handleToggleStatus}
+            />
           ) : currentView === 'personal' ? (
             <PersonalErrandsView
               tasks={tasks}
