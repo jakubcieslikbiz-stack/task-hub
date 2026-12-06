@@ -1,5 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { executeAiCommand, speakText } from '../lib/ai';
+import {
+  executeAiCommand,
+  speakText,
+  type AiQueryTopic,
+  type AiTargetStatus,
+  type AiNavigateView,
+} from '../lib/ai';
 import {
   sendTaskReminderEmail,
   getStoredRecipientEmail,
@@ -55,10 +61,22 @@ interface AiAssistantBarProps {
   }) => { ok: boolean; label: string; detail: string };
   onUpdateTaskStatus?: (data: {
     taskName: string;
-    targetStatus: 'paid' | 'done' | 'in_progress' | 'waiting_for_feedback';
+    targetStatus: AiTargetStatus;
   }) => { ok: boolean; matchedTitle?: string };
+  onUpdateTask?: (data: {
+    taskName: string;
+    price?: number;
+    endDate?: string;
+    dueTime?: string;
+    reminderTime?: string;
+    remindByEmail?: boolean;
+  }) => Promise<{ ok: boolean; matchedTitle?: string; detail?: string }>;
+  onDeleteTask?: (taskName: string) => { ok: boolean; matchedTitle?: string; wasPersonal?: boolean };
   onAddNoteToTask: (taskName: string, text: string) => boolean;
   onGetFinancialSummary: () => { income: number; paid: number; expenses: number; net: number };
+  onQuery?: (topic: AiQueryTopic) => { text: string; spoken: string };
+  onNavigate?: (view: AiNavigateView) => void;
+  onOpenCloseMonth?: () => void;
 }
 
 export const AiAssistantBar: React.FC<AiAssistantBarProps> = ({
@@ -70,8 +88,13 @@ export const AiAssistantBar: React.FC<AiAssistantBarProps> = ({
   onAddMortgageOverpayment,
   onLogGoal2027,
   onUpdateTaskStatus,
+  onUpdateTask,
+  onDeleteTask,
   onAddNoteToTask,
   onGetFinancialSummary,
+  onQuery,
+  onNavigate,
+  onOpenCloseMonth,
 }) => {
   const [inputText, setInputText] = useState('');
   const [isListening, setIsListening] = useState(false);
@@ -274,15 +297,17 @@ export const AiAssistantBar: React.FC<AiAssistantBarProps> = ({
 
         case 'pay_bill': {
           if (onPayBill) {
+            const isPaid = result.paid !== false;
             const res = onPayBill({
               billId: result.billId,
               name: result.name,
               cost: typeof result.cost === 'number' ? result.cost : undefined,
-              paid: result.paid !== false,
+              paid: isPaid,
               monthKey: result.monthKey,
             });
             const amtStr = res.amount > 0 ? ` — ${res.amount.toLocaleString('pl-PL')} zł` : '';
-            const reply = `Zapisano opłatę: ${res.label}${amtStr} (opłacone).`;
+            const statusStr = isPaid ? 'opłacone' : 'cofnięto opłacenie';
+            const reply = `Zapisano opłatę: ${res.label}${amtStr} (${statusStr}).`;
             speakText(reply, voiceEnabled);
             setStatusMessage({ text: `✓ ${reply}` });
           }
@@ -330,15 +355,57 @@ export const AiAssistantBar: React.FC<AiAssistantBarProps> = ({
             if (res.ok && res.matchedTitle) {
               const statusPl: Record<string, string> = {
                 paid: 'opłacone',
+                unpaid: 'nieopłacone',
                 done: 'gotowe',
                 in_progress: 'w toku',
+                todo: 'do decyzji',
                 waiting_for_feedback: 'czeka na uwagi',
               };
               const reply = `Oznaczono "${res.matchedTitle}" jako ${statusPl[result.targetStatus] || result.targetStatus}.`;
               speakText(reply, voiceEnabled);
               setStatusMessage({ text: `✓ ${reply}` });
             } else {
-              const reply = `Nie znaleziono zlecenia pasującego do "${result.taskName}".`;
+              const reply = `Nie znaleziono zadania pasującego do "${result.taskName}".`;
+              speakText(reply, voiceEnabled);
+              setStatusMessage({ text: reply, isError: true });
+            }
+          }
+          break;
+        }
+
+        case 'update_task': {
+          if (onUpdateTask && result.taskName) {
+            const res = await onUpdateTask({
+              taskName: result.taskName,
+              price: typeof result.price === 'number' ? result.price : undefined,
+              endDate: result.endDate || undefined,
+              dueTime: result.dueTime || undefined,
+              reminderTime: result.reminderTime,
+              remindByEmail: result.remindByEmail,
+            });
+            if (res.ok && res.matchedTitle) {
+              const reply = `Zaktualizowano "${res.matchedTitle}" (${res.detail || 'zapisano'}).`;
+              speakText(reply, voiceEnabled);
+              setStatusMessage({ text: `✓ ${reply}` });
+            } else {
+              const reply = `Nie znaleziono zadania pasującego do "${result.taskName}".`;
+              speakText(reply, voiceEnabled);
+              setStatusMessage({ text: reply, isError: true });
+            }
+          }
+          break;
+        }
+
+        case 'delete_task': {
+          if (onDeleteTask && result.taskName) {
+            const res = onDeleteTask(result.taskName);
+            if (res.ok && res.matchedTitle) {
+              const what = res.wasPersonal ? 'karteczkę' : 'zadanie';
+              const reply = `Usunięto ${what} "${res.matchedTitle}".`;
+              speakText(reply, voiceEnabled);
+              setStatusMessage({ text: `✓ ${reply}` });
+            } else {
+              const reply = `Nie znaleziono zadania pasującego do "${result.taskName}".`;
               speakText(reply, voiceEnabled);
               setStatusMessage({ text: reply, isError: true });
             }
@@ -384,13 +451,60 @@ export const AiAssistantBar: React.FC<AiAssistantBarProps> = ({
           break;
         }
 
+        case 'query':
         case 'summary': {
-          const s = onGetFinancialSummary();
-          const reply = `Przychód w tym miesiącu to ${s.income.toFixed(0)} zł, opłacono ${s.paid.toFixed(0)} zł. Koszty to ${s.expenses.toFixed(0)} zł. Dochód na czysto wynosi ${s.net.toFixed(0)} zł.`;
+          if (onQuery) {
+            const res = onQuery(result.action === 'query' && result.topic ? result.topic : 'summary');
+            speakText(res.spoken, voiceEnabled);
+            setStatusMessage({ text: res.text });
+          } else {
+            const s = onGetFinancialSummary();
+            const reply = `Przychód w tym miesiącu to ${s.income.toFixed(0)} zł, opłacono ${s.paid.toFixed(0)} zł. Koszty to ${s.expenses.toFixed(0)} zł. Dochód na czysto wynosi ${s.net.toFixed(0)} zł.`;
+            speakText(reply, voiceEnabled);
+            setStatusMessage({
+              text: `📊 Przychód: ${s.income} zł | Opłacono: ${s.paid} zł | Koszty: ${s.expenses} zł | Na czysto: ${s.net} zł`,
+            });
+          }
+          break;
+        }
+
+        case 'navigate': {
+          if (onNavigate && result.view) {
+            const viewNames: Record<string, string> = {
+              today: 'Mój Dzień',
+              all: 'Zlecenia',
+              personal: 'Moje Sprawy',
+              finances: 'Finanse',
+              mortgage: 'Kredyt hipoteczny',
+              timeline: 'Timeline',
+              pomodoro: 'Stoper',
+              offers: 'Oferty',
+              portfolio_manager: 'Portfolio',
+              settings: 'Ustawienia',
+            };
+            onNavigate(result.view);
+            const label = viewNames[result.view] || result.view;
+            const reply = `Otwieram zakładkę ${label}.`;
+            speakText(reply, voiceEnabled);
+            setStatusMessage({ text: `✓ ${reply}` });
+          }
+          break;
+        }
+
+        case 'end_month': {
+          if (onOpenCloseMonth) {
+            onOpenCloseMonth();
+            const reply = 'Otwieram podsumowanie do zamknięcia miesiąca.';
+            speakText(reply, voiceEnabled);
+            setStatusMessage({ text: `✓ ${reply}` });
+          }
+          break;
+        }
+
+        case 'unknown': {
+          const reply = result.text || 'Nie zrozumiałam polecenia. Spróbuj inaczej, np. "zapłaciłem 250 zł za prąd" albo "przypomnij mi o 14 o fryzjerze".';
           speakText(reply, voiceEnabled);
-          setStatusMessage({
-            text: `📊 Przychód: ${s.income} zł | Opłacono: ${s.paid} zł | Koszty: ${s.expenses} zł | Na czysto: ${s.net} zł`,
-          });
+          setStatusMessage({ text: reply, isError: true });
           break;
         }
 

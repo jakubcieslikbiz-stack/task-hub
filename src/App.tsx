@@ -38,7 +38,13 @@ import {
   BUSINESS_GOAL_TARGET,
 } from './lib/effects';
 import { getInitialPreviewsInfo } from './utils/initialPreviews';
-import { sendTaskReminderEmail, calculateReminderTimestamp } from './lib/email';
+import {
+  sendTaskReminderEmail,
+  calculateReminderTimestamp,
+  cancelScheduledTaskEmail,
+  formatScheduledReminder,
+} from './lib/email';
+import type { AiQueryTopic, AiTargetStatus, AiNavigateView } from './lib/ai';
 import {
   getStoredFixedBills,
   saveStoredFixedBills,
@@ -1108,7 +1114,12 @@ export function App() {
     const isPaid = billData.paid !== false;
 
     if (matchedBill) {
-      const existingEntry = monthlyBills[targetMonthKey]?.[matchedBill.id];
+      const effectiveMonthKey =
+        matchedBill.id === MORTGAGE_OVERPAYMENT_BILL_ID && !billData.monthKey
+          ? getOverpaymentBillingMonth(now.toISOString().split('T')[0])
+          : targetMonthKey;
+
+      const existingEntry = monthlyBills[effectiveMonthKey]?.[matchedBill.id];
       const finalAmount =
         typeof billData.cost === 'number' && !isNaN(billData.cost) && billData.cost > 0
           ? Math.round(billData.cost * 100) / 100
@@ -1116,17 +1127,17 @@ export function App() {
           ? existingEntry.amount
           : matchedBill.defaultAmount || 0;
 
-      handleUpdateMonthlyBill(targetMonthKey, matchedBill.id, {
+      handleUpdateMonthlyBill(effectiveMonthKey, matchedBill.id, {
         amount: finalAmount,
         paid: isPaid,
         paidAt: isPaid ? new Date().toISOString() : undefined,
       });
 
       const displayLabel = matchedBill.id === 'mortgage_overpayment' ? 'Dyspozycja' : matchedBill.title;
-      return { ok: true, label: displayLabel, amount: finalAmount, monthKey: targetMonthKey };
+      return { ok: true, label: displayLabel, amount: finalAmount, monthKey: effectiveMonthKey };
     }
 
-    // Nieznany rachunek/wydatek -> zapisz jako jednorazowy koszt w tym miesiącu (widoczny w Finansach)
+    // Nieznany rachunek/wydatek -> sprawdź czy nie istnieje już o podobnej nazwie, inaczej dodaj do kosztów miesiąca
     const fallbackLabel = rawName || 'Wydatek';
     const finalAmount =
       typeof billData.cost === 'number' && !isNaN(billData.cost) && billData.cost > 0
@@ -1260,32 +1271,49 @@ export function App() {
     };
   };
 
-  const handleAiUpdateTaskStatus = (data: {
-    taskName: string;
-    targetStatus: 'paid' | 'done' | 'in_progress' | 'waiting_for_feedback';
-  }): { ok: boolean; matchedTitle?: string } => {
+  const findTaskByFuzzyName = (rawQuery: string): Task | undefined => {
     const norm = (s: string) =>
       s
         .toLowerCase()
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
-        .replace(/k/g, 'c'); // np. "Luka" (z mowy) dopasuje się do "Luca"
+        .replace(/k/g, 'c')
+        .trim();
 
-    const q = norm(data.taskName || '').trim();
-    if (!q) return { ok: false };
+    const q = norm(rawQuery || '');
+    if (!q) return undefined;
 
-    // Prefer non-personal active orders first
     const orderedCandidates = [
-      ...tasks.filter((t) => t.category !== 'personal' && t.status !== 'done'),
-      ...tasks.filter((t) => t.category !== 'personal' && t.status === 'done'),
-      ...tasks.filter((t) => t.category === 'personal'),
+      ...tasks.filter((t) => t.status !== 'done'),
+      ...tasks.filter((t) => t.status === 'done'),
     ];
 
-    const match = orderedCandidates.find((t) => {
+    // 1. Bezpośrednie zawieranie
+    const direct = orderedCandidates.find((t) => {
       const nt = norm(t.title);
       return nt.includes(q) || q.includes(nt);
     });
+    if (direct) return direct;
 
+    // 2. Dopasowanie rdzenia dla polskich odmian (np. "fryzjera" -> "fryzj" pasuje do "Fryzjer")
+    const qWords = q.split(/\s+/).filter((w) => w.length >= 3);
+    return orderedCandidates.find((t) => {
+      const tWords = norm(t.title).split(/\s+/).filter((w) => w.length >= 3);
+      return qWords.some((qw) => {
+        const qStem = qw.slice(0, Math.min(qw.length, 5));
+        return tWords.some((tw) => {
+          const tStem = tw.slice(0, Math.min(tw.length, 5));
+          return tw.startsWith(qStem) || qw.startsWith(tStem);
+        });
+      });
+    });
+  };
+
+  const handleAiUpdateTaskStatus = (data: {
+    taskName: string;
+    targetStatus: AiTargetStatus;
+  }): { ok: boolean; matchedTitle?: string } => {
+    const match = findTaskByFuzzyName(data.taskName);
     if (!match) return { ok: false };
 
     if (data.targetStatus === 'paid') {
@@ -1298,6 +1326,10 @@ export function App() {
         origin: { y: 0.78 },
         colors: ['#f5ede4', '#d99b5a', '#7ec29a'],
       });
+    } else if (data.targetStatus === 'unpaid') {
+      if (match.isPaid || match.status === 'paid') {
+        handleTogglePaid(match.id);
+      }
     } else if (data.targetStatus === 'done') {
       handleUpdateStatus(match.id, 'done');
       confetti({
@@ -1308,6 +1340,8 @@ export function App() {
       });
     } else if (data.targetStatus === 'in_progress') {
       handleUpdateStatus(match.id, 'in_progress');
+    } else if (data.targetStatus === 'todo') {
+      handleUpdateStatus(match.id, 'todo');
     } else if (data.targetStatus === 'waiting_for_feedback') {
       if (!match.isWaitingForFeedback) {
         handleToggleWaitingForFeedback(match.id);
@@ -1317,8 +1351,106 @@ export function App() {
     return { ok: true, matchedTitle: match.title };
   };
 
+  const handleAiUpdateTask = async (data: {
+    taskName: string;
+    price?: number;
+    endDate?: string;
+    dueTime?: string;
+    reminderTime?: string;
+    remindByEmail?: boolean;
+  }): Promise<{ ok: boolean; matchedTitle?: string; detail?: string }> => {
+    const match = findTaskByFuzzyName(data.taskName);
+    if (!match) return { ok: false };
+
+    const nextPrice = typeof data.price === 'number' && !isNaN(data.price) ? data.price : match.price;
+    const nextDueDate = data.endDate || match.dueDate;
+    const nextDueTime = data.dueTime || match.dueTime;
+    const nextReminderTime = data.reminderTime !== undefined ? data.reminderTime : match.reminderTime;
+    const wantsReminder =
+      data.remindByEmail === true ||
+      Boolean(match.remindByEmail) ||
+      Boolean(data.dueTime && match.category === 'personal');
+
+    let nextScheduledAt = match.emailReminderScheduledAt;
+    let nextReminderId = match.emailReminderId;
+    let nextSentAt = match.emailReminderSentAt;
+    const details: string[] = [];
+
+    if (typeof data.price === 'number' && !isNaN(data.price)) {
+      details.push(`cena ${data.price.toLocaleString('pl-PL')} zł`);
+    }
+    if (data.endDate) details.push(`termin ${data.endDate}`);
+    if (data.dueTime) details.push(`godz. ${data.dueTime}`);
+
+    if (wantsReminder && (data.endDate || data.dueTime || data.reminderTime || data.remindByEmail)) {
+      if (match.emailReminderId) {
+        cancelScheduledTaskEmail(match.emailReminderId).catch(() => {});
+      }
+      const reminderDate = calculateReminderTimestamp({
+        dueDate: nextDueDate,
+        dueTime: nextDueTime,
+        reminderTime: nextReminderTime,
+      });
+      if (reminderDate && reminderDate.getTime() > Date.now()) {
+        nextScheduledAt = reminderDate.toISOString();
+        nextSentAt = undefined;
+        const emailRes = await sendTaskReminderEmail({
+          title: match.title,
+          dueDate: nextDueDate,
+          dueTime: nextDueTime,
+          reminderTime: nextReminderTime,
+          scheduledAt: nextScheduledAt,
+          price: nextPrice,
+          priority: match.priority || 'high',
+          category: match.category,
+          notes: match.notes,
+        });
+        if (emailRes.success) {
+          nextReminderId = emailRes.id;
+        }
+        details.push(`mail ${formatScheduledReminder(reminderDate)}`);
+      }
+    }
+
+    const updated = tasks.map((t) =>
+      t.id === match.id
+        ? {
+            ...t,
+            price: nextPrice,
+            dueDate: nextDueDate,
+            dueTime: nextDueTime,
+            reminderTime: nextReminderTime,
+            remindByEmail: wantsReminder,
+            emailReminderScheduledAt: nextScheduledAt,
+            emailReminderSentAt: nextSentAt,
+            emailReminderId: nextReminderId,
+          }
+        : t
+    );
+    setTasks(updated);
+    syncTasksToCloud(updated);
+    return {
+      ok: true,
+      matchedTitle: match.title,
+      detail: details.length > 0 ? details.join(', ') : 'zaktualizowano',
+    };
+  };
+
+  const handleAiDeleteTask = (taskName: string): { ok: boolean; matchedTitle?: string; wasPersonal?: boolean } => {
+    const match = findTaskByFuzzyName(taskName);
+    if (!match) return { ok: false };
+
+    if (match.emailReminderId) {
+      cancelScheduledTaskEmail(match.emailReminderId).catch(() => {});
+    }
+    const updated = tasks.filter((t) => t.id !== match.id);
+    setTasks(updated);
+    syncTasksToCloud(updated);
+    return { ok: true, matchedTitle: match.title, wasPersonal: match.category === 'personal' };
+  };
+
   const handleAiAddNoteToTask = (taskName: string, text: string): boolean => {
-    const taskMatch = tasks.find((t) => t.title.toLowerCase().includes(taskName.toLowerCase()));
+    const taskMatch = findTaskByFuzzyName(taskName);
     if (!taskMatch) return false;
 
     const updated = tasks.map((t) =>
@@ -1332,6 +1464,71 @@ export function App() {
     setTasks(updated);
     syncTasksToCloud(updated);
     return true;
+  };
+
+  const handleAiQuery = (topic: AiQueryTopic): { text: string; spoken: string } => {
+    const now = new Date();
+    const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+    if (topic === 'bills') {
+      const curEntries = monthlyBills[ym] || {};
+      const unpaid = fixedBills.filter((b) => !curEntries[b.id]?.paid);
+      if (unpaid.length === 0) {
+        return {
+          text: '✅ Wszystkie rachunki w tym miesiącu są już opłacone!',
+          spoken: 'Wszystkie rachunki w tym miesiącu są już opłacone.',
+        };
+      }
+      const names = unpaid.map((b) => (b.id === 'mortgage_overpayment' ? 'Dyspozycja' : b.title)).join(', ');
+      return {
+        text: `💳 Do opłacenia (${unpaid.length}): ${names}`,
+        spoken: `W tym miesiącu zostało ${unpaid.length} nieopłaconych rachunków: ${names}.`,
+      };
+    }
+
+    if (topic === 'today') {
+      const activeWork = tasks.filter((t) => t.category !== 'personal' && t.status === 'in_progress');
+      const activePersonal = tasks.filter((t) => t.category === 'personal' && t.status !== 'done');
+      const workList = activeWork.slice(0, 4).map((t) => t.title).join(', ');
+      const personalList = activePersonal.slice(0, 4).map((t) => t.title).join(', ');
+      const parts: string[] = [];
+      if (activeWork.length > 0) parts.push(`Zlecenia w toku (${activeWork.length}): ${workList}`);
+      if (activePersonal.length > 0) parts.push(`Karteczki (${activePersonal.length}): ${personalList}`);
+      if (parts.length === 0) {
+        return {
+          text: '✨ Brak zaległych spraw ani zleceń w toku.',
+          spoken: 'Nie masz teraz żadnych aktywnych spraw ani zleceń w toku.',
+        };
+      }
+      const joined = parts.join(' • ');
+      return { text: `📋 ${joined}`, spoken: joined };
+    }
+
+    if (topic === 'goals') {
+      const ikeUnits = goals2027Tracker.ikeUnits ?? 2;
+      const ikePrice = goals2027Tracker.ikeLastPrice ?? 311.6;
+      const ikeValue = Math.round(ikeUnits * ikePrice);
+      const cushionSum = (goals2027Tracker.cushionCheckedMonths?.length || 0) * 150;
+      const overpayments = mortgagePayments.filter((p) => (p.overpayment || 0) > 0);
+      const avgOverpay =
+        overpayments.length > 0
+          ? Math.round(overpayments.reduce((s, p) => s + (p.overpayment || 0), 0) / overpayments.length)
+          : 0;
+      const msg = `IKE: ${ikeUnits} szt. (~${ikeValue.toLocaleString('pl-PL')} zł), Poduszka: ${cushionSum.toLocaleString('pl-PL')} zł, Śr. nadpłata: ${avgOverpay.toLocaleString('pl-PL')} zł/mies.`;
+      return { text: `🎯 Cele 2027 — ${msg}`, spoken: `Cele na 2027. ${msg}` };
+    }
+
+    if (topic === 'mortgage') {
+      const totalOverpaid = mortgagePayments.reduce((s, p) => s + (p.overpayment || 0), 0);
+      const remaining = Math.round(mortgageConfig.currentRemainingCapital ?? mortgageConfig.originalAmount);
+      const msg = `Pozostały kapitał kredytu: ${remaining.toLocaleString('pl-PL')} zł (łącznie nadpłacono ${totalOverpaid.toLocaleString('pl-PL')} zł).`;
+      return { text: `🏠 ${msg}`, spoken: msg };
+    }
+
+    // default: summary
+    const spoken = `Przychód w tym miesiącu to ${Math.round(monthlyIncome)} zł, opłacono ${Math.round(monthlyPaid)} zł, koszty ${Math.round(monthlyTotalCosts)} zł, na czysto ${Math.round(monthlyNet)} zł.`;
+    const text = `📊 Przychód: ${Math.round(monthlyIncome).toLocaleString('pl-PL')} zł | Opłacono: ${Math.round(monthlyPaid).toLocaleString('pl-PL')} zł | Koszty: ${Math.round(monthlyTotalCosts).toLocaleString('pl-PL')} zł | Na czysto: ${Math.round(monthlyNet).toLocaleString('pl-PL')} zł`;
+    return { text, spoken };
   };
 
   const handleGetFinancialSummary = () => {
@@ -2024,8 +2221,16 @@ export function App() {
             onAddMortgageOverpayment={handleAiAddMortgageOverpayment}
             onLogGoal2027={handleAiLogGoal2027}
             onUpdateTaskStatus={handleAiUpdateTaskStatus}
+            onUpdateTask={handleAiUpdateTask}
+            onDeleteTask={handleAiDeleteTask}
             onAddNoteToTask={handleAiAddNoteToTask}
             onGetFinancialSummary={handleGetFinancialSummary}
+            onQuery={handleAiQuery}
+            onNavigate={(view: AiNavigateView) => {
+              setCurrentView(view);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenCloseMonth={() => setIsCloseMonthModalOpen(true)}
           />
 
           <Header
@@ -2317,7 +2522,11 @@ export function App() {
         onAddMortgageOverpayment={handleAiAddMortgageOverpayment}
         onLogGoal2027={handleAiLogGoal2027}
         onUpdateTaskStatus={handleAiUpdateTaskStatus}
+        onUpdateTask={handleAiUpdateTask}
+        onDeleteTask={handleAiDeleteTask}
         onAddNoteToTask={handleAiAddNoteToTask}
+        onQuery={handleAiQuery}
+        onOpenCloseMonth={() => setIsCloseMonthModalOpen(true)}
       />
 
       <ErrorBoundary

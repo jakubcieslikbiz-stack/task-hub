@@ -9,6 +9,28 @@ export type AiBillId =
   | 'taxes_zus'
   | 'custom';
 
+export type AiQueryTopic = 'summary' | 'today' | 'bills' | 'goals' | 'mortgage';
+
+export type AiTargetStatus =
+  | 'paid'
+  | 'unpaid'
+  | 'done'
+  | 'in_progress'
+  | 'todo'
+  | 'waiting_for_feedback';
+
+export type AiNavigateView =
+  | 'today'
+  | 'all'
+  | 'personal'
+  | 'finances'
+  | 'mortgage'
+  | 'timeline'
+  | 'pomodoro'
+  | 'offers'
+  | 'portfolio_manager'
+  | 'settings';
+
 export interface AiCommandResult {
   action:
     | 'add_task'
@@ -18,7 +40,11 @@ export interface AiCommandResult {
     | 'add_mortgage_overpayment'
     | 'log_goal_2027'
     | 'update_task_status'
+    | 'update_task'
+    | 'delete_task'
     | 'add_note'
+    | 'query'
+    | 'navigate'
     | 'summary'
     | 'end_month'
     | 'unknown';
@@ -37,8 +63,10 @@ export interface AiCommandResult {
   date?: string; // YYYY-MM-DD
   goalType?: 'ike' | 'cushion';
   units?: number;
-  targetStatus?: 'paid' | 'done' | 'in_progress' | 'waiting_for_feedback';
+  targetStatus?: AiTargetStatus;
   taskName?: string;
+  topic?: AiQueryTopic;
+  view?: AiNavigateView;
   text?: string;
   remindByEmail?: boolean;
   status?: Status;
@@ -81,66 +109,68 @@ export async function executeAiCommand(
   const currentYm = todayStr.slice(0, 7);
   const dayName = now.toLocaleDateString('pl-PL', { weekday: 'long' });
 
-  const systemPrompt = `Jesteś inteligentnym asystentem w aplikacji do zarządzania zadaniami, finansami i celami JC Studio.
+  const systemPrompt = `Jesteś asystentem głosowym i tekstowym ekosystemu JC Studio (zlecenia 3D, karteczki osobiste, rachunki/koszty, kredyt hipoteczny, cele na 2027, powiadomienia e-mail).
 Dzisiejsza data: ${todayStr} (${dayName}), aktualna godzina: ${currentTimeStr}, bieżący miesiąc: ${currentYm}.
-Zamień polecenie użytkownika po polsku na TYLKO I WYŁĄCZNIE poprawny obiekt JSON (bez tekstu przed ani po).
+Zwróć TYLKO I WYŁĄCZNIE poprawny JSON (bez markdownu ani dodatkowego tekstu).
 
 Dozwolone akcje (action):
-1. Opłacenie / zapisanie rachunku lub kosztu w Moich Sprawach i Finansach (np. "zapłaciłem 250 zł za prąd", "czynsz zapłacony", "podatki i ZUS 1850 zł", "księgowość opłacona", "zapłaciłem 120 zł za internet"):
-   Dopasuj billId:
-   - "electricity" (prąd, energia, Tauron)
-   - "rent" (czynsz, mieszkanie)
-   - "accounting" (księgowość, biuro rachunkowe)
-   - "taxes_zus" (podatki, ZUS, PIT, VAT, skarbówka)
-   - "mortgage_installment" (rata kredytu)
-   - "mortgage_overpayment" (dyspozycja nadpłaty kredytu)
-   - "custom" (każdy inny koszt/rachunek np. internet, telefon, oprogramowanie)
-   Jeśli podano inny miesiąc (np. "za listopad"), ustaw "monthKey": "YYYY-MM", w przeciwnym razie "${currentYm}".
-   Format:
-   {"action": "pay_bill", "billId": "electricity"|"rent"|"accounting"|"taxes_zus"|"mortgage_installment"|"mortgage_overpayment"|"custom", "name": "krótka nazwa", "cost": liczba_lub_null, "paid": true, "monthKey": "YYYY-MM"}
+1. "pay_bill" — opłacenie / wpisanie rachunku lub kosztu albo cofnięcie opłaty ("zapłaciłem 250 zł za prąd", "czynsz opłacony", "podatki i ZUS 1850 zł", "księgowość zapłacona", "rata kredytu opłacona", "wydałem 120 zł na internet", "cofnij opłacenie prądu" -> paid:false):
+   billId: "electricity" (prąd/energia/Tauron), "rent" (czynsz/mieszkanie), "accounting" (księgowość), "taxes_zus" (podatki/ZUS/PIT/VAT/skarbówka), "mortgage_installment" (rata kredytu), "mortgage_overpayment" (dyspozycja nadpłaty bez kwoty), "custom" (inny koszt np. internet/paliwo/software).
+   UWAGA: Jeśli użytkownik mówi o NADPŁACIE kredytu z kwotą ("nadpłaciłem kredyt 5000", "wpłaciłem 4500 na kredyt", "dyspozycja 5000"), użyj akcji #2 "add_mortgage_overpayment"!
+   Format: {"action":"pay_bill","billId":"...","name":"krótka nazwa","cost":liczba|null,"paid":true|false,"monthKey":"YYYY-MM"}
 
-2. Nadpłata kredytu hipotecznego (np. "nadpłaciłem kredyt 4500 zł", "wpłaciłem 5000 na nadpłatę kredytu"):
-   Format:
-   {"action": "add_mortgage_overpayment", "cost": liczba, "date": "YYYY-MM-DD"}
+2. "add_mortgage_overpayment" — nadpłata kredytu hipotecznego ("nadpłaciłem kredyt 4500 zł", "wpłaciłem 5000 na nadpłatę", "dyspozycja 5000 zł"):
+   Format: {"action":"add_mortgage_overpayment","cost":liczba,"date":"YYYY-MM-DD"}
 
-3. Odhaczenie celu na 2027 — IKE (S&P 500) lub Poduszka finansowa (np. "kupiłem 1 sztukę IKE", "kupiłem IKE za 312 zł", "odłożyłem 150 zł na poduszkę", "poduszka finansowa zrobiona"):
-   - Dla IKE / S&P 500 -> "goalType": "ike", opcjonalnie "units" (domyślnie 1) i "price" (jeśli podano cenę za 1 szt.).
-   - Dla poduszki finansowej -> "goalType": "cushion".
-   Format:
-   {"action": "log_goal_2027", "goalType": "ike"|"cushion", "units": 1, "price": liczba_lub_null, "monthKey": "${currentYm}"}
+3. "log_goal_2027" — cele na 2027: IKE (S&P 500) lub Poduszka finansowa ("kupiłem 1 jednostkę IKE / SP500", "wpłaciłem na IKE 312 zł", "wrzuciłem w SP500", "wpłaciłem / odłożyłem na poduszkę finansową", "poduszka zrobiona"):
+   - IKE / S&P 500 / ETF -> "goalType":"ike", "units":liczba (domyślnie 1), "price":cena_za_1_szt_lub_null
+   - Poduszka finansowa -> "goalType":"cushion"
+   Format: {"action":"log_goal_2027","goalType":"ike"|"cushion","units":1,"price":liczba|null,"monthKey":"${currentYm}"}
 
-4. Zmiana statusu istniejącego zlecenia (np. "Luca opłacone", "oznacz VAH jako gotowe", "Piotr czeka na uwagi", "przywróć Luca w toku"):
-   - "paid" (opłacone, zapłacone, przyszła kasa)
-   - "done" (gotowe, skończone, oddane)
-   - "waiting_for_feedback" (czeka na uwagi, wysłałem do uwag)
-   - "in_progress" (w toku)
-   Format:
-   {"action": "update_task_status", "taskName": "nazwa zlecenia", "targetStatus": "paid"|"done"|"in_progress"|"waiting_for_feedback"}
+4. "update_task_status" — zmiana statusu istniejącego zlecenia lub karteczki ("Luca opłacone", "przyszła kasa od VAH", "cofnij opłacenie Luca", "oznacz fryzjera jako zrobione", "Piotr gotowe", "Piotr czeka na uwagi", "przenieś Luca do decyzji", "przywróć VAH w toku"):
+   targetStatus: "paid" (opłacone/zapłacone/przyszła kasa), "unpaid" (nieopłacone/cofnij opłacenie), "done" (gotowe/zrobione/odhacz), "waiting_for_feedback" (czeka na uwagi/wysłałem do uwag), "todo" (do decyzji), "in_progress" (w toku).
+   Format: {"action":"update_task_status","taskName":"nazwa","targetStatus":"paid"|"unpaid"|"done"|"in_progress"|"todo"|"waiting_for_feedback"}
 
-5. Dodanie nowego zadania / zlecenia / karteczki osobistej / przypomnienia (np. "przypomnij mi o fryzjerze", "przypomnij mi o 14 że mam fryzjera", "fryzjer jutro o 15 przypomnij godzinę przed", "nowe zlecenie salon za 2000 zł na piątek"):
-   - Zlecenie komercyjne/3D/www -> "category": "work".
-   - Sprawa osobista lub przypomnienie osobiste (fryzjer, lekarz, dentysta, zakupy, zadzwonić, odebrać paczkę, spotkanie prywatne, "przypomnij mi o...") -> ZAWSZE "category": "personal" (wtedy tworzy karteczkę w Moich Sprawach!).
-   - Jeśli użytkownik mówi "przypomnij", "przypomnienie", "powiadom", "mail" -> ZAWSZE ustaw "remindByEmail": true.
-   - Dokładna godzina przypomnienia: jeśli mówi "przypomnij mi o 14 że mam fryzjera" -> "name": "Fryzjer", "dueTime": "14:00", "reminderTime": null (NIE dopisuj "przed"!). Jeśli ta godzina dzisiaj już minęła (aktualna godzina to ${currentTimeStr}) i nie podano dnia, ustaw "endDate" na jutro; jeśli jeszcze nie minęła -> na dzisiaj (${todayStr}).
-   - Jeśli mówi "fryzjer o 15, przypomnij godzinę przed" -> "dueTime": "15:00", "reminderTime": "godzinę przed".
-   - Jeśli mówi samo "przypomnij mi o fryzjerze" (bez daty i bez godziny) -> "endDate": null, "dueTime": null, "reminderTime": null, "remindByEmail": true.
-   - Jeśli mówi relatywnie np. "przypomnij za 2 godziny o telefonie" -> oblicz dokładne "endDate" i "dueTime" od aktualnej godziny ${currentTimeStr}.
-   - Gdy podano kwotę -> "price": liczba.
-   - Gdy "do decyzji" / "zastanawia się" -> "status": "todo", inaczej "in_progress".
-   Format:
-   {"action": "add_task", "name": "krótka czysta nazwa np. Fryzjer", "category": "work"|"personal", "status": "in_progress"|"todo", "startDate": "YYYY-MM-DD"|null, "endDate": "YYYY-MM-DD"|null, "dueTime": "HH:MM"|null, "reminderTime": "opis wyprzedzenia np. godzinę przed"|null, "price": liczba|null, "remindByEmail": true/false}
+5. "update_task" — edycja istniejącego zlecenia lub karteczki ("zmień cenę Luca na 4500 zł", "przełóż fryzjera na jutro na 16", "zmień termin VAH na piątek"):
+   Format: {"action":"update_task","taskName":"nazwa","price":liczba|null,"endDate":"YYYY-MM-DD"|null,"dueTime":"HH:MM"|null,"reminderTime":string|null,"remindByEmail":true|false|null}
 
-6. Dodanie do szybkiej listy To-Do (np. "dodaj do to do kupić mleko"):
-   {"action": "todo", "text": "treść"}
+6. "delete_task" — usunięcie karteczki, zlecenia lub anulowanie przypomnienia ("usuń karteczkę fryzjer", "skasuj przypomnienie o fryzjerze", "usuń zadanie X"):
+   Format: {"action":"delete_task","taskName":"nazwa"}
 
-7. Dodanie uwagi do projektu (np. "dodaj uwagę do projektu Luca zmiana koloru sofy"):
-   {"action": "add_note", "taskName": "nazwa projektu", "text": "treść uwagi"}
+7. "add_task" — nowe zlecenie, karteczka osobista lub przypomnienie ("dodaj zlecenie salon za 2000 zł na piątek", "przypomnij mi o fryzjerze", "przypomnij mi o 14 że mam fryzjera", "fryzjer o 15 przypomnij godzinę przed", "przypomnij za 2 godziny o telefonie"):
+   - Zlecenie komercyjne/3D/wizualizacja/www/klient -> "category":"work".
+   - Sprawa prywatna lub przypomnienie osobiste (fryzjer, lekarz, dentysta, zakupy, zadzwonić, odebrać paczkę, "przypomnij mi o...") -> ZAWSZE "category":"personal" (karteczka w Moich Sprawach).
+   - Słowa "przypomnij", "przypomnienie", "powiadom", "mail" -> ZAWSZE "remindByEmail":true.
+   - Dokładna godzina ("przypomnij mi o 14 że mam fryzjera") -> "name":"Fryzjer","dueTime":"14:00","reminderTime":null. Jeśli godzina dzisiaj minęła (teraz ${currentTimeStr}) i nie podano dnia -> "endDate" na jutro, inaczej na dzisiaj (${todayStr}).
+   - Wyprzedzenie ("o 15, przypomnij godzinę przed") -> "dueTime":"15:00","reminderTime":"godzinę przed".
+   - Bez daty i godziny ("przypomnij mi o fryzjerze") -> "endDate":null,"dueTime":null,"reminderTime":null,"remindByEmail":true.
+   - Relatywnie ("za 2 godziny", "za 30 minut") -> wylicz dokładne "endDate" i "dueTime" od ${currentTimeStr}.
+   - Gdy "do decyzji" / "zastanawia się" -> "status":"todo", inaczej "in_progress".
+   Format: {"action":"add_task","name":"krótka czysta nazwa","category":"work"|"personal","status":"in_progress"|"todo","startDate":"YYYY-MM-DD"|null,"endDate":"YYYY-MM-DD"|null,"dueTime":"HH:MM"|null,"reminderTime":string|null,"price":liczba|null,"remindByEmail":true|false}
 
-8. Bilans finansowy / podsumowanie:
-   {"action": "summary"}
+8. "todo" — szybka pozycja listy To-Do ("dodaj do to-do kupić mleko"):
+   Format: {"action":"todo","text":"treść"}
 
-9. Zamknięcie miesiąca (raport):
-   {"action": "end_month"}`;
+9. "add_note" — uwaga do projektu ("dodaj uwagę do Luca zmiana koloru sofy"):
+   Format: {"action":"add_note","taskName":"nazwa","text":"treść uwagi"}
+
+10. "query" — pytanie o aktualny stan w aplikacji:
+   - "summary" (bilans, ile zarobiłem, przychód, koszty w tym miesiącu)
+   - "today" (co mam dzisiaj, jakie mam zadania/karteczki)
+   - "bills" (jakie rachunki zostały do zapłaty w tym miesiącu)
+   - "goals" (jak idą cele na 2027, ile mam na IKE / poduszce / średnia nadpłat / roczny przychód)
+   - "mortgage" (ile zostało kredytu hipotecznego)
+   Format: {"action":"query","topic":"summary"|"today"|"bills"|"goals"|"mortgage"}
+
+11. "navigate" — przejście do zakładki ("otwórz finanse", "pokaż moje sprawy", "przejdź do kredytu", "otwórz zlecenia", "otwórz ustawienia", "pokaż harmonogram"):
+   view: "today"|"all"|"personal"|"finances"|"mortgage"|"timeline"|"pomodoro"|"offers"|"portfolio_manager"|"settings"
+   Format: {"action":"navigate","view":"..."}
+
+12. "end_month" — zamknięcie miesiąca / raport miesięczny ("zamknij miesiąc", "podsumuj i zamknij miesiąc"):
+   Format: {"action":"end_month"}
+
+13. "unknown" — tylko jeśli polecenie nie pasuje do żadnej z powyższych:
+   Format: {"action":"unknown","text":"krótka podpowiedź po polsku"}`;
 
   const response = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',

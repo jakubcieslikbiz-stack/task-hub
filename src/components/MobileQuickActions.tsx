@@ -24,7 +24,12 @@ import {
   X,
 } from 'lucide-react';
 import { usePrivacyMode } from '../context/PrivacyContext';
-import { executeAiCommand, speakText } from '../lib/ai';
+import {
+  executeAiCommand,
+  speakText,
+  type AiQueryTopic,
+  type AiTargetStatus,
+} from '../lib/ai';
 import {
   sendTaskReminderEmail,
   calculateReminderTimestamp,
@@ -72,9 +77,20 @@ interface MobileQuickActionsProps {
   }) => { ok: boolean; label: string; detail: string };
   onUpdateTaskStatus?: (data: {
     taskName: string;
-    targetStatus: 'paid' | 'done' | 'in_progress' | 'waiting_for_feedback';
+    targetStatus: AiTargetStatus;
   }) => { ok: boolean; matchedTitle?: string };
+  onUpdateTask?: (data: {
+    taskName: string;
+    price?: number;
+    endDate?: string;
+    dueTime?: string;
+    reminderTime?: string;
+    remindByEmail?: boolean;
+  }) => Promise<{ ok: boolean; matchedTitle?: string; detail?: string }>;
+  onDeleteTask?: (taskName: string) => { ok: boolean; matchedTitle?: string; wasPersonal?: boolean };
   onAddNoteToTask: (taskName: string, text: string) => boolean;
+  onQuery?: (topic: AiQueryTopic) => { text: string; spoken: string };
+  onOpenCloseMonth?: () => void;
 }
 
 interface RadialNavItem {
@@ -132,7 +148,11 @@ export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
   onAddMortgageOverpayment,
   onLogGoal2027,
   onUpdateTaskStatus,
+  onUpdateTask,
+  onDeleteTask,
   onAddNoteToTask,
+  onQuery,
+  onOpenCloseMonth,
 }) => {
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -539,15 +559,17 @@ export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
 
         case 'pay_bill': {
           if (onPayBill) {
+            const isPaid = result.paid !== false;
             const res = onPayBill({
               billId: result.billId,
               name: result.name,
               cost: typeof result.cost === 'number' ? result.cost : undefined,
-              paid: result.paid !== false,
+              paid: isPaid,
               monthKey: result.monthKey,
             });
             const amtStr = res.amount > 0 ? ` — ${res.amount.toLocaleString('pl-PL')} zł` : '';
-            const reply = `Zapisano: ${res.label}${amtStr} (opłacone)`;
+            const statusStr = isPaid ? 'opłacone' : 'cofnięto opłacenie';
+            const reply = `Zapisano: ${res.label}${amtStr} (${statusStr})`;
             speakText(reply);
             setFeedback(`✓ ${reply}`);
           }
@@ -595,15 +617,53 @@ export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
             if (res.ok && res.matchedTitle) {
               const statusPl: Record<string, string> = {
                 paid: 'opłacone',
+                unpaid: 'nieopłacone',
                 done: 'gotowe',
                 in_progress: 'w toku',
+                todo: 'do decyzji',
                 waiting_for_feedback: 'czeka na uwagi',
               };
               const reply = `"${res.matchedTitle}" → ${statusPl[result.targetStatus] || result.targetStatus}`;
               speakText(reply);
               setFeedback(`✓ ${reply}`);
             } else {
-              setFeedback(`Nie znaleziono zlecenia "${result.taskName}"`);
+              setFeedback(`Nie znaleziono zadania "${result.taskName}"`);
+            }
+          }
+          break;
+        }
+
+        case 'update_task': {
+          if (onUpdateTask && result.taskName) {
+            const res = await onUpdateTask({
+              taskName: result.taskName,
+              price: typeof result.price === 'number' ? result.price : undefined,
+              endDate: result.endDate || undefined,
+              dueTime: result.dueTime || undefined,
+              reminderTime: result.reminderTime,
+              remindByEmail: result.remindByEmail,
+            });
+            if (res.ok && res.matchedTitle) {
+              const reply = `Zaktualizowano "${res.matchedTitle}" (${res.detail || 'zapisano'})`;
+              speakText(reply);
+              setFeedback(`✓ ${reply}`);
+            } else {
+              setFeedback(`Nie znaleziono zadania "${result.taskName}"`);
+            }
+          }
+          break;
+        }
+
+        case 'delete_task': {
+          if (onDeleteTask && result.taskName) {
+            const res = onDeleteTask(result.taskName);
+            if (res.ok && res.matchedTitle) {
+              const what = res.wasPersonal ? 'karteczkę' : 'zadanie';
+              const reply = `Usunięto ${what} "${res.matchedTitle}"`;
+              speakText(reply);
+              setFeedback(`✓ ${reply}`);
+            } else {
+              setFeedback(`Nie znaleziono zadania "${result.taskName}"`);
             }
           }
           break;
@@ -641,6 +701,43 @@ export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
               setFeedback(`Nie znaleziono projektu "${result.taskName}"`);
             }
           }
+          break;
+        }
+
+        case 'query':
+        case 'summary': {
+          if (onQuery) {
+            const res = onQuery(result.action === 'query' && result.topic ? result.topic : 'summary');
+            speakText(res.spoken);
+            setFeedback(res.text);
+          }
+          break;
+        }
+
+        case 'navigate': {
+          if (result.view) {
+            onSelectView(result.view as ViewMode);
+            const reply = 'Otwieram zakładkę.';
+            speakText(reply);
+            setFeedback(`✓ ${reply}`);
+          }
+          break;
+        }
+
+        case 'end_month': {
+          if (onOpenCloseMonth) {
+            onOpenCloseMonth();
+            const reply = 'Otwieram podsumowanie zamknięcia miesiąca.';
+            speakText(reply);
+            setFeedback(`✓ ${reply}`);
+          }
+          break;
+        }
+
+        case 'unknown': {
+          const reply = result.text || 'Nie zrozumiałam polecenia. Spróbuj inaczej.';
+          speakText(reply);
+          setFeedback(reply);
           break;
         }
 
