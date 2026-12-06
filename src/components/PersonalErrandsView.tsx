@@ -1654,7 +1654,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                   <PiggyBank className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="text-sm sm:text-base font-medium text-[#f5ede4] truncate">IKE</h3>
+                  <h3 className="text-sm sm:text-base font-medium text-[#f5ede4] truncate">IKE (S&amp;P 500)</h3>
                   <span className="text-[11px] font-mono text-[#9e8f82]">200 zł / mies.</span>
                 </div>
               </div>
