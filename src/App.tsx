@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import type { Task, Note, ViewMode, Status, MonthlyCosts, PortfolioProject, MonthlyReport } from './types';
+import type { Task, Note, ViewMode, Status, MonthlyCosts, PortfolioProject, MonthlyReport, TaskRecurrence } from './types';
 import confetti from 'canvas-confetti';
 import { isTaskPaid } from './types';
 import { INITIAL_TASKS, INITIAL_NOTES } from './data/initialData';
@@ -139,6 +139,41 @@ const sanitizeTasks = (tasksList: Task[]): Task[] => {
       ? { ...t, notes: cleanAiNotes(t.notes) }
       : t
   );
+};
+
+const computeNextRecurringDate = (
+  currentDateStr: string | undefined,
+  recurrence: TaskRecurrence
+): string => {
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let base = todayStart;
+  if (currentDateStr && /^\d{4}-\d{2}-\d{2}$/.test(currentDateStr)) {
+    const [y, m, d] = currentDateStr.split('-').map(Number);
+    const parsed = new Date(y, m - 1, d);
+    if (!isNaN(parsed.getTime())) base = parsed;
+  }
+
+  const next = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  const stepOnce = (dt: Date) => {
+    if (recurrence === 'daily') {
+      dt.setDate(dt.getDate() + 1);
+    } else if (recurrence === 'weekly') {
+      dt.setDate(dt.getDate() + 7);
+    } else {
+      const origDay = dt.getDate();
+      dt.setMonth(dt.getMonth() + 1, 1);
+      const lastDay = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate();
+      dt.setDate(Math.min(origDay, lastDay));
+    }
+  };
+
+  stepOnce(next);
+  while (next.getTime() < todayStart.getTime()) {
+    stepOnce(next);
+  }
+
+  return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-${String(next.getDate()).padStart(2, '0')}`;
 };
 
 // Globalna blokada w pamięci zapobiegająca wielokrotnym wysyłkom e-mail w równoległych cyklach renderowania
@@ -298,6 +333,7 @@ export function App() {
   const [defaultCategoryForNewTask, setDefaultCategoryForNewTask] = useState<string>('work');
   const [autoReportNotice, setAutoReportNotice] = useState<string | null>(null);
   const [isCloseMonthModalOpen, setIsCloseMonthModalOpen] = useState(false);
+  const [pendingAutoVoice, setPendingAutoVoice] = useState(false);
 
   // Authentication & Security state (Haszowane hasło PBKDF2)
   const [authCredentials, setAuthCredentials] = useState<AuthCredentials | null>(() => getStoredCredentials());
@@ -309,6 +345,43 @@ export function App() {
     if (!creds) return false;
     return isSessionAuthenticated();
   });
+
+  // Deep-link shortcuts from PWA / iOS Home Screen (/?voice=1 lub /?view=personal)
+  useEffect(() => {
+    if (!isAuthenticated || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const voiceParam = params.get('voice');
+    const viewParam = params.get('view') as ViewMode | null;
+    const validViews: ViewMode[] = [
+      'today',
+      'all',
+      'personal',
+      'finances',
+      'mortgage',
+      'timeline',
+      'pomodoro',
+      'offers',
+      'portfolio_manager',
+      'settings',
+    ];
+
+    let touched = false;
+    if (viewParam && validViews.includes(viewParam)) {
+      setCurrentView(viewParam);
+      touched = true;
+    }
+    if (voiceParam === '1' || voiceParam === 'true') {
+      setPendingAutoVoice(true);
+      touched = true;
+    }
+    if (touched) {
+      params.delete('voice');
+      params.delete('view');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, [isAuthenticated]);
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
 
   const handleLockApp = () => {
@@ -392,6 +465,51 @@ export function App() {
                   category: t.category,
                   forceImmediate: true,
                 }).catch((err) => console.error('Błąd wysyłki powiadomienia w tle:', err));
+              }
+
+              // Jeśli karteczka jest cykliczna, automatycznie przesuń ją na następny termin i zaplanuj kolejny e-mail
+              if (t.recurrence) {
+                const nextDueDate = computeNextRecurringDate(t.dueDate, t.recurrence);
+                const nextReminder = calculateReminderTimestamp({
+                  dueDate: nextDueDate,
+                  dueTime: t.dueTime,
+                  reminderTime: t.reminderTime,
+                });
+                const nextScheduledIso =
+                  nextReminder && nextReminder.getTime() > now.getTime()
+                    ? nextReminder.toISOString()
+                    : undefined;
+                if (nextScheduledIso) {
+                  sendTaskReminderEmail({
+                    title: t.title,
+                    dueDate: nextDueDate,
+                    dueTime: t.dueTime,
+                    reminderTime: t.reminderTime,
+                    notes: t.notes,
+                    description: t.description,
+                    priority: t.priority,
+                    category: t.category,
+                    scheduledAt: nextScheduledIso,
+                  })
+                    .then((res) => {
+                      if (res.id) {
+                        setTasks((cur) =>
+                          cur.map((item) =>
+                            item.id === t.id ? { ...item, emailReminderId: res.id } : item
+                          )
+                        );
+                      }
+                    })
+                    .catch(() => {});
+                }
+                return {
+                  ...t,
+                  dueDate: nextDueDate,
+                  status: 'in_progress' as Status,
+                  emailReminderScheduledAt: nextScheduledIso,
+                  emailReminderSentAt: undefined,
+                  emailReminderId: undefined,
+                };
               }
 
               return {
@@ -958,9 +1076,11 @@ export function App() {
     price?: number;
     startDate?: string;
     endDate?: string;
+    dueDate?: string;
     dueTime?: string;
     reminderTime?: string;
     remindByEmail?: boolean;
+    recurrence?: TaskRecurrence;
     emailReminderScheduledAt?: string;
     emailReminderSentAt?: string;
     emailReminderId?: string;
@@ -971,6 +1091,7 @@ export function App() {
   }) => {
     const todayStr = new Date().toISOString().split('T')[0];
     const category = taskData.category || (taskData.price ? 'work' : 'personal');
+    const resolvedEndDate = taskData.endDate || taskData.dueDate;
 
     const notesParts: string[] = [];
     if (taskData.notes) notesParts.push(taskData.notes);
@@ -988,7 +1109,7 @@ export function App() {
 
     if (hasReminderIntent && !scheduledAt && !taskData.emailReminderSentAt) {
       const targetDate = calculateReminderTimestamp({
-        dueDate: taskData.endDate || taskData.startDate || todayStr,
+        dueDate: resolvedEndDate || taskData.startDate || todayStr,
         dueTime: taskData.dueTime,
         reminderTime: taskData.reminderTime,
         notes: taskData.notes || taskData.name,
@@ -1005,26 +1126,28 @@ export function App() {
       /decyzj|zastanawia|oczekuj.*na decyzj|do decyzji/i.test(taskData.description || '');
 
     const taskStatus: Status = isDecision ? 'todo' : (taskData.status || 'in_progress');
+    const uniqueId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
     const newTask: Task = {
-      id: Date.now().toString(),
+      id: uniqueId,
       title: taskData.name,
       description: taskData.description,
       price: taskData.price,
       startDate: taskData.startDate || todayStr,
-      dueDate: taskData.endDate || todayStr,
+      dueDate: resolvedEndDate || todayStr,
       dueTime: taskData.dueTime,
       reminderTime: taskData.reminderTime,
       category,
       priority: 'high',
       status: taskStatus,
       subtasks: (taskData.subtasks || []).map((st, i) => ({
-        id: `${Date.now()}-${i}`,
+        id: `${uniqueId}-${i}`,
         title: st,
         completed: false,
       })),
       notes: notesParts.length > 0 ? notesParts.join(' • ') : undefined,
       remindByEmail: hasReminderIntent,
+      recurrence: taskData.recurrence,
       emailReminderScheduledAt: scheduledAt,
       emailReminderSentAt: taskData.emailReminderSentAt,
       emailReminderId: reminderId,
@@ -1035,7 +1158,7 @@ export function App() {
     if (hasReminderIntent && scheduledAt && !taskData.emailReminderSentAt && !reminderId) {
       sendTaskReminderEmail({
         title: taskData.name,
-        dueDate: taskData.endDate || todayStr,
+        dueDate: resolvedEndDate || todayStr,
         dueTime: taskData.dueTime,
         reminderTime: taskData.reminderTime,
         notes: notesParts.join(' • '),
@@ -1049,22 +1172,26 @@ export function App() {
         }
       }).catch((err) => console.error('Błąd auto-harmonogramu powiadomień:', err));
     }
-    const updated = [newTask, ...tasks];
-    setTasks(updated);
-    syncTasksToCloud(updated);
+    setTasks((prev) => {
+      const updated = [newTask, ...prev];
+      syncTasksToCloud(updated);
+      return updated;
+    });
     triggerAiTaskAddedEffect();
   };
 
   const handleAiAddTodo = (text: string) => {
     const newNote: Note = {
-      id: Date.now().toString(),
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       title: `To-Do (${new Date().toLocaleDateString('pl-PL')})`,
       content: `• ${text}`,
       updatedAt: new Date().toISOString(),
     };
-    const updated = [newNote, ...notes];
-    setNotes(updated);
-    syncNotesToCloud(updated);
+    setNotes((prev) => {
+      const updated = [newNote, ...prev];
+      syncNotesToCloud(updated);
+      return updated;
+    });
     triggerAiTaskAddedEffect();
   };
 
@@ -1224,50 +1351,63 @@ export function App() {
         typeof data.price === 'number' && data.price > 0
           ? data.price
           : goals2027Tracker.ikeLastPrice || 311.6;
-      const currentUnits = goals2027Tracker.ikeUnits ?? 2;
-      const currentCost = goals2027Tracker.ikeInvestedCost ?? 590;
-      const checkedMonths = goals2027Tracker.ikeCheckedMonths || [];
-      const updatedMonths = checkedMonths.includes(targetYm)
-        ? checkedMonths
-        : [...checkedMonths, targetYm].sort();
-      const monthPrices = { ...(goals2027Tracker.ikeMonthPrices || {}) };
-      if (!monthPrices[targetYm]) {
-        monthPrices[targetYm] = unitPrice;
-      }
+      let nextUnitsOut = Math.round(((goals2027Tracker.ikeUnits ?? 2) + addUnits) * 10000) / 10000;
 
-      const nextUnits = Math.round((currentUnits + addUnits) * 10000) / 10000;
-      const nextCost = Math.round((currentCost + addUnits * unitPrice) * 100) / 100;
-
-      handleUpdateGoals2027Tracker({
-        ...goals2027Tracker,
-        ikeCheckedMonths: updatedMonths,
-        ikeUnits: nextUnits,
-        ikeInvestedCost: nextCost,
-        ikeLastPrice: unitPrice,
-        ikeMonthPrices: monthPrices,
+      setGoals2027Tracker((prev) => {
+        const currentUnits = prev.ikeUnits ?? 2;
+        const currentCost = prev.ikeInvestedCost ?? 590;
+        const checkedMonths = prev.ikeCheckedMonths || [];
+        const updatedMonths = checkedMonths.includes(targetYm)
+          ? checkedMonths
+          : [...checkedMonths, targetYm].sort();
+        const monthPrices = { ...(prev.ikeMonthPrices || {}) };
+        if (!monthPrices[targetYm]) {
+          monthPrices[targetYm] = unitPrice;
+        }
+        const nextUnits = Math.round((currentUnits + addUnits) * 10000) / 10000;
+        const nextCost = Math.round((currentCost + addUnits * unitPrice) * 100) / 100;
+        nextUnitsOut = nextUnits;
+        const updatedTracker: Goals2027Tracker = {
+          ...prev,
+          ikeCheckedMonths: updatedMonths,
+          ikeUnits: nextUnits,
+          ikeInvestedCost: nextCost,
+          ikeLastPrice: unitPrice,
+          ikeMonthPrices: monthPrices,
+        };
+        syncGoals2027TrackerToCloud(updatedTracker);
+        return updatedTracker;
       });
 
       return {
         ok: true,
         label: 'IKE (S&P 500)',
-        detail: `+${addUnits} szt. po ${unitPrice.toFixed(2)} zł (razem ${nextUnits} szt.)`,
+        detail: `+${addUnits} szt. po ${unitPrice.toFixed(2)} zł (razem ${nextUnitsOut} szt.)`,
       };
     }
 
-    const checkedCushion = goals2027Tracker.cushionCheckedMonths || [];
-    const updatedCushion = checkedCushion.includes(targetYm)
-      ? checkedCushion
-      : [...checkedCushion, targetYm].sort();
+    let totalCushionCount = (goals2027Tracker.cushionCheckedMonths || []).includes(targetYm)
+      ? (goals2027Tracker.cushionCheckedMonths || []).length
+      : (goals2027Tracker.cushionCheckedMonths || []).length + 1;
 
-    handleUpdateGoals2027Tracker({
-      ...goals2027Tracker,
-      cushionCheckedMonths: updatedCushion,
+    setGoals2027Tracker((prev) => {
+      const checkedCushion = prev.cushionCheckedMonths || [];
+      const updatedCushion = checkedCushion.includes(targetYm)
+        ? checkedCushion
+        : [...checkedCushion, targetYm].sort();
+      totalCushionCount = updatedCushion.length;
+      const updatedTracker: Goals2027Tracker = {
+        ...prev,
+        cushionCheckedMonths: updatedCushion,
+      };
+      syncGoals2027TrackerToCloud(updatedTracker);
+      return updatedTracker;
     });
 
     return {
       ok: true,
       label: 'Poduszka finansowa',
-      detail: `odhaczono ${targetYm} (razem ${(updatedCushion.length * 150).toLocaleString('pl-PL')} zł)`,
+      detail: `odhaczono ${targetYm} (razem ${(totalCushionCount * 150).toLocaleString('pl-PL')} zł)`,
     };
   };
 
@@ -1331,13 +1471,17 @@ export function App() {
         handleTogglePaid(match.id);
       }
     } else if (data.targetStatus === 'done') {
-      handleUpdateStatus(match.id, 'done');
-      confetti({
-        particleCount: 45,
-        spread: 55,
-        origin: { y: 0.78 },
-        colors: ['#f5ede4', '#7ec29a', '#d99b5a'],
-      });
+      if (match.category === 'personal' && match.recurrence) {
+        handleToggleStatus(match.id);
+      } else {
+        handleUpdateStatus(match.id, 'done');
+        confetti({
+          particleCount: 45,
+          spread: 55,
+          origin: { y: 0.78 },
+          colors: ['#f5ede4', '#7ec29a', '#d99b5a'],
+        });
+      }
     } else if (data.targetStatus === 'in_progress') {
       handleUpdateStatus(match.id, 'in_progress');
     } else if (data.targetStatus === 'todo') {
@@ -1412,23 +1556,25 @@ export function App() {
       }
     }
 
-    const updated = tasks.map((t) =>
-      t.id === match.id
-        ? {
-            ...t,
-            price: nextPrice,
-            dueDate: nextDueDate,
-            dueTime: nextDueTime,
-            reminderTime: nextReminderTime,
-            remindByEmail: wantsReminder,
-            emailReminderScheduledAt: nextScheduledAt,
-            emailReminderSentAt: nextSentAt,
-            emailReminderId: nextReminderId,
-          }
-        : t
-    );
-    setTasks(updated);
-    syncTasksToCloud(updated);
+    setTasks((prev) => {
+      const updated = prev.map((t) =>
+        t.id === match.id
+          ? {
+              ...t,
+              price: nextPrice,
+              dueDate: nextDueDate,
+              dueTime: nextDueTime,
+              reminderTime: nextReminderTime,
+              remindByEmail: wantsReminder,
+              emailReminderScheduledAt: nextScheduledAt,
+              emailReminderSentAt: nextSentAt,
+              emailReminderId: nextReminderId,
+            }
+          : t
+      );
+      syncTasksToCloud(updated);
+      return updated;
+    });
     return {
       ok: true,
       matchedTitle: match.title,
@@ -1443,9 +1589,11 @@ export function App() {
     if (match.emailReminderId) {
       cancelScheduledTaskEmail(match.emailReminderId).catch(() => {});
     }
-    const updated = tasks.filter((t) => t.id !== match.id);
-    setTasks(updated);
-    syncTasksToCloud(updated);
+    setTasks((prev) => {
+      const updated = prev.filter((t) => t.id !== match.id);
+      syncTasksToCloud(updated);
+      return updated;
+    });
     return { ok: true, matchedTitle: match.title, wasPersonal: match.category === 'personal' };
   };
 
@@ -1453,16 +1601,18 @@ export function App() {
     const taskMatch = findTaskByFuzzyName(taskName);
     if (!taskMatch) return false;
 
-    const updated = tasks.map((t) =>
-      t.id === taskMatch.id
-        ? {
-            ...t,
-            notes: (t.notes ? `${t.notes} | ` : '') + text,
-          }
-        : t
-    );
-    setTasks(updated);
-    syncTasksToCloud(updated);
+    setTasks((prev) => {
+      const updated = prev.map((t) =>
+        t.id === taskMatch.id
+          ? {
+              ...t,
+              notes: (t.notes ? `${t.notes} | ` : '') + text,
+            }
+          : t
+      );
+      syncTasksToCloud(updated);
+      return updated;
+    });
     return true;
   };
 
@@ -1542,23 +1692,79 @@ export function App() {
 
   // Task Actions
   const handleToggleStatus = (id: string) => {
-    const updated = tasks.map((t) => {
-      if (t.id === id) {
-        // Przełączanie statusu realizacji: jeśli gotowe -> w toku; w przeciwnym razie -> gotowe
-        const isDone = t.status === 'done';
-        const newStatus: Status = isDone ? 'in_progress' : 'done';
-        const isPaid = isTaskPaid(t);
-        return {
-          ...t,
-          status: newStatus,
-          isPaid,
-          completedAt: newStatus === 'done' ? (t.completedAt || new Date().toISOString()) : undefined,
-        };
-      }
-      return t;
+    setTasks((prev) => {
+      const updated = prev.map((t) => {
+        if (t.id === id) {
+          // Cykliczna karteczka osobista: odhaczenie automatycznie przesuwa na kolejny termin i planuje następny e-mail
+          if (t.category === 'personal' && t.recurrence && t.status !== 'done') {
+            const nextDueDate = computeNextRecurringDate(t.dueDate, t.recurrence);
+            if (t.emailReminderId) {
+              cancelScheduledTaskEmail(t.emailReminderId).catch(() => {});
+            }
+            let nextScheduledIso: string | undefined = undefined;
+            if (t.remindByEmail) {
+              const nextReminder = calculateReminderTimestamp({
+                dueDate: nextDueDate,
+                dueTime: t.dueTime,
+                reminderTime: t.reminderTime,
+              });
+              if (nextReminder && nextReminder.getTime() > Date.now()) {
+                nextScheduledIso = nextReminder.toISOString();
+                sendTaskReminderEmail({
+                  title: t.title,
+                  dueDate: nextDueDate,
+                  dueTime: t.dueTime,
+                  reminderTime: t.reminderTime,
+                  notes: t.notes,
+                  description: t.description,
+                  priority: t.priority,
+                  category: t.category,
+                  scheduledAt: nextScheduledIso,
+                })
+                  .then((res) => {
+                    if (res.id) {
+                      setTasks((cur) =>
+                        cur.map((item) =>
+                          item.id === t.id ? { ...item, emailReminderId: res.id } : item
+                        )
+                      );
+                    }
+                  })
+                  .catch(() => {});
+              }
+            }
+            confetti({
+              particleCount: 40,
+              spread: 55,
+              origin: { y: 0.78 },
+              colors: ['#f5ede4', '#7ec29a', '#d99b5a'],
+            });
+            return {
+              ...t,
+              dueDate: nextDueDate,
+              status: 'in_progress' as Status,
+              emailReminderScheduledAt: nextScheduledIso,
+              emailReminderSentAt: undefined,
+              emailReminderId: undefined,
+            };
+          }
+
+          // Przełączanie statusu realizacji: jeśli gotowe -> w toku; w przeciwnym razie -> gotowe
+          const isDone = t.status === 'done';
+          const newStatus: Status = isDone ? 'in_progress' : 'done';
+          const isPaid = isTaskPaid(t);
+          return {
+            ...t,
+            status: newStatus,
+            isPaid,
+            completedAt: newStatus === 'done' ? (t.completedAt || new Date().toISOString()) : undefined,
+          };
+        }
+        return t;
+      });
+      syncTasksToCloud(updated);
+      return updated;
     });
-    setTasks(updated);
-    syncTasksToCloud(updated);
   };
 
   const checkBusinessGoalCelebration = (prevTasksList: Task[], nextTasksList: Task[]) => {
@@ -1582,52 +1788,58 @@ export function App() {
   };
 
   const handleTogglePaid = (id: string) => {
-    const updated = tasks.map((t) => {
-      if (t.id === id) {
-        const currentlyPaid = isTaskPaid(t);
-        const nextPaid = !currentlyPaid;
-        // Płatność jest w 100% niezależna od statusu realizacji
-        let currentExecutionStatus: Status = t.status;
-        if (t.status === 'paid') {
-          currentExecutionStatus = t.completedAt ? 'done' : 'in_progress';
+    setTasks((prev) => {
+      const updated = prev.map((t) => {
+        if (t.id === id) {
+          const currentlyPaid = isTaskPaid(t);
+          const nextPaid = !currentlyPaid;
+          // Płatność jest w 100% niezależna od statusu realizacji
+          let currentExecutionStatus: Status = t.status;
+          if (t.status === 'paid') {
+            currentExecutionStatus = t.completedAt ? 'done' : 'in_progress';
+          }
+          return {
+            ...t,
+            status: currentExecutionStatus,
+            isPaid: nextPaid,
+            paidAt: nextPaid ? (t.paidAt || new Date().toISOString()) : undefined,
+          };
         }
-        return {
-          ...t,
-          status: currentExecutionStatus,
-          isPaid: nextPaid,
-          paidAt: nextPaid ? (t.paidAt || new Date().toISOString()) : undefined,
-        };
-      }
-      return t;
+        return t;
+      });
+      checkBusinessGoalCelebration(prev, updated);
+      syncTasksToCloud(updated);
+      return updated;
     });
-    checkBusinessGoalCelebration(tasks, updated);
-    setTasks(updated);
-    syncTasksToCloud(updated);
   };
 
   const handleUpdateStatus = (id: string, status: Status) => {
-    const updated = tasks.map((t) => {
-      if (t.id === id) {
-        const isPaid = isTaskPaid(t);
-        return {
-          ...t,
-          status,
-          isPaid,
-          completedAt: status === 'done' ? (t.completedAt || new Date().toISOString()) : undefined,
-        };
-      }
-      return t;
+    setTasks((prev) => {
+      const updated = prev.map((t) => {
+        if (t.id === id) {
+          const isPaid = isTaskPaid(t);
+          return {
+            ...t,
+            status,
+            isPaid,
+            completedAt: status === 'done' ? (t.completedAt || new Date().toISOString()) : undefined,
+          };
+        }
+        return t;
+      });
+      syncTasksToCloud(updated);
+      return updated;
     });
-    setTasks(updated);
-    syncTasksToCloud(updated);
   };
 
   const handleToggleWaitingForFeedback = (id: string) => {
-    const updated = tasks.map((t) =>
-      t.id === id ? { ...t, isWaitingForFeedback: !t.isWaitingForFeedback } : t
-    );
-    setTasks(updated);
-    syncTasksToCloud(updated);
+    setTasks((prev) => {
+      const updated = prev.map((t) =>
+        t.id === id ? { ...t, isWaitingForFeedback: !t.isWaitingForFeedback } : t
+      );
+      syncTasksToCloud(updated);
+      return updated;
+    });
   };
 
   const handleToggleSubtask = (taskId: string, subtaskId: string) => {
@@ -2320,7 +2532,7 @@ export function App() {
               }}
             />
           ) : currentView === 'offers' ? (
-            <EmailOfferDrafterView apiKey={apiKey} />
+            <EmailOfferDrafterView apiKey={apiKey} onAddTask={handleAiAddTask} />
           ) : currentView === 'settings' || currentView === 'reminders' ? (
             <SettingsView
               storedCredentials={authCredentials}
@@ -2527,6 +2739,8 @@ export function App() {
         onAddNoteToTask={handleAiAddNoteToTask}
         onQuery={handleAiQuery}
         onOpenCloseMonth={() => setIsCloseMonthModalOpen(true)}
+        autoStartVoice={pendingAutoVoice}
+        onAutoStartVoiceConsumed={() => setPendingAutoVoice(false)}
       />
 
       <ErrorBoundary

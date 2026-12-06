@@ -29,6 +29,7 @@ import {
   VolumeX,
   Mail,
   Bell,
+  Mic,
 } from 'lucide-react';
 import { RemindersScheduleView } from './RemindersScheduleView';
 import {
@@ -359,10 +360,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     } catch {}
   };
 
+  const [copiedVoiceUrl, setCopiedVoiceUrl] = useState(false);
+
+  const voiceShortcutUrl = `${phoneUrl.replace(/\/$/, '')}/?voice=1`;
+
   const handleCopyPhoneUrl = () => {
     navigator.clipboard.writeText(phoneUrl);
     setCopiedPhoneUrl(true);
     setTimeout(() => setCopiedPhoneUrl(false), 2000);
+  };
+
+  const handleCopyVoiceUrl = () => {
+    navigator.clipboard.writeText(voiceShortcutUrl);
+    setCopiedVoiceUrl(true);
+    setTimeout(() => setCopiedVoiceUrl(false), 2000);
   };
 
   return (
@@ -776,7 +787,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <p className="text-[11px] text-[#9e8f82] leading-relaxed">
                 Zeskanuj powyższy kod QR aparatem w telefonie. Zmiany wprowadzone na telefonie pojawiają się na komputerze w ułamku sekundy.
               </p>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={handleCopyPhoneUrl}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-medium bg-[#251b14] hover:bg-[#302319] text-[#f5ede4] border border-[#3d2c20] transition-colors"
@@ -794,6 +805,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   )}
                 </button>
               </div>
+            </div>
+          </div>
+
+          {/* Szybki skrót głosowy na ekran główny telefonu (iOS Shortcut / PWA) */}
+          <div className="pt-4 border-t border-[#2e231c] space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-semibold text-[#f5ede4] flex items-center gap-1.5">
+                <Mic className="w-4 h-4 text-[#d99b5a]" />
+                <span>Skrót głosowy na ekran główny (iPhone / Android)</span>
+              </div>
+            </div>
+            <p className="text-[11px] text-[#9e8f82] leading-relaxed">
+              Otwarcie linku poniżej od razu uruchamia mikrofon Asystenta AI. Na iPhonie dodaj go w aplikacji <strong className="text-[#f5ede4]">Skróty</strong> (akcja <em>Otwórz URL</em> → <em>Dodaj do ekranu początkowego</em>) albo przytrzymaj ikonę PWA TaskHub.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="flex-1 min-w-[200px] px-3 py-1.5 rounded-xl bg-[#140f0c] border border-[#2e231c] text-[11px] text-[#d99b5a] font-mono truncate">
+                {voiceShortcutUrl}
+              </code>
+              <button
+                type="button"
+                onClick={handleCopyVoiceUrl}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-[#d99b5a]/20 hover:bg-[#d99b5a]/30 text-[#f1c38e] border border-[#d99b5a]/40 transition-colors"
+              >
+                {copiedVoiceUrl ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#7ec29a]" />
+                    <span>Skopiowano!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Kopiuj skrót głosowy</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
         </div>

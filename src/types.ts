@@ -4,6 +4,8 @@ export type Status = 'todo' | 'in_progress' | 'done' | 'paid';
 
 export type StickyNoteColor = 'honey' | 'mint' | 'lavender' | 'coral' | 'azure' | 'coffee';
 
+export type TaskRecurrence = 'daily' | 'weekly' | 'monthly';
+
 export interface FixedBillItem {
   id: string;
   title: string;
@@ -58,6 +60,7 @@ export interface Task {
   createdAt: string;
   completedAt?: string;
   stickyColor?: StickyNoteColor; // Kolor karteczki samoprzylepnej dla spraw osobistych
+  recurrence?: TaskRecurrence; // Cykliczność karteczki (codziennie / co tydzień / co miesiąc)
   isCarriedOver?: boolean; // Czy zlecenie przeszło automatycznie z poprzedniego miesiąca
   carriedOverFromMonth?: string; // np. "2026-11" (miesiąc bazowy, z którego zlecenie przeszło)
   originalDueDate?: string; // Pierwotny deadline przed automatycznym przeniesieniem

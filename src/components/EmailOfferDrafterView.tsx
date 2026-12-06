@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { draftEmailWithOpenAI, type DraftEmailResult } from '../lib/ai';
+import { draftEmailWithOpenAI, parseEmailToTaskWithOpenAI, type DraftEmailResult } from '../lib/ai';
+import type { Status } from '../types';
 import { sendCustomEmail } from '../lib/email';
 import { ContractGeneratorView } from './ContractGeneratorView';
 import {
@@ -19,6 +20,7 @@ import {
   Trash2,
   AlertCircle,
   MessageSquare,
+  Briefcase,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -75,9 +77,20 @@ const PRESETS = [
 
 interface EmailOfferDrafterViewProps {
   apiKey: string;
+  onAddTask?: (task: {
+    name: string;
+    category?: string;
+    status?: Status;
+    price?: number;
+    startDate?: string;
+    endDate?: string;
+    description?: string;
+    notes?: string;
+    subtasks?: string[];
+  }) => void;
 }
 
-export const EmailOfferDrafterView: React.FC<EmailOfferDrafterViewProps> = ({ apiKey }) => {
+export const EmailOfferDrafterView: React.FC<EmailOfferDrafterViewProps> = ({ apiKey, onAddTask }) => {
   const [activeTab, setActiveTab] = useState<'offers' | 'contracts'>('offers');
   const [selectedPreset, setSelectedPreset] = useState<string>('oferta_3d');
   const [clientMessage, setClientMessage] = useState<string>('');
@@ -87,6 +100,8 @@ export const EmailOfferDrafterView: React.FC<EmailOfferDrafterViewProps> = ({ ap
   const [senderSignature, setSenderSignature] = useState<string>('Jakub Cieślik | JC Studio');
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isCreatingWithOrder, setIsCreatingWithOrder] = useState<boolean>(false);
+  const [createdOrderNotice, setCreatedOrderNotice] = useState<string | null>(null);
   const [result, setResult] = useState<DraftEmailResult | null>(null);
   const [editedBody, setEditedBody] = useState<string>('');
   const [editedSubject, setEditedSubject] = useState<string>('');
@@ -167,24 +182,26 @@ export const EmailOfferDrafterView: React.FC<EmailOfferDrafterViewProps> = ({ ap
     }
   };
 
-  // Generate Email
-  const handleGenerate = async (adjustmentInstruction?: string) => {
+  // Generate Email (optionally also creating a new order from the pasted client email + myNotes)
+  const handleGenerate = async (adjustmentInstruction?: string, alsoCreateOrder: boolean = false) => {
     if (!myNotes.trim() && !clientMessage.trim()) {
       setError('Wpisz swoje wytyczne lub wklej wiadomość od klienta.');
       return;
     }
 
     if (!apiKey.trim()) {
-      setError('Brak klucza OpenAI API. Uzupełnij go w górnym pasku asystenta (ikona klucza 🔑).');
+      setError('Brak klucza OpenAI API. Uzupełnij go w zakładce Ustawienia.');
       return;
     }
 
     setIsLoading(true);
+    setIsCreatingWithOrder(alsoCreateOrder);
     setError(null);
     setResendStatus(null);
+    setCreatedOrderNotice(null);
 
     try {
-      const draft = await draftEmailWithOpenAI(
+      const draftPromise = draftEmailWithOpenAI(
         {
           preset: selectedPreset,
           clientMessage: clientMessage.trim() || undefined,
@@ -198,9 +215,47 @@ export const EmailOfferDrafterView: React.FC<EmailOfferDrafterViewProps> = ({ ap
         apiKey.trim()
       );
 
+      const combinedOrderText = [
+        clientMessage.trim() ? `WIADOMOŚĆ KLIENTA:\n${clientMessage.trim()}` : '',
+        myNotes.trim() ? `MOJE USTALENIA / WYCENA:\n${myNotes.trim()}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const orderPromise =
+        alsoCreateOrder && onAddTask
+          ? parseEmailToTaskWithOpenAI({ body: combinedOrderText }, apiKey.trim())
+          : Promise.resolve(null);
+
+      const [draft, parsedOrder] = await Promise.all([draftPromise, orderPromise]);
+
       setResult(draft);
       setEditedSubject(draft.subject);
       setEditedBody(draft.body);
+
+      if (parsedOrder && onAddTask) {
+        const orderStatus: Status = selectedPreset === 'oferta_3d' ? 'todo' : 'in_progress';
+        const titleWithClient =
+          parsedOrder.client && !parsedOrder.title.toLowerCase().includes(parsedOrder.client.toLowerCase())
+            ? `${parsedOrder.client} — ${parsedOrder.title}`
+            : parsedOrder.title;
+
+        onAddTask({
+          name: titleWithClient,
+          category: 'work',
+          status: orderStatus,
+          price: parsedOrder.price,
+          startDate: parsedOrder.startDate,
+          endDate: parsedOrder.dueDate,
+          description: parsedOrder.description,
+          notes: parsedOrder.notes,
+          subtasks: parsedOrder.subtasks,
+        });
+
+        const priceLabel = parsedOrder.price ? ` • ${parsedOrder.price.toLocaleString('pl-PL')} zł` : '';
+        const statusLabel = orderStatus === 'todo' ? 'Do decyzji' : 'W toku';
+        setCreatedOrderNotice(`Dodano zlecenie „${titleWithClient}” (${statusLabel}${priceLabel}) i gotową odpowiedź!`);
+      }
 
       // Add to history
       const newDraftItem: SavedDraft = {
@@ -213,15 +268,16 @@ export const EmailOfferDrafterView: React.FC<EmailOfferDrafterViewProps> = ({ ap
       setHistory((prev) => [newDraftItem, ...prev.slice(0, 19)]); // keep last 20
 
       confetti({
-        particleCount: 50,
-        spread: 60,
+        particleCount: alsoCreateOrder ? 70 : 50,
+        spread: 65,
         origin: { y: 0.7 },
-        colors: ['#6366f1', '#a855f7', '#10b981'],
+        colors: ['#d99b5a', '#7ec29a', '#f5ede4'],
       });
     } catch (err: any) {
       setError(err?.message || 'Wystąpił błąd podczas generowania wiadomości.');
     } finally {
       setIsLoading(false);
+      setIsCreatingWithOrder(false);
     }
   };
 
@@ -465,24 +521,54 @@ export const EmailOfferDrafterView: React.FC<EmailOfferDrafterViewProps> = ({ ap
               </div>
             )}
 
-            {/* Generate Action Button */}
-            <button
-              onClick={() => handleGenerate()}
-              disabled={isLoading}
-              className="w-full py-3.5 rounded-2xl bg-[#f5ede4] hover:bg-white disabled:opacity-50 text-[#120e0a] text-sm font-semibold shadow-xl flex items-center justify-center gap-2 transition-all active:scale-98"
-            >
-              {isLoading ? (
-                <>
-                  <RefreshCw className="w-4 h-4 animate-spin text-[#120e0a]" />
-                  <span>Tworzenie profesjonalnej odpowiedzi...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-4 h-4 text-[#120e0a]" />
-                  <span>Wygeneruj eleganckiego maila AI</span>
-                </>
+            {createdOrderNotice && (
+              <div className="p-3 bg-[#7ec29a]/12 border border-[#7ec29a]/35 rounded-xl text-xs text-[#9ee2b9] flex items-center gap-2">
+                <Check className="w-4 h-4 flex-shrink-0 text-[#7ec29a]" />
+                <span>{createdOrderNotice}</span>
+              </div>
+            )}
+
+            {/* Generate Action Buttons */}
+            <div className={`grid gap-2.5 ${onAddTask ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+              <button
+                onClick={() => handleGenerate(undefined, false)}
+                disabled={isLoading}
+                className="w-full py-3.5 px-4 rounded-2xl bg-[#f5ede4] hover:bg-white disabled:opacity-50 text-[#120e0a] text-sm font-semibold shadow-xl flex items-center justify-center gap-2 transition-all active:scale-98"
+              >
+                {isLoading && !isCreatingWithOrder ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin text-[#120e0a]" />
+                    <span>Tworzenie maila...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4 text-[#120e0a]" />
+                    <span>Wygeneruj maila AI</span>
+                  </>
+                )}
+              </button>
+
+              {onAddTask && (
+                <button
+                  onClick={() => handleGenerate(undefined, true)}
+                  disabled={isLoading}
+                  className="w-full py-3.5 px-4 rounded-2xl bg-[#d99b5a] hover:bg-[#e5aa6b] disabled:opacity-50 text-[#120e0a] text-sm font-semibold shadow-xl flex items-center justify-center gap-2 transition-all active:scale-98"
+                  title="Jednym kliknięciem wygeneruje odpowiedź oraz doda zlecenie do zakładki Zlecenia"
+                >
+                  {isLoading && isCreatingWithOrder ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin text-[#120e0a]" />
+                      <span>Tworzenie zlecenia + maila...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Briefcase className="w-4 h-4 text-[#120e0a]" />
+                      <span>Zlecenie + Odpowiedź</span>
+                    </>
+                  )}
+                </button>
               )}
-            </button>
+            </div>
           </div>
         </div>
 

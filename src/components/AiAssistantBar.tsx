@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  executeAiCommand,
+  executeAiCommands,
   speakText,
+  type AiCommandResult,
   type AiQueryTopic,
   type AiTargetStatus,
   type AiNavigateView,
 } from '../lib/ai';
+import type { TaskRecurrence } from '../types';
 import {
   sendTaskReminderEmail,
   getStoredRecipientEmail,
@@ -36,6 +38,7 @@ interface AiAssistantBarProps {
     dueTime?: string;
     reminderTime?: string;
     remindByEmail?: boolean;
+    recurrence?: TaskRecurrence;
     emailReminderScheduledAt?: string;
     emailReminderSentAt?: string;
     emailReminderId?: string;
@@ -172,344 +175,378 @@ export const AiAssistantBar: React.FC<AiAssistantBarProps> = ({
     setStatusMessage({ text: 'Asystent AI przetwarza polecenie...' });
 
     try {
-      const result = await executeAiCommand(commandText.trim(), apiKey.trim());
+      const commands = await executeAiCommands(commandText.trim(), apiKey.trim());
+      const isMulti = commands.length > 1;
+      const replies: string[] = [];
+      const statusParts: string[] = [];
+      let hasError = false;
 
-      switch (result.action) {
-        case 'add_task': {
-          const wantsEmail =
-            Boolean(result.remindByEmail) ||
-            Boolean(result.reminderTime) ||
-            /przypomnij|powiadom|mail|e-mail|poczt/i.test(commandText);
+      const executeSingle = async (result: AiCommandResult) => {
+        switch (result.action) {
+          case 'add_task': {
+            const wantsEmail =
+              Boolean(result.remindByEmail) ||
+              Boolean(result.reminderTime) ||
+              (!isMulti && /przypomnij|przypominaj|powiadom|mail|e-mail|poczt/i.test(commandText));
 
-          const taskCategory = result.category || (result.price ? 'work' : 'personal');
-          const categoryDesc = taskCategory === 'personal' ? 'karteczkę' : 'zlecenie';
-          const timeDesc = result.dueTime ? ` na godz. ${result.dueTime}` : '';
-          const dateDesc = result.endDate ? ` na ${result.endDate}` : '';
-          const reminderDesc = result.reminderTime ? ` (${result.reminderTime})` : '';
+            const taskCategory = result.category || (result.price ? 'work' : 'personal');
+            const categoryDesc = taskCategory === 'personal' ? 'karteczkę' : 'zlecenie';
+            const timeDesc = result.dueTime ? ` na godz. ${result.dueTime}` : '';
+            const dateDesc = result.endDate ? ` na ${result.endDate}` : '';
+            const reminderDesc = result.reminderTime ? ` (${result.reminderTime})` : '';
+            const recurrenceLabel =
+              result.recurrence === 'daily'
+                ? ' [codziennie]'
+                : result.recurrence === 'weekly'
+                ? ' [co tydzień]'
+                : result.recurrence === 'monthly'
+                ? ' [co miesiąc]'
+                : '';
 
-          let scheduledAtIso: string | undefined = undefined;
-          let scheduledTimeLabel: string | undefined = undefined;
-          let emailReminderId: string | undefined = undefined;
-          let resolvedEndDate = result.endDate;
+            let scheduledAtIso: string | undefined = undefined;
+            let scheduledTimeLabel: string | undefined = undefined;
+            let emailReminderId: string | undefined = undefined;
+            let resolvedEndDate = result.endDate;
 
-          if (wantsEmail) {
-            const reminderDate = calculateReminderTimestamp({
-              dueDate: result.endDate || result.startDate,
+            if (wantsEmail) {
+              const reminderDate = calculateReminderTimestamp({
+                dueDate: result.endDate || result.startDate,
+                dueTime: result.dueTime,
+                reminderTime: result.reminderTime,
+                notes: isMulti ? undefined : commandText,
+              });
+
+              if (reminderDate && reminderDate.getTime() > Date.now()) {
+                scheduledAtIso = reminderDate.toISOString();
+                scheduledTimeLabel = formatScheduledReminder(reminderDate);
+                if (!resolvedEndDate) {
+                  const y = reminderDate.getFullYear();
+                  const m = String(reminderDate.getMonth() + 1).padStart(2, '0');
+                  const d = String(reminderDate.getDate()).padStart(2, '0');
+                  resolvedEndDate = `${y}-${m}-${d}`;
+                }
+
+                const emailRes = await sendTaskReminderEmail({
+                  title: result.name || 'Nowe zadanie',
+                  dueDate: resolvedEndDate,
+                  dueTime: result.dueTime,
+                  reminderTime: result.reminderTime,
+                  scheduledAt: scheduledAtIso,
+                  price: result.price,
+                  priority: 'high',
+                  category: taskCategory,
+                  notes: `Termin: ${resolvedEndDate || 'dzisiaj'}${timeDesc}${reminderDesc}${recurrenceLabel}`,
+                });
+                if (emailRes.success) {
+                  emailReminderId = emailRes.id;
+                }
+              } else {
+                const emailRes = await sendTaskReminderEmail({
+                  title: result.name || 'Nowe zadanie',
+                  dueDate: resolvedEndDate,
+                  dueTime: result.dueTime,
+                  reminderTime: result.reminderTime,
+                  forceImmediate: true,
+                  price: result.price,
+                  priority: 'high',
+                  category: taskCategory,
+                  notes: `Termin: ${resolvedEndDate || 'dzisiaj'}${timeDesc}${reminderDesc}${recurrenceLabel}`,
+                });
+                if (emailRes.success) {
+                  emailReminderId = emailRes.id;
+                }
+              }
+            }
+
+            const isDecisionTask =
+              result.status === 'todo' ||
+              (!isMulti && /decyzj|zastanawia|oczekuj.*na decyzj|do decyzji/i.test(commandText)) ||
+              /decyzj|zastanawia|oczekuj.*na decyzj|do decyzji/i.test(result.name || '');
+
+            onAddTask({
+              name: result.name || 'Nowe zadanie',
+              category: taskCategory,
+              status: isDecisionTask ? 'todo' : 'in_progress',
+              price: result.price,
+              startDate: result.startDate,
+              endDate: resolvedEndDate,
               dueTime: result.dueTime,
               reminderTime: result.reminderTime,
-              notes: commandText,
+              remindByEmail: wantsEmail,
+              recurrence: result.recurrence || undefined,
+              emailReminderScheduledAt: scheduledAtIso,
+              emailReminderSentAt: scheduledAtIso ? undefined : (wantsEmail ? new Date().toISOString() : undefined),
+              emailReminderId,
             });
 
-            if (reminderDate && reminderDate.getTime() > Date.now()) {
-              scheduledAtIso = reminderDate.toISOString();
-              scheduledTimeLabel = formatScheduledReminder(reminderDate);
-              if (!resolvedEndDate) {
-                const y = reminderDate.getFullYear();
-                const m = String(reminderDate.getMonth() + 1).padStart(2, '0');
-                const d = String(reminderDate.getDate()).padStart(2, '0');
-                resolvedEndDate = `${y}-${m}-${d}`;
-              }
+            triggerAiTaskAddedEffect();
 
-              // Zaplanuj w Resend na dokładną godzinę
-              const emailRes = await sendTaskReminderEmail({
-                title: result.name || 'Nowe zadanie',
-                dueDate: resolvedEndDate,
-                dueTime: result.dueTime,
-                reminderTime: result.reminderTime,
-                scheduledAt: scheduledAtIso,
-                price: result.price,
-                priority: 'high',
-                category: taskCategory,
-                notes: `Termin: ${resolvedEndDate || 'dzisiaj'}${timeDesc}${reminderDesc}`,
-              });
-              if (emailRes.success) {
-                emailReminderId = emailRes.id;
-              }
+            if (wantsEmail && scheduledTimeLabel) {
+              const r = `Dodałam ${categoryDesc}: "${result.name}"${recurrenceLabel}${dateDesc}${timeDesc} (mail: ${scheduledTimeLabel})`;
+              replies.push(r);
+              statusParts.push(r);
+            } else if (wantsEmail) {
+              const r = `Dodałam ${categoryDesc}: "${result.name}"${recurrenceLabel} (wysłano maila na ${getStoredRecipientEmail()})`;
+              replies.push(`Dodałam ${categoryDesc}: "${result.name}" i wysłałam przypomnienie e-mail`);
+              statusParts.push(r);
             } else {
-              // Wyślij natychmiast jeśli brak przyszłej godziny lub termin już minął
-              const emailRes = await sendTaskReminderEmail({
-                title: result.name || 'Nowe zadanie',
-                dueDate: resolvedEndDate,
-                dueTime: result.dueTime,
-                reminderTime: result.reminderTime,
-                forceImmediate: true,
-                price: result.price,
-                priority: 'high',
-                category: taskCategory,
-                notes: `Termin: ${resolvedEndDate || 'dzisiaj'}${timeDesc}${reminderDesc}`,
-              });
-              if (emailRes.success) {
-                emailReminderId = emailRes.id;
-              }
+              const r = `Dodałam ${categoryDesc}: "${result.name}"${recurrenceLabel}${result.price ? ` za ${result.price} zł` : ''}${dateDesc}${timeDesc}`;
+              replies.push(r);
+              statusParts.push(r);
             }
+            break;
           }
 
-          const isDecisionTask =
-            /decyzj|zastanawia|oczekuj.*na decyzj|do decyzji/i.test(commandText) ||
-            /decyzj|zastanawia|oczekuj.*na decyzj|do decyzji/i.test(result.name || '');
-
-          onAddTask({
-            name: result.name || 'Nowe zadanie',
-            category: taskCategory,
-            status: isDecisionTask ? 'todo' : 'in_progress',
-            price: result.price,
-            startDate: result.startDate,
-            endDate: resolvedEndDate,
-            dueTime: result.dueTime,
-            reminderTime: result.reminderTime,
-            remindByEmail: wantsEmail,
-            emailReminderScheduledAt: scheduledAtIso,
-            emailReminderSentAt: scheduledAtIso ? undefined : (wantsEmail ? new Date().toISOString() : undefined),
-            emailReminderId,
-          });
-
-          triggerAiTaskAddedEffect();
-
-          if (wantsEmail && scheduledTimeLabel) {
-            const reply = `Dodałam ${categoryDesc}: "${result.name}"${dateDesc}${timeDesc} i zaplanowałam przypomnienie e-mail na ${scheduledTimeLabel}!`;
-            speakText(reply, voiceEnabled);
-            setStatusMessage({
-              text: `✓ ${reply} (✉️ e-mail przyjdzie o ${scheduledTimeLabel})`,
-            });
-          } else if (wantsEmail) {
-            const reply = `Dodałam ${categoryDesc}: "${result.name}"${dateDesc}${timeDesc} i wysłałam przypomnienie e-mail!`;
-            speakText(reply, voiceEnabled);
-            setStatusMessage({
-              text: `✓ ${reply} (✉️ wysłano na ${getStoredRecipientEmail()})`,
-            });
-          } else {
-            const reply = `Dodałam ${categoryDesc}: "${result.name}"${result.price ? ` za ${result.price} zł` : ''}${dateDesc}${timeDesc}.`;
-            speakText(reply, voiceEnabled);
-            setStatusMessage({ text: `✓ ${reply}` });
-          }
-          break;
-        }
-
-        case 'todo': {
-          if (result.text) {
-            onAddTodo(result.text);
-            const reply = `Dodałam "${result.text}" do Twojej listy To-Do.`;
-            speakText(reply, voiceEnabled);
-            setStatusMessage({ text: `✓ ${reply}` });
-          }
-          break;
-        }
-
-        case 'pay_bill': {
-          if (onPayBill) {
-            const isPaid = result.paid !== false;
-            const res = onPayBill({
-              billId: result.billId,
-              name: result.name,
-              cost: typeof result.cost === 'number' ? result.cost : undefined,
-              paid: isPaid,
-              monthKey: result.monthKey,
-            });
-            const amtStr = res.amount > 0 ? ` — ${res.amount.toLocaleString('pl-PL')} zł` : '';
-            const statusStr = isPaid ? 'opłacone' : 'cofnięto opłacenie';
-            const reply = `Zapisano opłatę: ${res.label}${amtStr} (${statusStr}).`;
-            speakText(reply, voiceEnabled);
-            setStatusMessage({ text: `✓ ${reply}` });
-          }
-          break;
-        }
-
-        case 'add_mortgage_overpayment': {
-          if (onAddMortgageOverpayment && typeof result.cost === 'number' && result.cost > 0) {
-            const res = onAddMortgageOverpayment({
-              amount: result.cost,
-              date: result.date,
-            });
-            if (res.ok) {
-              const reply = `Zaksięgowano nadpłatę kredytu: ${res.amount.toLocaleString('pl-PL')} zł (miesiąc ${res.billingMonth}).`;
-              speakText(reply, voiceEnabled);
-              setStatusMessage({ text: `✓ ${reply}` });
+          case 'todo': {
+            if (result.text) {
+              onAddTodo(result.text);
+              const r = `To-Do: "${result.text}"`;
+              replies.push(`Dodałam "${result.text}" do listy To-Do`);
+              statusParts.push(r);
             }
+            break;
           }
-          break;
-        }
 
-        case 'log_goal_2027': {
-          if (onLogGoal2027 && result.goalType) {
-            const res = onLogGoal2027({
-              goalType: result.goalType,
-              units: typeof result.units === 'number' ? result.units : undefined,
-              price: typeof result.price === 'number' ? result.price : undefined,
-              monthKey: result.monthKey,
-            });
-            if (res.ok) {
-              const reply = `Cel 2027 — ${res.label}: ${res.detail}.`;
-              speakText(reply, voiceEnabled);
-              setStatusMessage({ text: `✓ ${reply}` });
-            }
-          }
-          break;
-        }
-
-        case 'update_task_status': {
-          if (onUpdateTaskStatus && result.taskName && result.targetStatus) {
-            const res = onUpdateTaskStatus({
-              taskName: result.taskName,
-              targetStatus: result.targetStatus,
-            });
-            if (res.ok && res.matchedTitle) {
-              const statusPl: Record<string, string> = {
-                paid: 'opłacone',
-                unpaid: 'nieopłacone',
-                done: 'gotowe',
-                in_progress: 'w toku',
-                todo: 'do decyzji',
-                waiting_for_feedback: 'czeka na uwagi',
-              };
-              const reply = `Oznaczono "${res.matchedTitle}" jako ${statusPl[result.targetStatus] || result.targetStatus}.`;
-              speakText(reply, voiceEnabled);
-              setStatusMessage({ text: `✓ ${reply}` });
-            } else {
-              const reply = `Nie znaleziono zadania pasującego do "${result.taskName}".`;
-              speakText(reply, voiceEnabled);
-              setStatusMessage({ text: reply, isError: true });
-            }
-          }
-          break;
-        }
-
-        case 'update_task': {
-          if (onUpdateTask && result.taskName) {
-            const res = await onUpdateTask({
-              taskName: result.taskName,
-              price: typeof result.price === 'number' ? result.price : undefined,
-              endDate: result.endDate || undefined,
-              dueTime: result.dueTime || undefined,
-              reminderTime: result.reminderTime,
-              remindByEmail: result.remindByEmail,
-            });
-            if (res.ok && res.matchedTitle) {
-              const reply = `Zaktualizowano "${res.matchedTitle}" (${res.detail || 'zapisano'}).`;
-              speakText(reply, voiceEnabled);
-              setStatusMessage({ text: `✓ ${reply}` });
-            } else {
-              const reply = `Nie znaleziono zadania pasującego do "${result.taskName}".`;
-              speakText(reply, voiceEnabled);
-              setStatusMessage({ text: reply, isError: true });
-            }
-          }
-          break;
-        }
-
-        case 'delete_task': {
-          if (onDeleteTask && result.taskName) {
-            const res = onDeleteTask(result.taskName);
-            if (res.ok && res.matchedTitle) {
-              const what = res.wasPersonal ? 'karteczkę' : 'zadanie';
-              const reply = `Usunięto ${what} "${res.matchedTitle}".`;
-              speakText(reply, voiceEnabled);
-              setStatusMessage({ text: `✓ ${reply}` });
-            } else {
-              const reply = `Nie znaleziono zadania pasującego do "${result.taskName}".`;
-              speakText(reply, voiceEnabled);
-              setStatusMessage({ text: reply, isError: true });
-            }
-          }
-          break;
-        }
-
-        case 'add_cost': {
-          if (result.name && result.cost !== undefined) {
+          case 'pay_bill': {
             if (onPayBill) {
-              const res = onPayBill({ name: result.name, cost: result.cost, paid: true });
-              const reply = `Zapisano koszt: ${res.label} — ${res.amount.toLocaleString('pl-PL')} zł.`;
-              speakText(reply, voiceEnabled);
-              setStatusMessage({ text: `✓ ${reply}` });
-            } else {
-              onAddCost({
+              const isPaid = result.paid !== false;
+              const res = onPayBill({
+                billId: result.billId,
                 name: result.name,
-                cost: result.cost,
-                type: result.type || 'business',
+                cost: typeof result.cost === 'number' ? result.cost : undefined,
+                paid: isPaid,
+                monthKey: result.monthKey,
               });
-              const typePl = result.type === 'business' ? 'firmowy' : 'prywatny';
-              const reply = `Dodałam koszt ${typePl}: "${result.name}" (${result.cost} zł).`;
-              speakText(reply, voiceEnabled);
-              setStatusMessage({ text: `✓ ${reply}` });
+              const amtStr = res.amount > 0 ? ` — ${res.amount.toLocaleString('pl-PL')} zł` : '';
+              const statusStr = isPaid ? 'opłacone' : 'cofnięto opłacenie';
+              const r = `${res.label}${amtStr} (${statusStr})`;
+              replies.push(`Zapisano opłatę: ${r}`);
+              statusParts.push(r);
             }
+            break;
           }
-          break;
-        }
 
-        case 'add_note': {
-          if (result.taskName && result.text) {
-            const found = onAddNoteToTask(result.taskName, result.text);
-            if (found) {
-              const reply = `Dodałam uwagę do projektu "${result.taskName}".`;
-              speakText(reply, voiceEnabled);
-              setStatusMessage({ text: `✓ ${reply}` });
+          case 'add_mortgage_overpayment': {
+            if (onAddMortgageOverpayment && typeof result.cost === 'number' && result.cost > 0) {
+              const res = onAddMortgageOverpayment({
+                amount: result.cost,
+                date: result.date,
+              });
+              if (res.ok) {
+                const r = `Nadpłata kredytu: ${res.amount.toLocaleString('pl-PL')} zł (${res.billingMonth})`;
+                replies.push(r);
+                statusParts.push(r);
+              }
+            }
+            break;
+          }
+
+          case 'log_goal_2027': {
+            if (onLogGoal2027 && result.goalType) {
+              const res = onLogGoal2027({
+                goalType: result.goalType,
+                units: typeof result.units === 'number' ? result.units : undefined,
+                price: typeof result.price === 'number' ? result.price : undefined,
+                monthKey: result.monthKey,
+              });
+              if (res.ok) {
+                const r = `${res.label}: ${res.detail}`;
+                replies.push(`Cel 2027 — ${r}`);
+                statusParts.push(r);
+              }
+            }
+            break;
+          }
+
+          case 'update_task_status': {
+            if (onUpdateTaskStatus && result.taskName && result.targetStatus) {
+              const res = onUpdateTaskStatus({
+                taskName: result.taskName,
+                targetStatus: result.targetStatus,
+              });
+              if (res.ok && res.matchedTitle) {
+                const statusPl: Record<string, string> = {
+                  paid: 'opłacone',
+                  unpaid: 'nieopłacone',
+                  done: 'gotowe',
+                  in_progress: 'w toku',
+                  todo: 'do decyzji',
+                  waiting_for_feedback: 'czeka na uwagi',
+                };
+                const r = `"${res.matchedTitle}" → ${statusPl[result.targetStatus] || result.targetStatus}`;
+                replies.push(`Oznaczono ${r}`);
+                statusParts.push(r);
+              } else {
+                hasError = true;
+                const r = `Nie znaleziono zadania "${result.taskName}"`;
+                replies.push(r);
+                statusParts.push(r);
+              }
+            }
+            break;
+          }
+
+          case 'update_task': {
+            if (onUpdateTask && result.taskName) {
+              const res = await onUpdateTask({
+                taskName: result.taskName,
+                price: typeof result.price === 'number' ? result.price : undefined,
+                endDate: result.endDate || undefined,
+                dueTime: result.dueTime || undefined,
+                reminderTime: result.reminderTime,
+                remindByEmail: result.remindByEmail,
+              });
+              if (res.ok && res.matchedTitle) {
+                const r = `Zaktualizowano "${res.matchedTitle}" (${res.detail || 'zapisano'})`;
+                replies.push(r);
+                statusParts.push(r);
+              } else {
+                hasError = true;
+                const r = `Nie znaleziono zadania "${result.taskName}"`;
+                replies.push(r);
+                statusParts.push(r);
+              }
+            }
+            break;
+          }
+
+          case 'delete_task': {
+            if (onDeleteTask && result.taskName) {
+              const res = onDeleteTask(result.taskName);
+              if (res.ok && res.matchedTitle) {
+                const what = res.wasPersonal ? 'karteczkę' : 'zadanie';
+                const r = `Usunięto ${what} "${res.matchedTitle}"`;
+                replies.push(r);
+                statusParts.push(r);
+              } else {
+                hasError = true;
+                const r = `Nie znaleziono zadania "${result.taskName}"`;
+                replies.push(r);
+                statusParts.push(r);
+              }
+            }
+            break;
+          }
+
+          case 'add_cost': {
+            if (result.name && result.cost !== undefined) {
+              if (onPayBill) {
+                const res = onPayBill({ name: result.name, cost: result.cost, paid: true });
+                const r = `Koszt: ${res.label} — ${res.amount.toLocaleString('pl-PL')} zł`;
+                replies.push(`Zapisano ${r}`);
+                statusParts.push(r);
+              } else {
+                onAddCost({
+                  name: result.name,
+                  cost: result.cost,
+                  type: result.type || 'business',
+                });
+                const r = `Koszt: "${result.name}" (${result.cost} zł)`;
+                replies.push(`Dodałam ${r}`);
+                statusParts.push(r);
+              }
+            }
+            break;
+          }
+
+          case 'add_note': {
+            if (result.taskName && result.text) {
+              const found = onAddNoteToTask(result.taskName, result.text);
+              if (found) {
+                const r = `Uwaga do "${result.taskName}"`;
+                replies.push(`Dodałam uwagę do projektu "${result.taskName}"`);
+                statusParts.push(r);
+              } else {
+                hasError = true;
+                const r = `Nie znalazłam projektu "${result.taskName}"`;
+                replies.push(r);
+                statusParts.push(r);
+              }
+            }
+            break;
+          }
+
+          case 'query':
+          case 'summary': {
+            if (onQuery) {
+              const res = onQuery(result.action === 'query' && result.topic ? result.topic : 'summary');
+              replies.push(res.spoken);
+              statusParts.push(res.text);
             } else {
-              const reply = `Nie znalazłam projektu pasującego do "${result.taskName}".`;
-              speakText(reply, voiceEnabled);
-              setStatusMessage({ text: reply, isError: true });
+              const s = onGetFinancialSummary();
+              const r = `Przychód: ${s.income} zł | Opłacono: ${s.paid} zł | Koszty: ${s.expenses} zł | Na czysto: ${s.net} zł`;
+              replies.push(r);
+              statusParts.push(`📊 ${r}`);
             }
+            break;
           }
-          break;
-        }
 
-        case 'query':
-        case 'summary': {
-          if (onQuery) {
-            const res = onQuery(result.action === 'query' && result.topic ? result.topic : 'summary');
-            speakText(res.spoken, voiceEnabled);
-            setStatusMessage({ text: res.text });
-          } else {
-            const s = onGetFinancialSummary();
-            const reply = `Przychód w tym miesiącu to ${s.income.toFixed(0)} zł, opłacono ${s.paid.toFixed(0)} zł. Koszty to ${s.expenses.toFixed(0)} zł. Dochód na czysto wynosi ${s.net.toFixed(0)} zł.`;
-            speakText(reply, voiceEnabled);
-            setStatusMessage({
-              text: `📊 Przychód: ${s.income} zł | Opłacono: ${s.paid} zł | Koszty: ${s.expenses} zł | Na czysto: ${s.net} zł`,
-            });
+          case 'navigate': {
+            if (onNavigate && result.view) {
+              const viewNames: Record<string, string> = {
+                today: 'Mój Dzień',
+                all: 'Zlecenia',
+                personal: 'Moje Sprawy',
+                finances: 'Finanse',
+                mortgage: 'Kredyt hipoteczny',
+                timeline: 'Timeline',
+                pomodoro: 'Stoper',
+                offers: 'Oferty',
+                portfolio_manager: 'Portfolio',
+                settings: 'Ustawienia',
+              };
+              onNavigate(result.view);
+              const label = viewNames[result.view] || result.view;
+              const r = `Otwieram zakładkę ${label}`;
+              replies.push(r);
+              statusParts.push(r);
+            }
+            break;
           }
-          break;
-        }
 
-        case 'navigate': {
-          if (onNavigate && result.view) {
-            const viewNames: Record<string, string> = {
-              today: 'Mój Dzień',
-              all: 'Zlecenia',
-              personal: 'Moje Sprawy',
-              finances: 'Finanse',
-              mortgage: 'Kredyt hipoteczny',
-              timeline: 'Timeline',
-              pomodoro: 'Stoper',
-              offers: 'Oferty',
-              portfolio_manager: 'Portfolio',
-              settings: 'Ustawienia',
-            };
-            onNavigate(result.view);
-            const label = viewNames[result.view] || result.view;
-            const reply = `Otwieram zakładkę ${label}.`;
-            speakText(reply, voiceEnabled);
-            setStatusMessage({ text: `✓ ${reply}` });
+          case 'end_month': {
+            if (onOpenCloseMonth) {
+              onOpenCloseMonth();
+              const r = 'Otwieram podsumowanie do zamknięcia miesiąca';
+              replies.push(r);
+              statusParts.push(r);
+            }
+            break;
           }
-          break;
-        }
 
-        case 'end_month': {
-          if (onOpenCloseMonth) {
-            onOpenCloseMonth();
-            const reply = 'Otwieram podsumowanie do zamknięcia miesiąca.';
-            speakText(reply, voiceEnabled);
-            setStatusMessage({ text: `✓ ${reply}` });
+          case 'unknown': {
+            hasError = true;
+            const r = result.text || 'Nie zrozumiałam polecenia. Spróbuj np. "zapłaciłem 250 zł za prąd" albo "przypomnij mi o 14 o fryzjerze".';
+            replies.push(r);
+            statusParts.push(r);
+            break;
           }
-          break;
         }
+      };
 
-        case 'unknown': {
-          const reply = result.text || 'Nie zrozumiałam polecenia. Spróbuj inaczej, np. "zapłaciłem 250 zł za prąd" albo "przypomnij mi o 14 o fryzjerze".';
-          speakText(reply, voiceEnabled);
-          setStatusMessage({ text: reply, isError: true });
-          break;
-        }
+      for (const cmd of commands) {
+        await executeSingle(cmd);
+      }
 
-        default:
-          setStatusMessage({ text: 'Wykonano komendę.', isError: false });
+      if (statusParts.length > 0) {
+        const spokenSummary =
+          isMulti && replies.length > 1
+            ? `Wykonano ${replies.length} akcje. ${replies.join('. ')}.`
+            : replies[0] || statusParts[0];
+        speakText(spokenSummary, voiceEnabled);
+        setStatusMessage({
+          text:
+            isMulti && statusParts.length > 1
+              ? `✓ Wykonano ${statusParts.length} akcje: ${statusParts.join(' • ')}`
+              : hasError
+              ? statusParts[0]
+              : statusParts[0].startsWith('📊') || statusParts[0].startsWith('🎯') || statusParts[0].startsWith('💳') || statusParts[0].startsWith('📋') || statusParts[0].startsWith('🏠') || statusParts[0].startsWith('✅') || statusParts[0].startsWith('✨')
+              ? statusParts[0]
+              : `✓ ${statusParts[0]}`,
+          isError: hasError && statusParts.length === 1,
+        });
+      } else {
+        setStatusMessage({ text: 'Wykonano komendę.', isError: false });
       }
 
       setInputText('');

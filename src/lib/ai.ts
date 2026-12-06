@@ -1,4 +1,4 @@
-import type { Priority, Status } from '../types';
+import type { Priority, Status, TaskRecurrence } from '../types';
 
 export type AiBillId =
   | 'rent'
@@ -69,6 +69,7 @@ export interface AiCommandResult {
   view?: AiNavigateView;
   text?: string;
   remindByEmail?: boolean;
+  recurrence?: TaskRecurrence | null;
   status?: Status;
 }
 
@@ -99,10 +100,10 @@ export function speakText(text: string, enabled: boolean = true) {
   }
 }
 
-export async function executeAiCommand(
+export async function executeAiCommands(
   rawText: string,
   apiKey: string
-): Promise<AiCommandResult> {
+): Promise<AiCommandResult[]> {
   const now = new Date();
   const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const currentTimeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -111,9 +112,10 @@ export async function executeAiCommand(
 
   const systemPrompt = `Jesteś asystentem głosowym i tekstowym ekosystemu JC Studio (zlecenia 3D, karteczki osobiste, rachunki/koszty, kredyt hipoteczny, cele na 2027, powiadomienia e-mail).
 Dzisiejsza data: ${todayStr} (${dayName}), aktualna godzina: ${currentTimeStr}, bieżący miesiąc: ${currentYm}.
-Zwróć TYLKO I WYŁĄCZNIE poprawny JSON (bez markdownu ani dodatkowego tekstu).
+Zwróć TYLKO I WYŁĄCZNIE poprawny JSON w formacie: {"actions": [ ... ]} (bez markdownu ani dodatkowego tekstu).
+WAŻNE — WIELOPOLECENIA: Jeśli użytkownik łączy kilka poleceń w jednym zdaniu (np. "zapłaciłem 250 za prąd, kupiłem IKE za 312 i przypomnij mi jutro o 10 o dentyście"), zwróć WSZYSTKIE akcje po kolei w tablicy "actions"! Przy pojedynczym poleceniu zwróć tablicę z 1 elementem.
 
-Dozwolone akcje (action):
+Dozwolone akcje (elementy tablicy "actions"):
 1. "pay_bill" — opłacenie / wpisanie rachunku lub kosztu albo cofnięcie opłaty ("zapłaciłem 250 zł za prąd", "czynsz opłacony", "podatki i ZUS 1850 zł", "księgowość zapłacona", "rata kredytu opłacona", "wydałem 120 zł na internet", "cofnij opłacenie prądu" -> paid:false):
    billId: "electricity" (prąd/energia/Tauron), "rent" (czynsz/mieszkanie), "accounting" (księgowość), "taxes_zus" (podatki/ZUS/PIT/VAT/skarbówka), "mortgage_installment" (rata kredytu), "mortgage_overpayment" (dyspozycja nadpłaty bez kwoty), "custom" (inny koszt np. internet/paliwo/software).
    UWAGA: Jeśli użytkownik mówi o NADPŁACIE kredytu z kwotą ("nadpłaciłem kredyt 5000", "wpłaciłem 4500 na kredyt", "dyspozycja 5000"), użyj akcji #2 "add_mortgage_overpayment"!
@@ -137,16 +139,17 @@ Dozwolone akcje (action):
 6. "delete_task" — usunięcie karteczki, zlecenia lub anulowanie przypomnienia ("usuń karteczkę fryzjer", "skasuj przypomnienie o fryzjerze", "usuń zadanie X"):
    Format: {"action":"delete_task","taskName":"nazwa"}
 
-7. "add_task" — nowe zlecenie, karteczka osobista lub przypomnienie ("dodaj zlecenie salon za 2000 zł na piątek", "przypomnij mi o fryzjerze", "przypomnij mi o 14 że mam fryzjera", "fryzjer o 15 przypomnij godzinę przed", "przypomnij za 2 godziny o telefonie"):
+7. "add_task" — nowe zlecenie, karteczka osobista lub przypomnienie ("dodaj zlecenie salon za 2000 zł na piątek", "przypomnij mi o fryzjerze", "przypomnij mi o 14 że mam fryzjera", "przypominaj mi co piątek o 17 o backupie", "co miesiąc 1. przypomnij o przeglądzie", "codziennie o 9 przypomnij o witaminach"):
    - Zlecenie komercyjne/3D/wizualizacja/www/klient -> "category":"work".
-   - Sprawa prywatna lub przypomnienie osobiste (fryzjer, lekarz, dentysta, zakupy, zadzwonić, odebrać paczkę, "przypomnij mi o...") -> ZAWSZE "category":"personal" (karteczka w Moich Sprawach).
-   - Słowa "przypomnij", "przypomnienie", "powiadom", "mail" -> ZAWSZE "remindByEmail":true.
+   - Sprawa prywatna lub przypomnienie osobiste (fryzjer, lekarz, dentysta, zakupy, zadzwonić, odebrać paczkę, "przypomnij mi o...", cykliczne przypomnienie) -> ZAWSZE "category":"personal" (karteczka w Moich Sprawach).
+   - Cykliczność ("codziennie", "co dzień" -> "recurrence":"daily"; "co tydzień", "co piątek/poniedziałek/..." -> "recurrence":"weekly" + ustaw "endDate" na najbliższy taki dzień tygodnia; "co miesiąc", "co 1. dnia miesiąca" -> "recurrence":"monthly" + najbliższa data; jednorazowe -> "recurrence":null).
+   - Słowa "przypomnij", "przypominaj", "przypomnienie", "powiadom", "mail" -> ZAWSZE "remindByEmail":true.
    - Dokładna godzina ("przypomnij mi o 14 że mam fryzjera") -> "name":"Fryzjer","dueTime":"14:00","reminderTime":null. Jeśli godzina dzisiaj minęła (teraz ${currentTimeStr}) i nie podano dnia -> "endDate" na jutro, inaczej na dzisiaj (${todayStr}).
    - Wyprzedzenie ("o 15, przypomnij godzinę przed") -> "dueTime":"15:00","reminderTime":"godzinę przed".
    - Bez daty i godziny ("przypomnij mi o fryzjerze") -> "endDate":null,"dueTime":null,"reminderTime":null,"remindByEmail":true.
    - Relatywnie ("za 2 godziny", "za 30 minut") -> wylicz dokładne "endDate" i "dueTime" od ${currentTimeStr}.
    - Gdy "do decyzji" / "zastanawia się" -> "status":"todo", inaczej "in_progress".
-   Format: {"action":"add_task","name":"krótka czysta nazwa","category":"work"|"personal","status":"in_progress"|"todo","startDate":"YYYY-MM-DD"|null,"endDate":"YYYY-MM-DD"|null,"dueTime":"HH:MM"|null,"reminderTime":string|null,"price":liczba|null,"remindByEmail":true|false}
+   Format: {"action":"add_task","name":"krótka czysta nazwa","category":"work"|"personal","status":"in_progress"|"todo","startDate":"YYYY-MM-DD"|null,"endDate":"YYYY-MM-DD"|null,"dueTime":"HH:MM"|null,"reminderTime":string|null,"recurrence":"daily"|"weekly"|"monthly"|null,"price":liczba|null,"remindByEmail":true|false}
 
 8. "todo" — szybka pozycja listy To-Do ("dodaj do to-do kupić mleko"):
    Format: {"action":"todo","text":"treść"}
@@ -200,7 +203,22 @@ Dozwolone akcje (action):
     throw new Error('Pusta odpowiedź z OpenAI.');
   }
 
-  return JSON.parse(content) as AiCommandResult;
+  const parsed = JSON.parse(content);
+  if (Array.isArray(parsed?.actions) && parsed.actions.length > 0) {
+    return parsed.actions as AiCommandResult[];
+  }
+  if (parsed && typeof parsed.action === 'string') {
+    return [parsed as AiCommandResult];
+  }
+  return [{ action: 'unknown', text: 'Nie rozpoznano polecenia.' }];
+}
+
+export async function executeAiCommand(
+  rawText: string,
+  apiKey: string
+): Promise<AiCommandResult> {
+  const list = await executeAiCommands(rawText, apiKey);
+  return list[0] || { action: 'unknown' };
 }
 
 export async function parseTaskWithOpenAI(

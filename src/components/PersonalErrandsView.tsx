@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import type { Task, FixedBillItem, MonthlyBillsData, StickyNoteColor, YearlyGoal, YearlyGoalCategory, Goals2027Tracker, MortgagePaymentRecord, MonthlyReport } from '../types';
+import type { Task, FixedBillItem, MonthlyBillsData, StickyNoteColor, TaskRecurrence, YearlyGoal, YearlyGoalCategory, Goals2027Tracker, MortgagePaymentRecord, MonthlyReport } from '../types';
 import confetti from 'canvas-confetti';
 import {
   POLISH_MONTH_NAMES,
@@ -56,6 +56,7 @@ interface PersonalErrandsViewProps {
     notes?: string;
     priority?: 'low' | 'medium' | 'high' | 'urgent';
     remindByEmail?: boolean;
+    recurrence?: TaskRecurrence;
     stickyColor?: StickyNoteColor;
     emailReminderScheduledAt?: string;
     emailReminderId?: string;
@@ -215,6 +216,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
   const [newStickyNotes, setNewStickyNotes] = useState('');
   const [newStickyColor, setNewStickyColor] = useState<StickyNoteColor>('honey');
   const [newStickyEmailReminder, setNewStickyEmailReminder] = useState(false);
+  const [newStickyRecurrence, setNewStickyRecurrence] = useState<TaskRecurrence | ''>('');
 
   // New custom fixed bill modal state
   const [isAddBillOpen, setIsAddBillOpen] = useState(false);
@@ -734,6 +736,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
       notes: trimmedNotes || undefined,
       priority: 'medium',
       remindByEmail: shouldRemind,
+      recurrence: newStickyRecurrence || undefined,
       stickyColor: newStickyColor,
       emailReminderScheduledAt: scheduledIso,
       emailReminderId: reminderId,
@@ -745,6 +748,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
     setNewStickyNotes('');
     setNewStickyColor('honey');
     setNewStickyEmailReminder(false);
+    setNewStickyRecurrence('');
     setIsAddingSticky(false);
   };
 
@@ -1424,6 +1428,38 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                 />
               </div>
 
+              {/* Recurrence selector */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-[#9e8f82] flex items-center gap-1 mr-1">
+                  <RefreshCw className="w-3.5 h-3.5 text-[#d99b5a]" />
+                  Cykliczność:
+                </span>
+                {(
+                  [
+                    { val: '', label: 'Jednorazowa' },
+                    { val: 'daily', label: 'Co dzień' },
+                    { val: 'weekly', label: 'Co tydzień' },
+                    { val: 'monthly', label: 'Co miesiąc' },
+                  ] as { val: TaskRecurrence | ''; label: string }[]
+                ).map((opt) => {
+                  const active = newStickyRecurrence === opt.val;
+                  return (
+                    <button
+                      key={opt.val || 'once'}
+                      type="button"
+                      onClick={() => setNewStickyRecurrence(opt.val)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-all ${
+                        active
+                          ? 'bg-[#d99b5a]/20 border-[#d99b5a]/60 text-[#f1c38e]'
+                          : 'bg-[#120e0a] border-[#382b20] text-[#9e8f82] hover:text-[#f5ede4]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               {/* Color picker & Email reminder checkbox */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#2e231c]">
                 <div className="flex items-center gap-2">
@@ -1611,6 +1647,22 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                         <span className="flex items-center gap-1 font-mono">
                           <Clock className="w-3 h-3 text-[#7ec29a]" />
                           <span>{task.dueTime}</span>
+                        </span>
+                      )}
+
+                      {task.recurrence && (
+                        <span
+                          className="flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] bg-[#b49be2]/20 text-[#d4bcf6] border border-[#b49be2]/30"
+                          title="Karteczka cykliczna — po odhaczeniu przesuwa się automatycznie"
+                        >
+                          <RefreshCw className="w-2.5 h-2.5" />
+                          <span>
+                            {task.recurrence === 'daily'
+                              ? 'Co dzień'
+                              : task.recurrence === 'weekly'
+                              ? 'Co tydzień'
+                              : 'Co miesiąc'}
+                          </span>
                         </span>
                       )}
 
