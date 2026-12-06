@@ -192,3 +192,8 @@ export interface YearlyGoal {
   createdAt: string;
   completedAt?: string;
 }
+
+export interface Goals2027Tracker {
+  ikeCheckedMonths: string[]; // 'YYYY-MM' keys (200 zł each)
+  cushionCheckedMonths: string[]; // 'YYYY-MM' keys (150 zł each)
+}

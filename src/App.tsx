@@ -60,7 +60,7 @@ import {
   autoAlignMortgageAndBillsOnLoad,
   MORTGAGE_OVERPAYMENT_BILL_ID,
 } from './lib/mortgageSync';
-import type { FixedBillItem, MonthlyBillsData, StickyNoteColor, MortgageConfig, MortgagePaymentRecord, YearlyGoal } from './types';
+import type { FixedBillItem, MonthlyBillsData, StickyNoteColor, MortgageConfig, MortgagePaymentRecord, YearlyGoal, Goals2027Tracker } from './types';
 import {
   getStoredCredentials,
   saveStoredCredentials,
@@ -80,38 +80,17 @@ import { checkAndAutoSendMonthlyBackup, sendBackupEmail } from './lib/backupServ
 import { sortTasksByClosestDeadline } from './utils/taskSort';
 import { CloseMonthModal } from './components/CloseMonthModal';
 
-const INITIAL_GOALS_2027: YearlyGoal[] = [
-  {
-    id: 'goal-2027-revenue-300k',
-    title: 'Roczny przychód 300 000 zł',
-    category: 'business',
-    completed: false,
-    createdAt: '2026-12-06T16:45:00.000Z',
-  },
-  {
-    id: 'goal-2027-ike-200',
-    title: 'IKE — 200 zł miesięcznie',
-    category: 'finance',
-    completed: false,
-    createdAt: '2026-12-06T16:45:01.000Z',
-  },
-  {
-    id: 'goal-2027-mortgage-avg-5000',
-    title: 'Średnia nadpłat na koniec 2027: 5 000 zł/mc',
-    category: 'finance',
-    completed: false,
-    createdAt: '2026-12-06T16:45:02.000Z',
-  },
-  {
-    id: 'goal-2027-cushion-150',
-    title: 'Poduszka finansowa — 150 zł miesięcznie',
-    category: 'finance',
-    completed: false,
-    createdAt: '2026-12-06T16:45:03.000Z',
-  },
-];
+const LEGACY_SEEDED_GOAL_IDS = new Set([
+  'goal-2027-revenue-300k',
+  'goal-2027-ike-200',
+  'goal-2027-mortgage-avg-5000',
+  'goal-2027-cushion-150',
+]);
 
-const GOALS_2027_SEED_VERSION = '2026-12-06-v1-initial-4';
+const DEFAULT_GOALS_2027_TRACKER: Goals2027Tracker = {
+  ikeCheckedMonths: [],
+  cushionCheckedMonths: [],
+};
 
 const DEFAULT_API_KEY = (import.meta.env.VITE_OPENAI_API_KEY as string) || '';
 
@@ -157,26 +136,34 @@ export function App() {
     }
   });
 
-  // Yearly Goals 2027 state
+  // Extra custom Yearly Goals 2027 state (4 core goals have dedicated live tracker cards)
   const [goals2027, setGoals2027] = useState<YearlyGoal[]>(() => {
     try {
       const saved = localStorage.getItem('taskhub_goals_2027');
-      const seededVer = localStorage.getItem('taskhub_goals_2027_seed_ver');
       const parsed: YearlyGoal[] = saved ? JSON.parse(saved) : [];
-      if (seededVer !== GOALS_2027_SEED_VERSION) {
-        localStorage.setItem('taskhub_goals_2027_seed_ver', GOALS_2027_SEED_VERSION);
-        const existingIds = new Set(parsed.map((g) => g.id));
-        const merged = [
-          ...parsed,
-          ...INITIAL_GOALS_2027.filter((g) => !existingIds.has(g.id)),
-        ];
-        localStorage.setItem('taskhub_goals_2027', JSON.stringify(merged));
-        return merged;
+      const cleaned = parsed.filter((g) => !LEGACY_SEEDED_GOAL_IDS.has(g.id));
+      if (cleaned.length !== parsed.length) {
+        localStorage.setItem('taskhub_goals_2027', JSON.stringify(cleaned));
       }
-      return parsed;
+      return cleaned;
     } catch {
-      return INITIAL_GOALS_2027;
+      return [];
     }
+  });
+
+  // Live monthly checkmark tracker for 2027 fixed goals (IKE 200 zł/mc + Poduszka 150 zł/mc)
+  const [goals2027Tracker, setGoals2027Tracker] = useState<Goals2027Tracker>(() => {
+    try {
+      const saved = localStorage.getItem('taskhub_goals_2027_tracker');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          ikeCheckedMonths: Array.isArray(parsed?.ikeCheckedMonths) ? parsed.ikeCheckedMonths : [],
+          cushionCheckedMonths: Array.isArray(parsed?.cushionCheckedMonths) ? parsed.cushionCheckedMonths : [],
+        };
+      }
+    } catch {}
+    return DEFAULT_GOALS_2027_TRACKER;
   });
 
   // Costs state (from JC Studio)
@@ -582,6 +569,10 @@ export function App() {
   }, [goals2027]);
 
   useEffect(() => {
+    localStorage.setItem('taskhub_goals_2027_tracker', JSON.stringify(goals2027Tracker));
+  }, [goals2027Tracker]);
+
+  useEffect(() => {
     localStorage.setItem('taskhub_costs', JSON.stringify(costs));
   }, [costs]);
 
@@ -615,6 +606,7 @@ export function App() {
           const fixedBillsRow = data.find((r) => r.key === 'fixed_bills');
           const monthlyBillsRow = data.find((r) => r.key === 'monthly_bills');
           const goals2027Row = data.find((r) => r.key === 'goals_2027');
+          const goals2027TrackerRow = data.find((r) => r.key === 'goals_2027_tracker');
 
           if (tasksRow && Array.isArray(tasksRow.data)) {
             const sanitized = sanitizeTasks(tasksRow.data);
@@ -657,16 +649,27 @@ export function App() {
             setMonthlyBills(monthlyBillsRow.data);
             saveStoredMonthlyBills(monthlyBillsRow.data);
           }
-          if (goals2027Row && Array.isArray(goals2027Row.data) && goals2027Row.data.length > 0) {
-            setGoals2027(goals2027Row.data);
-          } else {
-            // Seed initial 2027 goals to cloud if not yet present
-            const seededGoals = goals2027.length > 0 ? goals2027 : INITIAL_GOALS_2027;
-            setGoals2027(seededGoals);
-            await supabase!.from('taskhub_state').upsert({
-              key: 'goals_2027',
-              data: seededGoals,
-              updated_at: new Date().toISOString(),
+          if (goals2027Row && Array.isArray(goals2027Row.data)) {
+            const cleanedRemote = goals2027Row.data.filter(
+              (g: YearlyGoal) => !LEGACY_SEEDED_GOAL_IDS.has(g.id)
+            );
+            setGoals2027(cleanedRemote);
+            if (cleanedRemote.length !== goals2027Row.data.length) {
+              await supabase!.from('taskhub_state').upsert({
+                key: 'goals_2027',
+                data: cleanedRemote,
+                updated_at: new Date().toISOString(),
+              });
+            }
+          }
+          if (goals2027TrackerRow && goals2027TrackerRow.data) {
+            setGoals2027Tracker({
+              ikeCheckedMonths: Array.isArray(goals2027TrackerRow.data.ikeCheckedMonths)
+                ? goals2027TrackerRow.data.ikeCheckedMonths
+                : [],
+              cushionCheckedMonths: Array.isArray(goals2027TrackerRow.data.cushionCheckedMonths)
+                ? goals2027TrackerRow.data.cushionCheckedMonths
+                : [],
             });
           }
           if (authRow && authRow.data && authRow.data.hash && authRow.data.salt) {
@@ -683,6 +686,7 @@ export function App() {
             { key: 'fixed_bills', data: fixedBills },
             { key: 'monthly_bills', data: monthlyBills },
             { key: 'goals_2027', data: goals2027 },
+            { key: 'goals_2027_tracker', data: goals2027Tracker },
           ]);
           setCloudSynced(true);
         }
@@ -726,7 +730,19 @@ export function App() {
             saveStoredMonthlyBills(payload.new.data);
           }
           if (payload.new && payload.new.key === 'goals_2027' && Array.isArray(payload.new.data)) {
-            setGoals2027(payload.new.data);
+            setGoals2027(
+              payload.new.data.filter((g: YearlyGoal) => !LEGACY_SEEDED_GOAL_IDS.has(g.id))
+            );
+          }
+          if (payload.new && payload.new.key === 'goals_2027_tracker' && payload.new.data) {
+            setGoals2027Tracker({
+              ikeCheckedMonths: Array.isArray(payload.new.data.ikeCheckedMonths)
+                ? payload.new.data.ikeCheckedMonths
+                : [],
+              cushionCheckedMonths: Array.isArray(payload.new.data.cushionCheckedMonths)
+                ? payload.new.data.cushionCheckedMonths
+                : [],
+            });
           }
           if (payload.new && payload.new.key === 'auth' && payload.new.data?.hash) {
             setAuthCredentials(payload.new.data);
@@ -786,6 +802,26 @@ export function App() {
       syncGoals2027ToCloud(updatedGoals);
     },
     [syncGoals2027ToCloud]
+  );
+
+  const syncGoals2027TrackerToCloud = useCallback(async (updatedTracker: Goals2027Tracker) => {
+    if (!supabase || isInitialRemoteLoad.current) return;
+    try {
+      await supabase.from('taskhub_state').upsert({
+        key: 'goals_2027_tracker',
+        data: updatedTracker,
+        updated_at: new Date().toISOString(),
+      });
+      setCloudSynced(true);
+    } catch {}
+  }, []);
+
+  const handleUpdateGoals2027Tracker = useCallback(
+    (updatedTracker: Goals2027Tracker) => {
+      setGoals2027Tracker(updatedTracker);
+      syncGoals2027TrackerToCloud(updatedTracker);
+    },
+    [syncGoals2027TrackerToCloud]
   );
   const syncTasksToCloud = useCallback(async (updatedTasks: Task[]) => {
     if (!supabase || isInitialRemoteLoad.current) return;
@@ -1890,6 +1926,10 @@ export function App() {
               onDeleteFixedBill={handleDeleteFixedBill}
               goals2027={goals2027}
               onUpdateGoals2027={handleUpdateGoals2027}
+              goals2027Tracker={goals2027Tracker}
+              onUpdateGoals2027Tracker={handleUpdateGoals2027Tracker}
+              mortgagePayments={mortgagePayments}
+              mortgageRegularInstallment={mortgageConfig.regularInstallment}
             />
           ) : currentView === 'reminders' ? (
             <RemindersScheduleView
