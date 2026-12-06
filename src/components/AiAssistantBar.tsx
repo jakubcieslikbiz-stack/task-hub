@@ -36,6 +36,27 @@ interface AiAssistantBarProps {
   }) => void;
   onAddTodo: (text: string) => void;
   onAddCost: (cost: { name: string; cost: number; type: 'business' | 'private' }) => void;
+  onPayBill?: (bill: {
+    billId?: string;
+    name?: string;
+    cost?: number;
+    paid?: boolean;
+    monthKey?: string;
+  }) => { ok: boolean; label: string; amount: number; monthKey: string };
+  onAddMortgageOverpayment?: (data: {
+    amount: number;
+    date?: string;
+  }) => { ok: boolean; amount: number; billingMonth: string };
+  onLogGoal2027?: (data: {
+    goalType: 'ike' | 'cushion';
+    units?: number;
+    price?: number;
+    monthKey?: string;
+  }) => { ok: boolean; label: string; detail: string };
+  onUpdateTaskStatus?: (data: {
+    taskName: string;
+    targetStatus: 'paid' | 'done' | 'in_progress' | 'waiting_for_feedback';
+  }) => { ok: boolean; matchedTitle?: string };
   onAddNoteToTask: (taskName: string, text: string) => boolean;
   onGetFinancialSummary: () => { income: number; paid: number; expenses: number; net: number };
 }
@@ -45,6 +66,10 @@ export const AiAssistantBar: React.FC<AiAssistantBarProps> = ({
   onAddTask,
   onAddTodo,
   onAddCost,
+  onPayBill,
+  onAddMortgageOverpayment,
+  onLogGoal2027,
+  onUpdateTaskStatus,
   onAddNoteToTask,
   onGetFinancialSummary,
 }) => {
@@ -239,17 +264,98 @@ export const AiAssistantBar: React.FC<AiAssistantBarProps> = ({
           break;
         }
 
-        case 'add_cost': {
-          if (result.name && result.cost !== undefined) {
-            onAddCost({
+        case 'pay_bill': {
+          if (onPayBill) {
+            const res = onPayBill({
+              billId: result.billId,
               name: result.name,
-              cost: result.cost,
-              type: result.type || 'business',
+              cost: typeof result.cost === 'number' ? result.cost : undefined,
+              paid: result.paid !== false,
+              monthKey: result.monthKey,
             });
-            const typePl = result.type === 'business' ? 'firmowy' : 'prywatny';
-            const reply = `Dodałam koszt ${typePl}: "${result.name}" (${result.cost} zł).`;
+            const amtStr = res.amount > 0 ? ` — ${res.amount.toLocaleString('pl-PL')} zł` : '';
+            const reply = `Zapisano opłatę: ${res.label}${amtStr} (opłacone).`;
             speakText(reply, voiceEnabled);
             setStatusMessage({ text: `✓ ${reply}` });
+          }
+          break;
+        }
+
+        case 'add_mortgage_overpayment': {
+          if (onAddMortgageOverpayment && typeof result.cost === 'number' && result.cost > 0) {
+            const res = onAddMortgageOverpayment({
+              amount: result.cost,
+              date: result.date,
+            });
+            if (res.ok) {
+              const reply = `Zaksięgowano nadpłatę kredytu: ${res.amount.toLocaleString('pl-PL')} zł (miesiąc ${res.billingMonth}).`;
+              speakText(reply, voiceEnabled);
+              setStatusMessage({ text: `✓ ${reply}` });
+            }
+          }
+          break;
+        }
+
+        case 'log_goal_2027': {
+          if (onLogGoal2027 && result.goalType) {
+            const res = onLogGoal2027({
+              goalType: result.goalType,
+              units: typeof result.units === 'number' ? result.units : undefined,
+              price: typeof result.price === 'number' ? result.price : undefined,
+              monthKey: result.monthKey,
+            });
+            if (res.ok) {
+              const reply = `Cel 2027 — ${res.label}: ${res.detail}.`;
+              speakText(reply, voiceEnabled);
+              setStatusMessage({ text: `✓ ${reply}` });
+            }
+          }
+          break;
+        }
+
+        case 'update_task_status': {
+          if (onUpdateTaskStatus && result.taskName && result.targetStatus) {
+            const res = onUpdateTaskStatus({
+              taskName: result.taskName,
+              targetStatus: result.targetStatus,
+            });
+            if (res.ok && res.matchedTitle) {
+              const statusPl: Record<string, string> = {
+                paid: 'opłacone',
+                done: 'gotowe',
+                in_progress: 'w toku',
+                waiting_for_feedback: 'czeka na uwagi',
+              };
+              const reply = `Oznaczono "${res.matchedTitle}" jako ${statusPl[result.targetStatus] || result.targetStatus}.`;
+              speakText(reply, voiceEnabled);
+              setStatusMessage({ text: `✓ ${reply}` });
+            } else {
+              const reply = `Nie znaleziono zlecenia pasującego do "${result.taskName}".`;
+              speakText(reply, voiceEnabled);
+              setStatusMessage({ text: reply, isError: true });
+            }
+          }
+          break;
+        }
+
+        case 'add_cost': {
+          if (result.name && result.cost !== undefined) {
+            if (onPayBill) {
+              const res = onPayBill({ name: result.name, cost: result.cost, paid: true });
+              const reply = `Zapisano koszt: ${res.label} — ${res.amount.toLocaleString('pl-PL')} zł.`;
+              speakText(reply, voiceEnabled);
+              setStatusMessage({ text: `✓ ${reply}` });
+            } else {
+              onAddCost({
+                name: result.name,
+                cost: result.cost,
+                type: result.type || 'business',
+              });
+              const typePl = result.type === 'business' ? 'firmowy' : 'prywatny';
+              const reply = `Dodałam koszt ${typePl}: "${result.name}" (${result.cost} zł).`;
+              speakText(reply, voiceEnabled);
+              setStatusMessage({ text: `✓ ${reply}` });
+            }
           }
           break;
         }

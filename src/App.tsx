@@ -53,6 +53,7 @@ import {
 import {
   getStoredMortgageConfig,
   getStoredMortgagePayments,
+  getOverpaymentBillingMonth,
 } from './lib/mortgage';
 import {
   syncMonthlyBillToMortgagePayment,
@@ -1059,13 +1060,259 @@ export function App() {
     triggerAiTaskAddedEffect();
   };
 
-  const handleAiAddCost = (costData: { name: string; cost: number; type: 'business' | 'private' }) => {
-    const updated = {
-      ...costs,
-      zus: costData.type === 'business' ? costs.zus + costData.cost : costs.zus,
+  const handleAiPayBill = (billData: {
+    billId?: string;
+    name?: string;
+    cost?: number;
+    paid?: boolean;
+    monthKey?: string;
+  }): { ok: boolean; label: string; amount: number; monthKey: string } => {
+    const now = new Date();
+    const targetMonthKey =
+      billData.monthKey && /^\d{4}-\d{2}$/.test(billData.monthKey)
+        ? billData.monthKey
+        : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+    const rawName = (billData.name || '').trim();
+    const norm = (s: string) =>
+      s
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+    const nName = norm(rawName);
+
+    let matchedBill =
+      (billData.billId && billData.billId !== 'custom'
+        ? fixedBills.find((b) => b.id === billData.billId)
+        : undefined) ||
+      fixedBills.find((b) => nName && norm(b.title).includes(nName));
+
+    if (!matchedBill && nName) {
+      if (/prad|energi|tauron|pge|enea|elektry/.test(nName)) {
+        matchedBill = fixedBills.find((b) => b.id === 'electricity');
+      } else if (/czynsz|mieszk|wspolnot/.test(nName)) {
+        matchedBill = fixedBills.find((b) => b.id === 'rent');
+      } else if (/ksiegow|biuro rach|faktur.*ksieg/.test(nName)) {
+        matchedBill = fixedBills.find((b) => b.id === 'accounting');
+      } else if (/podat|zus|pit|vat|skarbow|urzad/.test(nName)) {
+        matchedBill = fixedBills.find((b) => b.id === 'taxes_zus');
+      } else if (/nadplat|dyspozycj/.test(nName)) {
+        matchedBill = fixedBills.find((b) => b.id === 'mortgage_overpayment');
+      } else if (/rata.*kredyt|kredyt.*rat/.test(nName)) {
+        matchedBill = fixedBills.find((b) => b.id === 'mortgage_installment');
+      }
+    }
+
+    const isPaid = billData.paid !== false;
+
+    if (matchedBill) {
+      const existingEntry = monthlyBills[targetMonthKey]?.[matchedBill.id];
+      const finalAmount =
+        typeof billData.cost === 'number' && !isNaN(billData.cost) && billData.cost > 0
+          ? Math.round(billData.cost * 100) / 100
+          : existingEntry?.amount && existingEntry.amount > 0
+          ? existingEntry.amount
+          : matchedBill.defaultAmount || 0;
+
+      handleUpdateMonthlyBill(targetMonthKey, matchedBill.id, {
+        amount: finalAmount,
+        paid: isPaid,
+        paidAt: isPaid ? new Date().toISOString() : undefined,
+      });
+
+      const displayLabel = matchedBill.id === 'mortgage_overpayment' ? 'Dyspozycja' : matchedBill.title;
+      return { ok: true, label: displayLabel, amount: finalAmount, monthKey: targetMonthKey };
+    }
+
+    // Nieznany rachunek/wydatek -> zapisz jako jednorazowy koszt w tym miesiącu (widoczny w Finansach)
+    const fallbackLabel = rawName || 'Wydatek';
+    const finalAmount =
+      typeof billData.cost === 'number' && !isNaN(billData.cost) && billData.cost > 0
+        ? Math.round(billData.cost * 100) / 100
+        : 0;
+    const customId = `ai_cost_${norm(fallbackLabel).replace(/[^a-z0-9]+/g, '_').slice(0, 24)}_${Date.now()}`;
+    const newBill: FixedBillItem = {
+      id: customId,
+      title: fallbackLabel,
+      dueDayDescription: `Dodane przez AI (${targetMonthKey})`,
+      reminderDayDescription: 'Koszt jednorazowy / dodany głosowo',
+      dueDay: now.getDate(),
+      reminderDay: now.getDate(),
+      category: 'other',
+      iconName: 'Receipt',
     };
-    setCosts(updated);
-    syncCostsToCloud(updated);
+    handleAddFixedBill(newBill);
+    handleUpdateMonthlyBill(targetMonthKey, customId, {
+      amount: finalAmount,
+      paid: isPaid,
+      paidAt: isPaid ? new Date().toISOString() : undefined,
+    });
+    return { ok: true, label: fallbackLabel, amount: finalAmount, monthKey: targetMonthKey };
+  };
+
+  const handleAiAddCost = (costData: { name: string; cost: number; type: 'business' | 'private' }) => {
+    handleAiPayBill({
+      name: costData.name,
+      cost: costData.cost,
+      paid: true,
+    });
+  };
+
+  const handleAiAddMortgageOverpayment = (data: {
+    amount: number;
+    date?: string;
+  }): { ok: boolean; amount: number; billingMonth: string } => {
+    const amount = Math.round((Number(data.amount) || 0) * 100) / 100;
+    if (amount <= 0) return { ok: false, amount: 0, billingMonth: '' };
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    const effectiveDate = data.date && /^\d{4}-\d{2}-\d{2}$/.test(data.date) ? data.date : todayStr;
+    const billingMonth = getOverpaymentBillingMonth(effectiveDate);
+
+    // handleUpdateMonthlyBill automatycznie synchronizuje Kredyt Hipoteczny (payments + capital) i Supabase!
+    handleUpdateMonthlyBill(billingMonth, MORTGAGE_OVERPAYMENT_BILL_ID, {
+      amount,
+      paid: true,
+      paidAt: new Date().toISOString(),
+    });
+
+    confetti({
+      particleCount: 55,
+      spread: 65,
+      origin: { y: 0.78 },
+      colors: ['#f5ede4', '#d99b5a', '#7ec29a', '#b49be2'],
+    });
+
+    return { ok: true, amount, billingMonth };
+  };
+
+  const handleAiLogGoal2027 = (data: {
+    goalType: 'ike' | 'cushion';
+    units?: number;
+    price?: number;
+    monthKey?: string;
+  }): { ok: boolean; label: string; detail: string } => {
+    const now = new Date();
+    const targetYm =
+      data.monthKey && /^\d{4}-\d{2}$/.test(data.monthKey)
+        ? data.monthKey
+        : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+    confetti({
+      particleCount: 50,
+      spread: 60,
+      origin: { y: 0.78 },
+      colors: ['#f5ede4', '#d99b5a', '#7ec29a', '#fbbf24'],
+    });
+
+    if (data.goalType === 'ike') {
+      const addUnits = typeof data.units === 'number' && data.units > 0 ? data.units : 1;
+      const unitPrice =
+        typeof data.price === 'number' && data.price > 0
+          ? data.price
+          : goals2027Tracker.ikeLastPrice || 311.6;
+      const currentUnits = goals2027Tracker.ikeUnits ?? 2;
+      const currentCost = goals2027Tracker.ikeInvestedCost ?? 590;
+      const checkedMonths = goals2027Tracker.ikeCheckedMonths || [];
+      const updatedMonths = checkedMonths.includes(targetYm)
+        ? checkedMonths
+        : [...checkedMonths, targetYm].sort();
+      const monthPrices = { ...(goals2027Tracker.ikeMonthPrices || {}) };
+      if (!monthPrices[targetYm]) {
+        monthPrices[targetYm] = unitPrice;
+      }
+
+      const nextUnits = Math.round((currentUnits + addUnits) * 10000) / 10000;
+      const nextCost = Math.round((currentCost + addUnits * unitPrice) * 100) / 100;
+
+      handleUpdateGoals2027Tracker({
+        ...goals2027Tracker,
+        ikeCheckedMonths: updatedMonths,
+        ikeUnits: nextUnits,
+        ikeInvestedCost: nextCost,
+        ikeLastPrice: unitPrice,
+        ikeMonthPrices: monthPrices,
+      });
+
+      return {
+        ok: true,
+        label: 'IKE (S&P 500)',
+        detail: `+${addUnits} szt. po ${unitPrice.toFixed(2)} zł (razem ${nextUnits} szt.)`,
+      };
+    }
+
+    const checkedCushion = goals2027Tracker.cushionCheckedMonths || [];
+    const updatedCushion = checkedCushion.includes(targetYm)
+      ? checkedCushion
+      : [...checkedCushion, targetYm].sort();
+
+    handleUpdateGoals2027Tracker({
+      ...goals2027Tracker,
+      cushionCheckedMonths: updatedCushion,
+    });
+
+    return {
+      ok: true,
+      label: 'Poduszka finansowa',
+      detail: `odhaczono ${targetYm} (razem ${(updatedCushion.length * 150).toLocaleString('pl-PL')} zł)`,
+    };
+  };
+
+  const handleAiUpdateTaskStatus = (data: {
+    taskName: string;
+    targetStatus: 'paid' | 'done' | 'in_progress' | 'waiting_for_feedback';
+  }): { ok: boolean; matchedTitle?: string } => {
+    const norm = (s: string) =>
+      s
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/k/g, 'c'); // np. "Luka" (z mowy) dopasuje się do "Luca"
+
+    const q = norm(data.taskName || '').trim();
+    if (!q) return { ok: false };
+
+    // Prefer non-personal active orders first
+    const orderedCandidates = [
+      ...tasks.filter((t) => t.category !== 'personal' && t.status !== 'done'),
+      ...tasks.filter((t) => t.category !== 'personal' && t.status === 'done'),
+      ...tasks.filter((t) => t.category === 'personal'),
+    ];
+
+    const match = orderedCandidates.find((t) => {
+      const nt = norm(t.title);
+      return nt.includes(q) || q.includes(nt);
+    });
+
+    if (!match) return { ok: false };
+
+    if (data.targetStatus === 'paid') {
+      if (!match.isPaid && match.status !== 'paid') {
+        handleTogglePaid(match.id);
+      }
+      confetti({
+        particleCount: 55,
+        spread: 65,
+        origin: { y: 0.78 },
+        colors: ['#f5ede4', '#d99b5a', '#7ec29a'],
+      });
+    } else if (data.targetStatus === 'done') {
+      handleUpdateStatus(match.id, 'done');
+      confetti({
+        particleCount: 45,
+        spread: 55,
+        origin: { y: 0.78 },
+        colors: ['#f5ede4', '#7ec29a', '#d99b5a'],
+      });
+    } else if (data.targetStatus === 'in_progress') {
+      handleUpdateStatus(match.id, 'in_progress');
+    } else if (data.targetStatus === 'waiting_for_feedback') {
+      if (!match.isWaitingForFeedback) {
+        handleToggleWaitingForFeedback(match.id);
+      }
+    }
+
+    return { ok: true, matchedTitle: match.title };
   };
 
   const handleAiAddNoteToTask = (taskName: string, text: string): boolean => {
@@ -1771,6 +2018,10 @@ export function App() {
             onAddTask={handleAiAddTask}
             onAddTodo={handleAiAddTodo}
             onAddCost={handleAiAddCost}
+            onPayBill={handleAiPayBill}
+            onAddMortgageOverpayment={handleAiAddMortgageOverpayment}
+            onLogGoal2027={handleAiLogGoal2027}
+            onUpdateTaskStatus={handleAiUpdateTaskStatus}
             onAddNoteToTask={handleAiAddNoteToTask}
             onGetFinancialSummary={handleGetFinancialSummary}
           />
@@ -2060,6 +2311,10 @@ export function App() {
         onAddTask={handleAiAddTask}
         onAddTodo={handleAiAddTodo}
         onAddCost={handleAiAddCost}
+        onPayBill={handleAiPayBill}
+        onAddMortgageOverpayment={handleAiAddMortgageOverpayment}
+        onLogGoal2027={handleAiLogGoal2027}
+        onUpdateTaskStatus={handleAiUpdateTaskStatus}
         onAddNoteToTask={handleAiAddNoteToTask}
       />
 

@@ -1,7 +1,27 @@
 import type { Priority, Status } from '../types';
 
+export type AiBillId =
+  | 'rent'
+  | 'electricity'
+  | 'accounting'
+  | 'mortgage_installment'
+  | 'mortgage_overpayment'
+  | 'taxes_zus'
+  | 'custom';
+
 export interface AiCommandResult {
-  action: 'add_task' | 'todo' | 'add_cost' | 'add_note' | 'summary' | 'end_month' | 'unknown';
+  action:
+    | 'add_task'
+    | 'todo'
+    | 'add_cost'
+    | 'pay_bill'
+    | 'add_mortgage_overpayment'
+    | 'log_goal_2027'
+    | 'update_task_status'
+    | 'add_note'
+    | 'summary'
+    | 'end_month'
+    | 'unknown';
   name?: string;
   category?: 'work' | 'personal';
   startDate?: string;
@@ -11,6 +31,13 @@ export interface AiCommandResult {
   price?: number;
   type?: 'business' | 'private';
   cost?: number;
+  billId?: AiBillId;
+  paid?: boolean;
+  monthKey?: string; // YYYY-MM
+  date?: string; // YYYY-MM-DD
+  goalType?: 'ike' | 'cushion';
+  units?: number;
+  targetStatus?: 'paid' | 'done' | 'in_progress' | 'waiting_for_feedback';
   taskName?: string;
   text?: string;
   remindByEmail?: boolean;
@@ -49,39 +76,64 @@ export async function executeAiCommand(
   apiKey: string
 ): Promise<AiCommandResult> {
   const todayStr = new Date().toISOString().split('T')[0];
+  const currentYm = todayStr.slice(0, 7);
   const dayName = new Date().toLocaleDateString('pl-PL', { weekday: 'long' });
 
-  const systemPrompt = `Jesteś inteligentnym asystentem w aplikacji do zarządzania zadaniami, projektami i czasem JC Studio.
-Dzisiejsza data: ${todayStr} (${dayName}).
-Twoim zadaniem jest zamienienie komendy użytkownika w języku polskim na format JSON.
-Nie dodawaj żadnego tekstu przed ani po JSON-ie. Odpowiedz TYLKO i wyłącznie obiektem JSON.
+  const systemPrompt = `Jesteś inteligentnym asystentem w aplikacji do zarządzania zadaniami, finansami i celami JC Studio.
+Dzisiejsza data: ${todayStr} (${dayName}), bieżący miesiąc: ${currentYm}.
+Zamień polecenie użytkownika po polsku na TYLKO I WYŁĄCZNIE poprawny obiekt JSON (bez tekstu przed ani po).
 
-Dozwolone akcje (action) i struktury:
-1. Dodanie nowego zadania / projektu / spotkania / sprawy codziennej:
-   Obsługuj zarówno zlecenia graficzne/3D/architektoniczne, jak i wszelkie codzienne sprawy osobiste (np. fryzjer, lekarz, dentysta, zakupy, spotkanie, trening, przegląd auta, serwis).
-   - Jeśli to zlecenie komercyjne/3D/architektoniczne -> "category": "work".
-   - Jeśli to sprawa codzienna/prywatna (np. fryzjer, lekarz, zakupy) -> "category": "personal".
-   - Jeśli podano termin relatywny (np. "za tydzień", "jutro", "w piątek", "za 3 dni"), precyzyjnie oblicz datę YYYY-MM-DD bazując na dzisiejszej dacie ${todayStr}.
-   - Jeśli podano godzinę (np. "o 14:00", "na 11:30"), wyłuskaj "dueTime": "HH:MM".
-   - Jeśli użytkownik wspomina o jakimkolwiek przypomnieniu (np. "przypomnij", "przypomnij mi godzinę przed", "powiadom mnie", "godzinę przed", "przypomnij mailem"), ZAWSZE ustaw "remindByEmail": true oraz wyłuskaj "reminderTime": np. "godzinę przed", "30 minut przed", "1h przed" lub inną podaną wartość.
-   - Jeśli podano kwotę w zł -> "price": liczba.
-   - Jeśli zadanie jest "do decyzji", "oczekujące na decyzję" lub "klient się zastanawia" -> "status": "todo", w przeciwnym razie domyślnie "in_progress".
+Dozwolone akcje (action):
+1. Opłacenie / zapisanie rachunku lub kosztu w Moich Sprawach i Finansach (np. "zapłaciłem 250 zł za prąd", "czynsz zapłacony", "podatki i ZUS 1850 zł", "księgowość opłacona", "zapłaciłem 120 zł za internet"):
+   Dopasuj billId:
+   - "electricity" (prąd, energia, Tauron)
+   - "rent" (czynsz, mieszkanie)
+   - "accounting" (księgowość, biuro rachunkowe)
+   - "taxes_zus" (podatki, ZUS, PIT, VAT, skarbówka)
+   - "mortgage_installment" (rata kredytu)
+   - "mortgage_overpayment" (dyspozycja nadpłaty kredytu)
+   - "custom" (każdy inny koszt/rachunek np. internet, telefon, oprogramowanie)
+   Jeśli podano inny miesiąc (np. "za listopad"), ustaw "monthKey": "YYYY-MM", w przeciwnym razie "${currentYm}".
+   Format:
+   {"action": "pay_bill", "billId": "electricity"|"rent"|"accounting"|"taxes_zus"|"mortgage_installment"|"mortgage_overpayment"|"custom", "name": "krótka nazwa", "cost": liczba_lub_null, "paid": true, "monthKey": "YYYY-MM"}
+
+2. Nadpłata kredytu hipotecznego (np. "nadpłaciłem kredyt 4500 zł", "wpłaciłem 5000 na nadpłatę kredytu"):
+   Format:
+   {"action": "add_mortgage_overpayment", "cost": liczba, "date": "YYYY-MM-DD"}
+
+3. Odhaczenie celu na 2027 — IKE (S&P 500) lub Poduszka finansowa (np. "kupiłem 1 sztukę IKE", "kupiłem IKE za 312 zł", "odłożyłem 150 zł na poduszkę", "poduszka finansowa zrobiona"):
+   - Dla IKE / S&P 500 -> "goalType": "ike", opcjonalnie "units" (domyślnie 1) i "price" (jeśli podano cenę za 1 szt.).
+   - Dla poduszki finansowej -> "goalType": "cushion".
+   Format:
+   {"action": "log_goal_2027", "goalType": "ike"|"cushion", "units": 1, "price": liczba_lub_null, "monthKey": "${currentYm}"}
+
+4. Zmiana statusu istniejącego zlecenia (np. "Luca opłacone", "oznacz VAH jako gotowe", "Piotr czeka na uwagi", "przywróć Luca w toku"):
+   - "paid" (opłacone, zapłacone, przyszła kasa)
+   - "done" (gotowe, skończone, oddane)
+   - "waiting_for_feedback" (czeka na uwagi, wysłałem do uwag)
+   - "in_progress" (w toku)
+   Format:
+   {"action": "update_task_status", "taskName": "nazwa zlecenia", "targetStatus": "paid"|"done"|"in_progress"|"waiting_for_feedback"}
+
+5. Dodanie nowego zadania / zlecenia / sprawy osobistej (np. "nowe zlecenie salon za 2000 zł na piątek", "fryzjer jutro o 15 przypomnij godzinę przed"):
+   - Zlecenie komercyjne/3D/www -> "category": "work"; sprawa osobista (fryzjer, lekarz, zakupy) -> "category": "personal".
+   - Oblicz dokładną datę YYYY-MM-DD na podstawie ${todayStr}; godzinę wpisz w "dueTime": "HH:MM".
+   - Gdy wspomniano o przypomnieniu/mailu -> "remindByEmail": true oraz "reminderTime".
+   - Gdy podano kwotę -> "price": liczba.
+   - Gdy "do decyzji" / "zastanawia się" -> "status": "todo", inaczej "in_progress".
    Format:
    {"action": "add_task", "name": "nazwa", "category": "work"|"personal", "status": "in_progress"|"todo", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "dueTime": "HH:MM", "reminderTime": "opis", "price": liczba, "remindByEmail": true/false}
 
-2. Dodanie do To-Do / Szybkich Notatek (np. "dodaj do to do kupić mleko", "muszę zadzwonić do klienta"):
-   {"action": "todo", "text": "treść zadania"}
+6. Dodanie do szybkiej listy To-Do (np. "dodaj do to do kupić mleko"):
+   {"action": "todo", "text": "treść"}
 
-3. Dodanie kosztu (business = firmowy/biuro/ZUS/podatki/licencje, private = prywatny/dom):
-   {"action": "add_cost", "type": "business" lub "private", "name": "nazwa kosztu", "cost": liczba}
-
-4. Dodanie uwagi do istniejącego projektu (np. "dodaj uwagę do projektu X treść Y"):
+7. Dodanie uwagi do projektu (np. "dodaj uwagę do projektu Luca zmiana koloru sofy"):
    {"action": "add_note", "taskName": "nazwa projektu", "text": "treść uwagi"}
 
-5. Bilans finansowy / podsumowanie:
+8. Bilans finansowy / podsumowanie:
    {"action": "summary"}
 
-6. Zamknięcie miesiąca (raport):
+9. Zamknięcie miesiąca (raport):
    {"action": "end_month"}`;
 
   const response = await fetch('https://api.openai.com/v1/chat/completions', {
