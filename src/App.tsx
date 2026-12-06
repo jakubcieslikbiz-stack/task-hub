@@ -80,6 +80,39 @@ import { checkAndAutoSendMonthlyBackup, sendBackupEmail } from './lib/backupServ
 import { sortTasksByClosestDeadline } from './utils/taskSort';
 import { CloseMonthModal } from './components/CloseMonthModal';
 
+const INITIAL_GOALS_2027: YearlyGoal[] = [
+  {
+    id: 'goal-2027-revenue-300k',
+    title: 'Roczny przychód 300 000 zł',
+    category: 'business',
+    completed: false,
+    createdAt: '2026-12-06T16:45:00.000Z',
+  },
+  {
+    id: 'goal-2027-ike-200',
+    title: 'IKE — 200 zł miesięcznie',
+    category: 'finance',
+    completed: false,
+    createdAt: '2026-12-06T16:45:01.000Z',
+  },
+  {
+    id: 'goal-2027-mortgage-avg-5000',
+    title: 'Średnia nadpłat na koniec 2027: 5 000 zł/mc',
+    category: 'finance',
+    completed: false,
+    createdAt: '2026-12-06T16:45:02.000Z',
+  },
+  {
+    id: 'goal-2027-cushion-150',
+    title: 'Poduszka finansowa — 150 zł miesięcznie',
+    category: 'finance',
+    completed: false,
+    createdAt: '2026-12-06T16:45:03.000Z',
+  },
+];
+
+const GOALS_2027_SEED_VERSION = '2026-12-06-v1-initial-4';
+
 const DEFAULT_API_KEY = (import.meta.env.VITE_OPENAI_API_KEY as string) || '';
 
 const cleanAiNotes = (notes?: string): string | undefined => {
@@ -128,9 +161,21 @@ export function App() {
   const [goals2027, setGoals2027] = useState<YearlyGoal[]>(() => {
     try {
       const saved = localStorage.getItem('taskhub_goals_2027');
-      return saved ? JSON.parse(saved) : [];
+      const seededVer = localStorage.getItem('taskhub_goals_2027_seed_ver');
+      const parsed: YearlyGoal[] = saved ? JSON.parse(saved) : [];
+      if (seededVer !== GOALS_2027_SEED_VERSION) {
+        localStorage.setItem('taskhub_goals_2027_seed_ver', GOALS_2027_SEED_VERSION);
+        const existingIds = new Set(parsed.map((g) => g.id));
+        const merged = [
+          ...parsed,
+          ...INITIAL_GOALS_2027.filter((g) => !existingIds.has(g.id)),
+        ];
+        localStorage.setItem('taskhub_goals_2027', JSON.stringify(merged));
+        return merged;
+      }
+      return parsed;
     } catch {
-      return [];
+      return INITIAL_GOALS_2027;
     }
   });
 
@@ -612,8 +657,17 @@ export function App() {
             setMonthlyBills(monthlyBillsRow.data);
             saveStoredMonthlyBills(monthlyBillsRow.data);
           }
-          if (goals2027Row && Array.isArray(goals2027Row.data)) {
+          if (goals2027Row && Array.isArray(goals2027Row.data) && goals2027Row.data.length > 0) {
             setGoals2027(goals2027Row.data);
+          } else {
+            // Seed initial 2027 goals to cloud if not yet present
+            const seededGoals = goals2027.length > 0 ? goals2027 : INITIAL_GOALS_2027;
+            setGoals2027(seededGoals);
+            await supabase!.from('taskhub_state').upsert({
+              key: 'goals_2027',
+              data: seededGoals,
+              updated_at: new Date().toISOString(),
+            });
           }
           if (authRow && authRow.data && authRow.data.hash && authRow.data.salt) {
             setAuthCredentials(authRow.data);
