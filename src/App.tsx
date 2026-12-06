@@ -113,6 +113,8 @@ const normalizeGoals2027Tracker = (raw: any): Goals2027Tracker => ({
       ? raw.ikeLastPrice
       : DEFAULT_GOALS_2027_TRACKER.ikeLastPrice,
   ikeLastUpdatedAt: typeof raw?.ikeLastUpdatedAt === 'string' ? raw.ikeLastUpdatedAt : undefined,
+  ikeMonthPrices:
+    raw?.ikeMonthPrices && typeof raw.ikeMonthPrices === 'object' ? raw.ikeMonthPrices : {},
 });
 
 const DEFAULT_API_KEY = (import.meta.env.VITE_OPENAI_API_KEY as string) || '';

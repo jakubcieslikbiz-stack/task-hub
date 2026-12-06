@@ -384,8 +384,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
     };
   }, [mortgagePayments, mortgageRegularInstallment]);
 
-  // 3 & 4. IKE (200 zł/mc + live ETFSP500.WA z GPW) & Poduszka finansowa (150 zł/mc)
-  const IKE_MONTHLY = 200;
+  // 3 & 4. IKE (1 szt. ETFSP500/mc z bieżącym kursem GPW) & Poduszka finansowa (150 zł/mc)
   const CUSHION_MONTHLY = 150;
   const ikeChecked = goals2027Tracker.ikeCheckedMonths || [];
   const cushionChecked = goals2027Tracker.cushionCheckedMonths || [];
@@ -504,9 +503,10 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
   const isIkeCurrentMonthChecked = ikeChecked.includes(activeCheckMonthKey);
   const isCushionCurrentMonthChecked = cushionChecked.includes(activeCheckMonthKey);
 
-  const ikeTotalSaved = ikeChecked.length * IKE_MONTHLY;
-  const ikeYearlyTarget = IKE_MONTHLY * 12; // 2 400 zł
-  const ikeProgressPercent = Math.min(100, Math.round((ikeTotalSaved / ikeYearlyTarget) * 100));
+  const IKE_YEARLY_UNITS_TARGET = 12; // 1 szt. ETFSP500 miesięcznie
+  const ikeProgressPercent = Math.min(100, Math.round((ikeChecked.length / IKE_YEARLY_UNITS_TARGET) * 100));
+  const ikeCheckedApproxPln = Math.round(ikeChecked.length * etfLivePrice);
+  const ikeYearlyApproxPln = Math.round(IKE_YEARLY_UNITS_TARGET * etfLivePrice);
 
   const cushionTotalSaved = cushionChecked.length * CUSHION_MONTHLY;
   const cushionYearlyTarget = CUSHION_MONTHLY * 12; // 1 800 zł
@@ -527,10 +527,37 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
       });
     }
 
+    if (kind === 'ike') {
+      const monthPrices = { ...(goals2027Tracker.ikeMonthPrices || {}) };
+      if (!exists) {
+        // Odhaczenie miesiąca = zakup 1 pełnej jednostki ETFSP500 po aktualnym kursie GPW
+        monthPrices[ymKey] = etfLivePrice;
+        onUpdateGoals2027Tracker({
+          ...goals2027Tracker,
+          ikeCheckedMonths: updatedList,
+          ikeUnits: Math.round((ikeUnits + 1) * 10000) / 10000,
+          ikeInvestedCost: Math.round((ikeInvestedCost + etfLivePrice) * 100) / 100,
+          ikeLastPrice: etfLivePrice,
+          ikeMonthPrices: monthPrices,
+        });
+      } else {
+        // Odznaczenie miesiąca = cofnięcie tej 1 jednostki po jej zapamiętanym kursie
+        const recordedPrice = monthPrices[ymKey] ?? etfLivePrice;
+        delete monthPrices[ymKey];
+        onUpdateGoals2027Tracker({
+          ...goals2027Tracker,
+          ikeCheckedMonths: updatedList,
+          ikeUnits: Math.max(0, Math.round((ikeUnits - 1) * 10000) / 10000),
+          ikeInvestedCost: Math.max(0, Math.round((ikeInvestedCost - recordedPrice) * 100) / 100),
+          ikeMonthPrices: monthPrices,
+        });
+      }
+      return;
+    }
+
     onUpdateGoals2027Tracker({
       ...goals2027Tracker,
-      ikeCheckedMonths: kind === 'ike' ? updatedList : ikeChecked,
-      cushionCheckedMonths: kind === 'cushion' ? updatedList : cushionChecked,
+      cushionCheckedMonths: updatedList,
     });
   };
 
@@ -1773,11 +1800,13 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                 </div>
                 <div className="min-w-0">
                   <h3 className="text-sm sm:text-base font-medium text-[#f5ede4] truncate">IKE (S&amp;P 500)</h3>
-                  <span className="text-[11px] font-mono text-[#9e8f82]">200 zł / mies.</span>
+                  <span className="text-[11px] font-mono text-[#9e8f82]">
+                    1 szt. / mies. (~{etfLivePrice.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł)
+                  </span>
                 </div>
               </div>
 
-              {/* Comiesięczny ptaszek (resetuje się automatycznie kolejnego miesiąca) */}
+              {/* Comiesięczny ptaszek (dodaje +1 szt. ETFSP500 po bieżącym kursie, resetuje się co miesiąc) */}
               <button
                 type="button"
                 onClick={() => handleToggleMonthlyGoalMonth('ike', activeCheckMonthKey)}
@@ -1788,8 +1817,8 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                 }`}
                 title={
                   isIkeCurrentMonthChecked
-                    ? `Wpłacone za ${activeCheckMonthLabel} — kliknij, aby cofnąć`
-                    : `Odhacz wpłatę IKE (200 zł) za ${activeCheckMonthLabel}`
+                    ? `Kupiono 1 szt. za ${activeCheckMonthLabel} — kliknij, aby cofnąć`
+                    : `Odhacz zakup 1 szt. ETFSP500 (~${etfLivePrice.toFixed(2)} zł) za ${activeCheckMonthLabel}`
                 }
               >
                 <Check className={`w-4 h-4 ${isIkeCurrentMonthChecked ? 'stroke-[3]' : 'text-[#9e8f82]'}`} />
@@ -1994,17 +2023,16 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
               )}
             </div>
 
-            {/* Kumulacyjny licznik wpłat 2027 (200 zł/mc) */}
+            {/* Kumulacyjny licznik 2027 (1 szt. ETFSP500 / mies.) */}
             <div className="space-y-1.5">
               <div className="flex items-baseline justify-between gap-2 font-mono">
                 <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-                  <span className="text-sm font-semibold text-[#7ec29a] privacy-mask">
-                    Wpłaty 2027: {ikeTotalSaved.toLocaleString('pl-PL')} zł
+                  <span className="text-sm font-semibold text-[#7ec29a]">
+                    Cel 2027: {ikeChecked.length}/{IKE_YEARLY_UNITS_TARGET} szt.
                   </span>
-                  <span className="text-[11px] text-[#9e8f82]">/ {ikeYearlyTarget.toLocaleString('pl-PL')} zł</span>
                 </div>
-                <span className="text-[11px] text-[#9e8f82] whitespace-nowrap">
-                  {ikeChecked.length}/12 mies.
+                <span className="text-[11px] text-[#9e8f82] whitespace-nowrap privacy-mask">
+                  ~{ikeCheckedApproxPln.toLocaleString('pl-PL')} / {ikeYearlyApproxPln.toLocaleString('pl-PL')} zł
                 </span>
               </div>
 
