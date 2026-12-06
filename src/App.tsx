@@ -29,7 +29,6 @@ import { LockScreen } from './components/LockScreen';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { SettingsView } from './components/SettingsView';
 import { PersonalErrandsView } from './components/PersonalErrandsView';
-import { RemindersScheduleView } from './components/RemindersScheduleView';
 import { MortgageView } from './components/MortgageView';
 import { UpcomingTasksWidget } from './components/UpcomingTasksWidget';
 import { AiTaskPulseOverlay } from './components/AiTaskPulseOverlay';
@@ -1864,7 +1863,7 @@ export function App() {
             />
           ) : currentView === 'offers' ? (
             <EmailOfferDrafterView apiKey={apiKey} />
-          ) : currentView === 'settings' ? (
+          ) : currentView === 'settings' || currentView === 'reminders' ? (
             <SettingsView
               storedCredentials={authCredentials}
               onCredentialsUpdated={async (newCreds) => {
@@ -1918,6 +1917,12 @@ export function App() {
               notesCount={notes.length}
               costs={costs}
               onSaveCosts={handleSaveCosts}
+              tasks={tasks}
+              fixedBills={fixedBills}
+              monthlyBills={monthlyBills}
+              onUpdateTask={handleSaveTask}
+              onAddTask={handleAiAddTask}
+              onNavigateToPersonal={() => setCurrentView('personal')}
             />
           ) : currentView === 'converter' ? (
             <ImageConverterView />
@@ -1966,16 +1971,6 @@ export function App() {
               mortgagePayments={mortgagePayments}
               mortgageRegularInstallment={mortgageConfig.regularInstallment}
               monthlyReports={monthlyReportsState}
-            />
-          ) : currentView === 'reminders' ? (
-            <RemindersScheduleView
-              tasks={tasks}
-              fixedBills={fixedBills}
-              monthlyBills={monthlyBills}
-              onUpdateTask={handleSaveTask}
-              onAddTask={handleAiAddTask}
-              onNavigateToSettings={() => setCurrentView('settings')}
-              onNavigateToPersonal={() => setCurrentView('personal')}
             />
           ) : currentView === 'all' ? (
             <div className="space-y-4">

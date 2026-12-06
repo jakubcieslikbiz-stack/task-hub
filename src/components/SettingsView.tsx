@@ -28,7 +28,9 @@ import {
   Volume2,
   VolumeX,
   Mail,
+  Bell,
 } from 'lucide-react';
+import { RemindersScheduleView } from './RemindersScheduleView';
 import {
   hashPassword,
   verifyPassword,
@@ -43,7 +45,7 @@ import {
   setStoredRecipientEmail,
   sendTestEmail,
 } from '../lib/email';
-import type { MonthlyCosts } from '../types';
+import type { MonthlyCosts, Task, FixedBillItem, MonthlyBillsData } from '../types';
 
 interface SettingsViewProps {
   // Auth & Security
@@ -68,6 +70,13 @@ interface SettingsViewProps {
   // Finances defaults
   costs: MonthlyCosts;
   onSaveCosts: (newCosts: MonthlyCosts) => void;
+  // Harmonogram Powiadomień (osobna sekcja w Ustawieniach)
+  tasks?: Task[];
+  fixedBills?: FixedBillItem[];
+  monthlyBills?: MonthlyBillsData;
+  onUpdateTask?: (task: Task) => void;
+  onAddTask?: (task: any) => void;
+  onNavigateToPersonal?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -88,6 +97,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   notesCount,
   costs,
   onSaveCosts,
+  tasks = [],
+  fixedBills = [],
+  monthlyBills = {},
+  onUpdateTask,
+  onAddTask,
+  onNavigateToPersonal,
 }) => {
   // Password change state
   const [currentPassword, setCurrentPassword] = useState('');
@@ -996,6 +1011,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* OSOBNA SEKCJA: HARMONOGRAM POWIADOMIEŃ */}
+      {onUpdateTask && onAddTask && (
+        <div className="pt-6 border-t border-[#2e231c]/70 space-y-4">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-[#2a1e16] border border-[#d99b5a]/40 flex items-center justify-center text-[#d99b5a] shadow-sm">
+              <Bell className="w-4 h-4" />
+            </div>
+            <h2 className="text-lg font-light text-[#f5ede4]">
+              Harmonogram Powiadomień
+            </h2>
+          </div>
+
+          <RemindersScheduleView
+            tasks={tasks}
+            fixedBills={fixedBills}
+            monthlyBills={monthlyBills}
+            onUpdateTask={onUpdateTask}
+            onAddTask={onAddTask}
+            onNavigateToPersonal={onNavigateToPersonal}
+          />
+        </div>
+      )}
     </div>
   );
 };
