@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import type { Task, FixedBillItem, MonthlyBillsData, StickyNoteColor, YearlyGoal, YearlyGoalCategory, Goals2027Tracker, MortgagePaymentRecord } from '../types';
+import type { Task, FixedBillItem, MonthlyBillsData, StickyNoteColor, YearlyGoal, YearlyGoalCategory, Goals2027Tracker, MortgagePaymentRecord, MonthlyReport } from '../types';
 import confetti from 'canvas-confetti';
 import {
   POLISH_MONTH_NAMES,
@@ -78,6 +78,7 @@ interface PersonalErrandsViewProps {
   onUpdateGoals2027Tracker?: (tracker: Goals2027Tracker) => void;
   mortgagePayments?: MortgagePaymentRecord[];
   mortgageRegularInstallment?: number;
+  monthlyReports?: MonthlyReport[];
 }
 
 const SHORT_MONTHS_2027 = [
@@ -193,6 +194,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
   onUpdateGoals2027Tracker,
   mortgagePayments = [],
   mortgageRegularInstallment = 3759.64,
+  monthlyReports,
 }) => {
   const now = new Date();
   const [currentYear, setCurrentYear] = useState(now.getFullYear());
@@ -326,10 +328,11 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
   const activeCheckMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const activeCheckMonthLabel = `${SHORT_MONTHS_2027[now.getMonth()]} ${now.getFullYear()}`;
 
-  // 1. Roczny przychód 2027 (cel: 300 000 zł) — sumuje raporty 2027 + bieżące opłacone zlecenia 2027
+  // 1. Roczny przychód 2027 (cel: 300 000 zł) — sumuje raporty 2027 (chmura + lokalnie) + bieżące opłacone zlecenia 2027
   const REVENUE_2027_TARGET = 300000;
   const revenue2027 = useMemo(() => {
-    const reports2027 = getStoredMonthlyReports().filter((r) => r.year === 2027);
+    const allReports = monthlyReports && monthlyReports.length > 0 ? monthlyReports : getStoredMonthlyReports();
+    const reports2027 = allReports.filter((r) => r.year === 2027);
     const archivedMonths = new Set(reports2027.map((r) => r.month));
     let total = reports2027.reduce((sum, r) => sum + (Number(r.financials?.paidRevenue) || 0), 0);
 
@@ -345,7 +348,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
       }
     }
     return Math.round(total);
-  }, [tasks]);
+  }, [tasks, monthlyReports]);
 
   const revenue2027Percent = Math.min(100, Math.round((revenue2027 / REVENUE_2027_TARGET) * 1000) / 10);
   const revenue2027Remaining = Math.max(0, REVENUE_2027_TARGET - revenue2027);

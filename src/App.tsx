@@ -74,6 +74,8 @@ import {
   checkAndAutoGenerateReports,
   generateMonthlyReport,
   saveMonthlyReport,
+  getStoredMonthlyReports,
+  saveAllMonthlyReportsLocal,
   POLISH_MONTH_NAMES,
 } from './lib/monthlyReport';
 import { checkAndAutoSendMonthlyBackup, sendBackupEmail } from './lib/backupService';
@@ -253,6 +255,7 @@ export function App() {
 
   const [cloudSynced, setCloudSynced] = useState<boolean>(false);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [monthlyReportsState, setMonthlyReportsState] = useState<MonthlyReport[]>(() => getStoredMonthlyReports());
 
   // Navigation and Filter state
   const [currentView, setCurrentView] = useState<ViewMode>('today');
@@ -607,6 +610,7 @@ export function App() {
           const monthlyBillsRow = data.find((r) => r.key === 'monthly_bills');
           const goals2027Row = data.find((r) => r.key === 'goals_2027');
           const goals2027TrackerRow = data.find((r) => r.key === 'goals_2027_tracker');
+          const monthlyReportsRow = data.find((r) => r.key === 'monthly_reports');
 
           if (tasksRow && Array.isArray(tasksRow.data)) {
             const sanitized = sanitizeTasks(tasksRow.data);
@@ -671,6 +675,27 @@ export function App() {
                 ? goals2027TrackerRow.data.cushionCheckedMonths
                 : [],
             });
+          }
+          if (monthlyReportsRow && Array.isArray(monthlyReportsRow.data)) {
+            // Merge cloud & local reports by id so no archived month is ever lost
+            const localReps = getStoredMonthlyReports();
+            const byId = new Map<string, MonthlyReport>();
+            for (const r of localReps) byId.set(r.id, r);
+            for (const r of monthlyReportsRow.data as MonthlyReport[]) byId.set(r.id, r);
+            const mergedReports = Array.from(byId.values()).sort((a, b) =>
+              a.year !== b.year ? b.year - a.year : b.month - a.month
+            );
+            saveAllMonthlyReportsLocal(mergedReports);
+            setMonthlyReportsState(mergedReports);
+          } else {
+            const localReps = getStoredMonthlyReports();
+            if (localReps.length > 0) {
+              await supabase!.from('taskhub_state').upsert({
+                key: 'monthly_reports',
+                data: localReps,
+                updated_at: new Date().toISOString(),
+              });
+            }
           }
           if (authRow && authRow.data && authRow.data.hash && authRow.data.salt) {
             setAuthCredentials(authRow.data);
@@ -743,6 +768,10 @@ export function App() {
                 ? payload.new.data.cushionCheckedMonths
                 : [],
             });
+          }
+          if (payload.new && payload.new.key === 'monthly_reports' && Array.isArray(payload.new.data)) {
+            saveAllMonthlyReportsLocal(payload.new.data);
+            setMonthlyReportsState(payload.new.data);
           }
           if (payload.new && payload.new.key === 'auth' && payload.new.data?.hash) {
             setAuthCredentials(payload.new.data);
@@ -1252,9 +1281,10 @@ export function App() {
       }
       const nextYm = `${nextYear}-${String(nextMonth).padStart(2, '0')}`;
 
-      // 1. Wygeneruj i zapisz oficjalny raport miesięczny
+      // 1. Wygeneruj i zapisz oficjalny raport miesięczny (localStorage + Supabase)
       const report = generateMonthlyReport(year, month, tasks, costs, true);
-      saveMonthlyReport(report);
+      const updatedReports = saveMonthlyReport(report);
+      setMonthlyReportsState(updatedReports);
 
       // 2. Podział zleceń:
       // - Ukończone i/lub opłacone z tego miesiąca (i wcześniejszych) zostają zarchiwizowane i usunięte z aktywnej listy
@@ -1930,6 +1960,7 @@ export function App() {
               onUpdateGoals2027Tracker={handleUpdateGoals2027Tracker}
               mortgagePayments={mortgagePayments}
               mortgageRegularInstallment={mortgageConfig.regularInstallment}
+              monthlyReports={monthlyReportsState}
             />
           ) : currentView === 'reminders' ? (
             <RemindersScheduleView

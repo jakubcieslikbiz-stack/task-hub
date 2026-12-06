@@ -1,4 +1,5 @@
 import type { Task, MonthlyCosts, MonthlyReport, MonthlyReportOrder } from '../types';
+import { supabase } from './supabase';
 
 export const POLISH_MONTH_NAMES = [
   'Styczeń', 'Luty', 'Marzec', 'Kwiecień', 'Maj', 'Czerwiec',
@@ -204,7 +205,36 @@ export const getStoredMonthlyReports = (): MonthlyReport[] => {
 };
 
 /**
- * Save report into localStorage (replaces existing if same id)
+ * Save full reports array into localStorage (used by cloud sync)
+ */
+export const saveAllMonthlyReportsLocal = (reports: MonthlyReport[]): void => {
+  try {
+    const sorted = [...reports].sort((a, b) => {
+      if (a.year !== b.year) return b.year - a.year;
+      return b.month - a.month;
+    });
+    localStorage.setItem(STORAGE_KEY_REPORTS, JSON.stringify(sorted));
+  } catch {}
+};
+
+const syncReportsToSupabase = (reports: MonthlyReport[]): void => {
+  if (!supabase) return;
+  Promise.resolve(
+    supabase
+      .from('taskhub_state')
+      .upsert(
+        {
+          key: 'monthly_reports',
+          data: reports,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'key' }
+      )
+  ).catch(() => {});
+};
+
+/**
+ * Save report into localStorage & Supabase cloud (replaces existing if same id)
  */
 export const saveMonthlyReport = (report: MonthlyReport): MonthlyReport[] => {
   try {
@@ -217,6 +247,7 @@ export const saveMonthlyReport = (report: MonthlyReport): MonthlyReport[] => {
       return b.month - a.month;
     });
     localStorage.setItem(STORAGE_KEY_REPORTS, JSON.stringify(updated));
+    syncReportsToSupabase(updated);
     return updated;
   } catch (err) {
     console.error('Błąd zapisu raportu miesięcznego:', err);
@@ -225,13 +256,14 @@ export const saveMonthlyReport = (report: MonthlyReport): MonthlyReport[] => {
 };
 
 /**
- * Delete a report from localStorage
+ * Delete a report from localStorage & Supabase cloud
  */
 export const deleteMonthlyReport = (id: string): MonthlyReport[] => {
   try {
     const existing = getStoredMonthlyReports();
     const updated = existing.filter((r) => r.id !== id);
     localStorage.setItem(STORAGE_KEY_REPORTS, JSON.stringify(updated));
+    syncReportsToSupabase(updated);
     return updated;
   } catch {
     return [];
