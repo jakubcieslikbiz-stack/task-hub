@@ -56,15 +56,27 @@ export interface ReminderTimeParams {
 }
 
 /**
- * Inteligentnie wyciąga regułę wyprzedzenia z tekstu lub notatek (np. "godzinę przed", "1h przed", "30 min wcześniej")
+ * Inteligentnie wyciąga regułę wyprzedzenia z tekstu lub notatek (np. "godzinę przed", "1h przed", "30 min wcześniej").
+ * Wymaga wyraźnego słowa "przed" lub "wcześniej", aby nie mylić z "o godzinie 14"!
  */
 export function extractReminderOffsetFromText(text?: string): { offsetMinutes: number; label: string } | null {
   if (!text) return null;
   const lower = text.toLowerCase();
 
-  // 1. Sprawdź godziny (np. "godzinę przed", "godzine przed", "1h przed", "2 godziny przed")
-  if (lower.includes('godzin') || lower.includes('1h') || lower.includes('2h') || lower.includes('3h')) {
-    const hoursMatch = lower.match(/(\d+)\s*(?:godz|h)/);
+  // Musi występować intencja wyprzedzenia ("przed" lub "wcześniej")
+  const hasBeforeIntent = /przed|wcze[sś]niej/.test(lower);
+  if (!hasBeforeIntent) return null;
+
+  // 1. Sprawdź dzień przed (np. "dzień przed", "dzien przed", "1 dzień przed")
+  if (/(?:\d+\s*)?dzie[nń]\s*(?:przed|wcze[sś]niej)/.test(lower)) {
+    const daysMatch = lower.match(/(\d+)\s*dni|(\d+)\s*dzie[nń]/);
+    const days = daysMatch ? parseInt(daysMatch[1] || daysMatch[2], 10) : 1;
+    return { offsetMinutes: days * 24 * 60, label: `${days} dzień przed` };
+  }
+
+  // 2. Sprawdź godziny (np. "godzinę przed", "godzine wcześniej", "1h przed", "2 godziny przed")
+  if (/(?:\d+\s*)?(?:godzin[eęy]?|godz\.?|h)\s*(?:przed|wcze[sś]niej)/.test(lower)) {
+    const hoursMatch = lower.match(/(\d+)\s*(?:godzin[eęy]?|godz\.?|h)\s*(?:przed|wcze[sś]niej)/);
     const hours = hoursMatch ? parseInt(hoursMatch[1], 10) : 1;
     return {
       offsetMinutes: hours * 60,
@@ -72,16 +84,11 @@ export function extractReminderOffsetFromText(text?: string): { offsetMinutes: n
     };
   }
 
-  // 2. Sprawdź minuty (np. "15 minut przed", "30 minut przed", "15 min przed")
-  if (lower.includes('minut') || lower.includes('min')) {
-    const minMatch = lower.match(/(\d+)\s*min/);
+  // 3. Sprawdź minuty (np. "15 minut przed", "30 min wcześniej")
+  if (/(?:\d+\s*)?(?:minut[eęy]?|min\.?)\s*(?:przed|wcze[sś]niej)/.test(lower)) {
+    const minMatch = lower.match(/(\d+)\s*(?:minut[eęy]?|min\.?)\s*(?:przed|wcze[sś]niej)/);
     const mins = minMatch ? parseInt(minMatch[1], 10) : 15;
     return { offsetMinutes: mins, label: `${mins} minut przed` };
-  }
-
-  // 3. Sprawdź dzień przed (np. "dzień przed", "dzien przed", "1 dzień przed")
-  if (lower.includes('dzień przed') || lower.includes('dzien przed')) {
-    return { offsetMinutes: 24 * 60, label: '1 dzień przed' };
   }
 
   return null;
@@ -130,6 +137,23 @@ export function calculateReminderTimestamp(params: ReminderTimeParams): Date | n
   const { dueDate, dueTime, reminderTime, notes } = params;
 
   const now = new Date();
+
+  // 0. Obsługa relatywnego czasu w przyszłości: "za 30 minut", "za 2 godziny", "za godzinę"
+  const combinedHint = `${reminderTime || ''} ${notes || ''}`.toLowerCase();
+  if (!dueTime) {
+    const relMinMatch = combinedHint.match(/\bza\s+(\d+)\s*(?:minut[eęy]?|min\.?)\b/);
+    if (relMinMatch) {
+      const d = new Date(now.getTime() + parseInt(relMinMatch[1], 10) * 60 * 1000);
+      return d;
+    }
+    const relHourMatch = combinedHint.match(/\bza\s+(?:(\d+)\s*)?(?:godzin[eęy]?|godz\.?|h)\b/);
+    if (relHourMatch) {
+      const h = relHourMatch[1] ? parseInt(relHourMatch[1], 10) : 1;
+      const d = new Date(now.getTime() + h * 60 * 60 * 1000);
+      return d;
+    }
+  }
+
   let targetYear = now.getFullYear();
   let targetMonth = now.getMonth();
   let targetDay = now.getDate();
@@ -147,61 +171,67 @@ export function calculateReminderTimestamp(params: ReminderTimeParams): Date | n
   let minutes = 0;
   let hasSpecificTime = false;
 
-  const timeRegex = /(\b[01]?\d|2[0-3])[:.]([0-5]\d)\b/;
-  if (dueTime && timeRegex.test(dueTime)) {
-    const match = dueTime.match(timeRegex);
+  const exactTimeRegex = /(\b[01]?\d|2[0-3])[:.]([0-5]\d)\b/;
+  const spokenHourRegex = /(?:godz\.?|godzinie|o|na)\s*([01]?\d|2[0-3])(?:[:.]([0-5]\d))?(?!\d)/i;
+
+  if (dueTime && exactTimeRegex.test(dueTime)) {
+    const match = dueTime.match(exactTimeRegex);
     if (match) {
       hours = parseInt(match[1], 10);
       minutes = parseInt(match[2], 10);
       hasSpecificTime = true;
     }
-  } else if (reminderTime && timeRegex.test(reminderTime)) {
-    const match = reminderTime.match(timeRegex);
+  } else if (dueTime && /^\s*([01]?\d|2[0-3])\s*$/.test(dueTime)) {
+    hours = parseInt(dueTime.trim(), 10);
+    minutes = 0;
+    hasSpecificTime = true;
+  } else if (reminderTime && exactTimeRegex.test(reminderTime)) {
+    const match = reminderTime.match(exactTimeRegex);
     if (match) {
       hours = parseInt(match[1], 10);
       minutes = parseInt(match[2], 10);
+      hasSpecificTime = true;
+    }
+  } else if (reminderTime && spokenHourRegex.test(reminderTime)) {
+    const match = reminderTime.match(spokenHourRegex);
+    if (match) {
+      hours = parseInt(match[1], 10);
+      minutes = match[2] ? parseInt(match[2], 10) : 0;
       hasSpecificTime = true;
     }
   } else if (notes) {
-    // Sprawdź czy w notatkach jest podana godzina np. "o 16:00" lub "godz. 16:30"
-    const notesTimeMatch = notes.match(/(?:godz\.?|o|godzinie)\s*([01]?\d|2[0-3])[:.]([0-5]\d)/i) ||
-                           notes.match(/(\b[01]?\d|2[0-3])[:.]([0-5]\d)\b/);
+    // Obsługa zarówno "o 14:00", "godz. 14.30", jak i "o 14" / "na 14"
+    const notesTimeMatch =
+      notes.match(spokenHourRegex) || notes.match(exactTimeRegex);
     if (notesTimeMatch) {
       hours = parseInt(notesTimeMatch[1], 10);
-      minutes = parseInt(notesTimeMatch[2], 10);
+      minutes = notesTimeMatch[2] ? parseInt(notesTimeMatch[2], 10) : 0;
       hasSpecificTime = true;
     }
+  }
+
+  // Jeśli nie podano ani konkretnej daty, ani konkretnej godziny (np. samo "przypomnij mi o fryzjerze"),
+  // zwróć null -> natychmiastowa wysyłka e-maila z przypomnieniem!
+  if (!hasSpecificDate && !hasSpecificTime) {
+    return null;
   }
 
   const targetDate = new Date(targetYear, targetMonth, targetDay, hours, minutes, 0, 0);
 
-  // Sprawdź regułę wyprzedzenia z reminderTime lub z tekstu notes
+  // Sprawdź regułę wyprzedzenia z reminderTime lub z tekstu notes (tylko gdy jest "przed"/"wcześniej")
   const offsetInfo = extractReminderOffsetFromText(reminderTime) || extractReminderOffsetFromText(notes);
   if (offsetInfo) {
     targetDate.setMinutes(targetDate.getMinutes() - offsetInfo.offsetMinutes);
-  } else if (reminderTime) {
-    const lower = reminderTime.toLowerCase();
-    if (lower.includes('godzin') && (lower.includes('przed') || lower.includes('wcześniej'))) {
-      const hoursMatch = lower.match(/(\d+)\s*godzin/);
-      const hOffset = hoursMatch ? parseInt(hoursMatch[1], 10) : 1;
-      targetDate.setHours(targetDate.getHours() - hOffset);
-    } else if (lower.includes('minut') && (lower.includes('przed') || lower.includes('wcześniej'))) {
-      const minMatch = lower.match(/(\d+)\s*minut/);
-      const mOffset = minMatch ? parseInt(minMatch[1], 10) : 15;
-      targetDate.setMinutes(targetDate.getMinutes() - mOffset);
-    } else if (lower.includes('dzień przed') || lower.includes('dzien przed')) {
-      targetDate.setDate(targetDate.getDate() - 1);
-    }
   }
 
-  // Jeśli nie podano daty, ale podano godzinę która dzisiaj już minęła, zaplanuj na jutro
-  if (!hasSpecificDate && hasSpecificTime && targetDate.getTime() < now.getTime() - 60000) {
+  // Jeśli nie podano konkretnej daty (albo podano dzisiejszą datę przy samej godzinie która już minęła), zaplanuj na jutro
+  const isTodayTarget =
+    targetDate.getFullYear() === now.getFullYear() &&
+    targetDate.getMonth() === now.getMonth() &&
+    targetDate.getDate() === now.getDate();
+
+  if (hasSpecificTime && (!hasSpecificDate || isTodayTarget) && targetDate.getTime() < now.getTime() - 60000) {
     targetDate.setDate(targetDate.getDate() + 1);
-  }
-
-  // Jeśli brak daty, brak godziny i brak reguły, zwróć null (oznacza wysyłkę natychmiastową)
-  if (!hasSpecificDate && !hasSpecificTime && !reminderTime && !notes) {
-    return null;
   }
 
   return targetDate;

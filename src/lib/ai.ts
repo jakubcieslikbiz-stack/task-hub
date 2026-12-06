@@ -75,12 +75,14 @@ export async function executeAiCommand(
   rawText: string,
   apiKey: string
 ): Promise<AiCommandResult> {
-  const todayStr = new Date().toISOString().split('T')[0];
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const currentTimeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const currentYm = todayStr.slice(0, 7);
-  const dayName = new Date().toLocaleDateString('pl-PL', { weekday: 'long' });
+  const dayName = now.toLocaleDateString('pl-PL', { weekday: 'long' });
 
   const systemPrompt = `Jesteś inteligentnym asystentem w aplikacji do zarządzania zadaniami, finansami i celami JC Studio.
-Dzisiejsza data: ${todayStr} (${dayName}), bieżący miesiąc: ${currentYm}.
+Dzisiejsza data: ${todayStr} (${dayName}), aktualna godzina: ${currentTimeStr}, bieżący miesiąc: ${currentYm}.
 Zamień polecenie użytkownika po polsku na TYLKO I WYŁĄCZNIE poprawny obiekt JSON (bez tekstu przed ani po).
 
 Dozwolone akcje (action):
@@ -115,14 +117,18 @@ Dozwolone akcje (action):
    Format:
    {"action": "update_task_status", "taskName": "nazwa zlecenia", "targetStatus": "paid"|"done"|"in_progress"|"waiting_for_feedback"}
 
-5. Dodanie nowego zadania / zlecenia / sprawy osobistej (np. "nowe zlecenie salon za 2000 zł na piątek", "fryzjer jutro o 15 przypomnij godzinę przed"):
-   - Zlecenie komercyjne/3D/www -> "category": "work"; sprawa osobista (fryzjer, lekarz, zakupy) -> "category": "personal".
-   - Oblicz dokładną datę YYYY-MM-DD na podstawie ${todayStr}; godzinę wpisz w "dueTime": "HH:MM".
-   - Gdy wspomniano o przypomnieniu/mailu -> "remindByEmail": true oraz "reminderTime".
+5. Dodanie nowego zadania / zlecenia / karteczki osobistej / przypomnienia (np. "przypomnij mi o fryzjerze", "przypomnij mi o 14 że mam fryzjera", "fryzjer jutro o 15 przypomnij godzinę przed", "nowe zlecenie salon za 2000 zł na piątek"):
+   - Zlecenie komercyjne/3D/www -> "category": "work".
+   - Sprawa osobista lub przypomnienie osobiste (fryzjer, lekarz, dentysta, zakupy, zadzwonić, odebrać paczkę, spotkanie prywatne, "przypomnij mi o...") -> ZAWSZE "category": "personal" (wtedy tworzy karteczkę w Moich Sprawach!).
+   - Jeśli użytkownik mówi "przypomnij", "przypomnienie", "powiadom", "mail" -> ZAWSZE ustaw "remindByEmail": true.
+   - Dokładna godzina przypomnienia: jeśli mówi "przypomnij mi o 14 że mam fryzjera" -> "name": "Fryzjer", "dueTime": "14:00", "reminderTime": null (NIE dopisuj "przed"!). Jeśli ta godzina dzisiaj już minęła (aktualna godzina to ${currentTimeStr}) i nie podano dnia, ustaw "endDate" na jutro; jeśli jeszcze nie minęła -> na dzisiaj (${todayStr}).
+   - Jeśli mówi "fryzjer o 15, przypomnij godzinę przed" -> "dueTime": "15:00", "reminderTime": "godzinę przed".
+   - Jeśli mówi samo "przypomnij mi o fryzjerze" (bez daty i bez godziny) -> "endDate": null, "dueTime": null, "reminderTime": null, "remindByEmail": true.
+   - Jeśli mówi relatywnie np. "przypomnij za 2 godziny o telefonie" -> oblicz dokładne "endDate" i "dueTime" od aktualnej godziny ${currentTimeStr}.
    - Gdy podano kwotę -> "price": liczba.
    - Gdy "do decyzji" / "zastanawia się" -> "status": "todo", inaczej "in_progress".
    Format:
-   {"action": "add_task", "name": "nazwa", "category": "work"|"personal", "status": "in_progress"|"todo", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "dueTime": "HH:MM", "reminderTime": "opis", "price": liczba, "remindByEmail": true/false}
+   {"action": "add_task", "name": "krótka czysta nazwa np. Fryzjer", "category": "work"|"personal", "status": "in_progress"|"todo", "startDate": "YYYY-MM-DD"|null, "endDate": "YYYY-MM-DD"|null, "dueTime": "HH:MM"|null, "reminderTime": "opis wyprzedzenia np. godzinę przed"|null, "price": liczba|null, "remindByEmail": true/false}
 
 6. Dodanie do szybkiej listy To-Do (np. "dodaj do to do kupić mleko"):
    {"action": "todo", "text": "treść"}

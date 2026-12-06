@@ -373,18 +373,20 @@ export function App() {
 
             if (schedDate && now >= schedDate) {
               changed = true;
-              // Rzeczywista wysyłka powiadomienia e-mail
-              sendTaskReminderEmail({
-                title: t.title,
-                dueDate: t.dueDate,
-                dueTime: t.dueTime,
-                notes: t.notes,
-                description: t.description,
-                price: t.price,
-                priority: t.priority,
-                category: t.category,
-                forceImmediate: true,
-              }).catch((err) => console.error('Błąd wysyłki powiadomienia w tle:', err));
+              // Jeśli Resend NIE zaplanował już wysyłki po swojej stronie (brak emailReminderId), wyślij fallback z przeglądarki
+              if (!t.emailReminderId) {
+                sendTaskReminderEmail({
+                  title: t.title,
+                  dueDate: t.dueDate,
+                  dueTime: t.dueTime,
+                  notes: t.notes,
+                  description: t.description,
+                  price: t.price,
+                  priority: t.priority,
+                  category: t.category,
+                  forceImmediate: true,
+                }).catch((err) => console.error('Błąd wysyłki powiadomienia w tle:', err));
+              }
 
               return {
                 ...t,

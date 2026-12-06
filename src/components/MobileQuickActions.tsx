@@ -436,13 +436,14 @@ export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
             /przypomnij|powiadom|mail|e-mail|poczt/i.test(spokenText);
 
           const taskCategory = result.category || (result.price ? 'work' : 'personal');
-          const catName = taskCategory === 'personal' ? 'sprawę' : 'zlecenie';
+          const catName = taskCategory === 'personal' ? 'karteczkę' : 'zlecenie';
           const timeMsg = result.dueTime ? ` na ${result.dueTime}` : '';
           const dateMsg = result.endDate ? ` (${result.endDate})` : '';
 
           let scheduledAtIso: string | undefined = undefined;
           let scheduledDateText: string | undefined = undefined;
           let emailReminderId: string | undefined = undefined;
+          let resolvedEndDate = result.endDate;
 
           if (wantsEmail) {
             const reminderDate = calculateReminderTimestamp({
@@ -455,17 +456,23 @@ export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
             if (reminderDate && reminderDate.getTime() > Date.now()) {
               scheduledAtIso = reminderDate.toISOString();
               scheduledDateText = formatScheduledReminder(reminderDate);
+              if (!resolvedEndDate) {
+                const y = reminderDate.getFullYear();
+                const m = String(reminderDate.getMonth() + 1).padStart(2, '0');
+                const d = String(reminderDate.getDate()).padStart(2, '0');
+                resolvedEndDate = `${y}-${m}-${d}`;
+              }
 
               const emailRes = await sendTaskReminderEmail({
                 title: result.name || 'Nowe zadanie',
-                dueDate: result.endDate,
+                dueDate: resolvedEndDate,
                 dueTime: result.dueTime,
                 reminderTime: result.reminderTime,
                 scheduledAt: scheduledAtIso,
                 price: result.price,
                 priority: 'high',
                 category: taskCategory,
-                notes: `Termin: ${result.endDate || 'dzisiaj'}${timeMsg}`,
+                notes: `Termin: ${resolvedEndDate || 'dzisiaj'}${timeMsg}`,
               });
               if (emailRes.success) {
                 emailReminderId = emailRes.id;
@@ -473,13 +480,14 @@ export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
             } else {
               const emailRes = await sendTaskReminderEmail({
                 title: result.name || 'Nowe zadanie',
-                dueDate: result.endDate,
+                dueDate: resolvedEndDate,
                 dueTime: result.dueTime,
                 reminderTime: result.reminderTime,
+                forceImmediate: true,
                 price: result.price,
                 priority: 'high',
                 category: taskCategory,
-                notes: `Termin: ${result.endDate || 'dzisiaj'}${timeMsg}`,
+                notes: `Termin: ${resolvedEndDate || 'dzisiaj'}${timeMsg}`,
               });
               if (emailRes.success) {
                 emailReminderId = emailRes.id;
@@ -492,7 +500,7 @@ export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
             category: taskCategory,
             price: result.price,
             startDate: result.startDate,
-            endDate: result.endDate,
+            endDate: resolvedEndDate,
             dueTime: result.dueTime,
             reminderTime: result.reminderTime,
             remindByEmail: wantsEmail,

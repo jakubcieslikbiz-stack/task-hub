@@ -159,7 +159,7 @@ export const AiAssistantBar: React.FC<AiAssistantBarProps> = ({
             /przypomnij|powiadom|mail|e-mail|poczt/i.test(commandText);
 
           const taskCategory = result.category || (result.price ? 'work' : 'personal');
-          const categoryDesc = taskCategory === 'personal' ? 'sprawę osobistą' : 'zlecenie';
+          const categoryDesc = taskCategory === 'personal' ? 'karteczkę' : 'zlecenie';
           const timeDesc = result.dueTime ? ` na godz. ${result.dueTime}` : '';
           const dateDesc = result.endDate ? ` na ${result.endDate}` : '';
           const reminderDesc = result.reminderTime ? ` (${result.reminderTime})` : '';
@@ -167,6 +167,7 @@ export const AiAssistantBar: React.FC<AiAssistantBarProps> = ({
           let scheduledAtIso: string | undefined = undefined;
           let scheduledTimeLabel: string | undefined = undefined;
           let emailReminderId: string | undefined = undefined;
+          let resolvedEndDate = result.endDate;
 
           if (wantsEmail) {
             const reminderDate = calculateReminderTimestamp({
@@ -179,18 +180,24 @@ export const AiAssistantBar: React.FC<AiAssistantBarProps> = ({
             if (reminderDate && reminderDate.getTime() > Date.now()) {
               scheduledAtIso = reminderDate.toISOString();
               scheduledTimeLabel = formatScheduledReminder(reminderDate);
+              if (!resolvedEndDate) {
+                const y = reminderDate.getFullYear();
+                const m = String(reminderDate.getMonth() + 1).padStart(2, '0');
+                const d = String(reminderDate.getDate()).padStart(2, '0');
+                resolvedEndDate = `${y}-${m}-${d}`;
+              }
 
               // Zaplanuj w Resend na dokładną godzinę
               const emailRes = await sendTaskReminderEmail({
                 title: result.name || 'Nowe zadanie',
-                dueDate: result.endDate,
+                dueDate: resolvedEndDate,
                 dueTime: result.dueTime,
                 reminderTime: result.reminderTime,
                 scheduledAt: scheduledAtIso,
                 price: result.price,
                 priority: 'high',
                 category: taskCategory,
-                notes: `Termin: ${result.endDate || 'dzisiaj'}${timeDesc}${reminderDesc}`,
+                notes: `Termin: ${resolvedEndDate || 'dzisiaj'}${timeDesc}${reminderDesc}`,
               });
               if (emailRes.success) {
                 emailReminderId = emailRes.id;
@@ -199,13 +206,14 @@ export const AiAssistantBar: React.FC<AiAssistantBarProps> = ({
               // Wyślij natychmiast jeśli brak przyszłej godziny lub termin już minął
               const emailRes = await sendTaskReminderEmail({
                 title: result.name || 'Nowe zadanie',
-                dueDate: result.endDate,
+                dueDate: resolvedEndDate,
                 dueTime: result.dueTime,
                 reminderTime: result.reminderTime,
+                forceImmediate: true,
                 price: result.price,
                 priority: 'high',
                 category: taskCategory,
-                notes: `Termin: ${result.endDate || 'dzisiaj'}${timeDesc}${reminderDesc}`,
+                notes: `Termin: ${resolvedEndDate || 'dzisiaj'}${timeDesc}${reminderDesc}`,
               });
               if (emailRes.success) {
                 emailReminderId = emailRes.id;
@@ -223,7 +231,7 @@ export const AiAssistantBar: React.FC<AiAssistantBarProps> = ({
             status: isDecisionTask ? 'todo' : 'in_progress',
             price: result.price,
             startDate: result.startDate,
-            endDate: result.endDate,
+            endDate: resolvedEndDate,
             dueTime: result.dueTime,
             reminderTime: result.reminderTime,
             remindByEmail: wantsEmail,
