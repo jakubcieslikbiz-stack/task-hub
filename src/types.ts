@@ -196,4 +196,8 @@ export interface YearlyGoal {
 export interface Goals2027Tracker {
   ikeCheckedMonths: string[]; // 'YYYY-MM' keys (200 zł each)
   cushionCheckedMonths: string[]; // 'YYYY-MM' keys (150 zł each)
+  ikeUnits?: number; // liczba jednostek ETFSP500 na IKE (start: 2)
+  ikeInvestedCost?: number; // łączna cena zakupu jednostek w PLN (start: 590 zł)
+  ikeLastPrice?: number; // ostatni znany kurs ETFSP500.WA w PLN (start: 311.60 zł)
+  ikeLastUpdatedAt?: string; // ISO timestamp ostatniej aktualizacji kursu
 }

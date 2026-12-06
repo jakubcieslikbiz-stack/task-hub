@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import type { Task, FixedBillItem, MonthlyBillsData, StickyNoteColor, YearlyGoal, YearlyGoalCategory, Goals2027Tracker, MortgagePaymentRecord, MonthlyReport } from '../types';
 import confetti from 'canvas-confetti';
 import {
@@ -43,6 +43,7 @@ import {
   Pencil,
   StickyNote as StickyIcon,
   Target,
+  RefreshCw,
 } from 'lucide-react';
 
 interface PersonalErrandsViewProps {
@@ -383,11 +384,122 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
     };
   }, [mortgagePayments, mortgageRegularInstallment]);
 
-  // 3 & 4. IKE (200 zł/mc) & Poduszka finansowa (150 zł/mc) — comiesięczne odhaczanie + kumulacyjny licznik
+  // 3 & 4. IKE (200 zł/mc + live ETFSP500.WA z GPW) & Poduszka finansowa (150 zł/mc)
   const IKE_MONTHLY = 200;
   const CUSHION_MONTHLY = 150;
   const ikeChecked = goals2027Tracker.ikeCheckedMonths || [];
   const cushionChecked = goals2027Tracker.cushionCheckedMonths || [];
+
+  const ikeUnits =
+    typeof goals2027Tracker.ikeUnits === 'number' && !isNaN(goals2027Tracker.ikeUnits)
+      ? goals2027Tracker.ikeUnits
+      : 2;
+  const ikeInvestedCost =
+    typeof goals2027Tracker.ikeInvestedCost === 'number' && !isNaN(goals2027Tracker.ikeInvestedCost)
+      ? goals2027Tracker.ikeInvestedCost
+      : 590;
+
+  const [etfLivePrice, setEtfLivePrice] = useState<number>(
+    goals2027Tracker.ikeLastPrice && goals2027Tracker.ikeLastPrice > 0
+      ? goals2027Tracker.ikeLastPrice
+      : 311.6
+  );
+  const [etfChangePercent, setEtfChangePercent] = useState<number | null>(null);
+  const [isLoadingEtf, setIsLoadingEtf] = useState(false);
+  const [etfLastFetched, setEtfLastFetched] = useState<string | null>(
+    goals2027Tracker.ikeLastUpdatedAt || null
+  );
+
+  // Inline editor for buying more ETFSP500 units or adjusting holdings
+  const [isEditingIkePortfolio, setIsEditingIkePortfolio] = useState(false);
+  const [ikeEditMode, setIkeEditMode] = useState<'buy' | 'set'>('buy');
+  const [ikeBuyUnitsInput, setIkeBuyUnitsInput] = useState('1');
+  const [ikeBuyPriceInput, setIkeBuyPriceInput] = useState('');
+  const [ikeSetUnitsInput, setIkeSetUnitsInput] = useState(String(ikeUnits));
+  const [ikeSetCostInput, setIkeSetCostInput] = useState(String(ikeInvestedCost));
+
+  const fetchEtfQuote = useCallback(async () => {
+    setIsLoadingEtf(true);
+    try {
+      const res = await fetch('/api/etf-quote?symbol=ETFSP500.WA');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (typeof data?.price === 'number' && data.price > 0) {
+        setEtfLivePrice(data.price);
+        if (typeof data.changePercent === 'number' && !isNaN(data.changePercent)) {
+          setEtfChangePercent(data.changePercent);
+        }
+        const nowIso = data.fetchedAt || new Date().toISOString();
+        setEtfLastFetched(nowIso);
+        if (onUpdateGoals2027Tracker && Math.abs(data.price - (goals2027Tracker.ikeLastPrice || 0)) >= 0.01) {
+          onUpdateGoals2027Tracker({
+            ...goals2027Tracker,
+            ikeLastPrice: data.price,
+            ikeLastUpdatedAt: nowIso,
+          });
+        }
+      }
+    } catch {
+      // keep last known price silently
+    } finally {
+      setIsLoadingEtf(false);
+    }
+  }, [goals2027Tracker, onUpdateGoals2027Tracker]);
+
+  useEffect(() => {
+    fetchEtfQuote();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const ikeCurrentValue = Math.round(ikeUnits * etfLivePrice * 100) / 100;
+  const ikeProfitPln = Math.round((ikeCurrentValue - ikeInvestedCost) * 100) / 100;
+  const ikeProfitPercent =
+    ikeInvestedCost > 0 ? Math.round((ikeProfitPln / ikeInvestedCost) * 1000) / 10 : 0;
+
+  const handleOpenIkePortfolioEditor = () => {
+    setIkeEditMode('buy');
+    setIkeBuyUnitsInput('1');
+    setIkeBuyPriceInput(etfLivePrice.toFixed(2));
+    setIkeSetUnitsInput(String(ikeUnits));
+    setIkeSetCostInput(String(ikeInvestedCost));
+    setIsEditingIkePortfolio((prev) => !prev);
+  };
+
+  const handleSaveIkePortfolio = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateGoals2027Tracker) return;
+
+    if (ikeEditMode === 'buy') {
+      const addUnits = parseFloat(ikeBuyUnitsInput.replace(',', '.'));
+      const unitPrice = parseFloat((ikeBuyPriceInput || String(etfLivePrice)).replace(',', '.'));
+      if (isNaN(addUnits) || addUnits <= 0 || isNaN(unitPrice) || unitPrice <= 0) return;
+      const newUnits = Math.round((ikeUnits + addUnits) * 10000) / 10000;
+      const newCost = Math.round((ikeInvestedCost + addUnits * unitPrice) * 100) / 100;
+      onUpdateGoals2027Tracker({
+        ...goals2027Tracker,
+        ikeUnits: newUnits,
+        ikeInvestedCost: newCost,
+        ikeLastPrice: etfLivePrice,
+      });
+      confetti({
+        particleCount: 45,
+        spread: 60,
+        origin: { y: 0.78 },
+        colors: ['#f5ede4', '#d99b5a', '#7ec29a'],
+      });
+    } else {
+      const nextUnits = parseFloat(ikeSetUnitsInput.replace(',', '.'));
+      const nextCost = parseFloat(ikeSetCostInput.replace(',', '.'));
+      if (isNaN(nextUnits) || nextUnits < 0 || isNaN(nextCost) || nextCost < 0) return;
+      onUpdateGoals2027Tracker({
+        ...goals2027Tracker,
+        ikeUnits: Math.round(nextUnits * 10000) / 10000,
+        ikeInvestedCost: Math.round(nextCost * 100) / 100,
+        ikeLastPrice: etfLivePrice,
+      });
+    }
+    setIsEditingIkePortfolio(false);
+  };
 
   const isIkeCurrentMonthChecked = ikeChecked.includes(activeCheckMonthKey);
   const isCushionCurrentMonthChecked = cushionChecked.includes(activeCheckMonthKey);
@@ -416,6 +528,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
     }
 
     onUpdateGoals2027Tracker({
+      ...goals2027Tracker,
       ikeCheckedMonths: kind === 'ike' ? updatedList : ikeChecked,
       cushionCheckedMonths: kind === 'cushion' ? updatedList : cushionChecked,
     });
@@ -1679,14 +1792,211 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
               </button>
             </div>
 
-            {/* Kumulacyjny licznik */}
+            {/* LIVE WYCENA PORTFELA ETFSP500 (GPW) */}
+            <div className="p-3 rounded-2xl bg-[#140e0a] border border-[#2e231c] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[#9e8f82]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#7ec29a] animate-pulse" />
+                  <span>ETFSP500 (GPW) • {ikeUnits} szt.</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={fetchEtfQuote}
+                    disabled={isLoadingEtf}
+                    title={
+                      etfLastFetched
+                        ? `Odśwież kurs (ostatnio: ${new Date(etfLastFetched).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })})`
+                        : 'Odśwież aktualny kurs ETFSP500 z GPW'
+                    }
+                    className="p-1 rounded-lg text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isLoadingEtf ? 'animate-spin text-[#d99b5a]' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenIkePortfolioEditor}
+                    title="Dokup jednostki lub edytuj stan IKE"
+                    className="px-2 py-0.5 rounded-lg text-[10px] font-mono bg-[#241b14] hover:bg-[#32241a] text-[#f1c38e] border border-[#d99b5a]/30 transition-colors"
+                  >
+                    + Dokup
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                <div className="flex items-baseline gap-2 whitespace-nowrap">
+                  <span className="text-xl sm:text-2xl font-semibold text-[#f5ede4] font-mono privacy-mask">
+                    {ikeCurrentValue.toLocaleString('pl-PL', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{' '}
+                    zł
+                  </span>
+                  <span
+                    className={`text-xs font-mono font-semibold privacy-mask ${
+                      ikeProfitPln >= 0 ? 'text-[#7ec29a]' : 'text-[#e07a68]'
+                    }`}
+                  >
+                    {ikeProfitPln >= 0 ? '+' : ''}
+                    {ikeProfitPln.toLocaleString('pl-PL', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{' '}
+                    zł ({ikeProfitPercent >= 0 ? '+' : ''}
+                    {ikeProfitPercent.toFixed(1)}%)
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[#9e8f82] pt-1 border-t border-[#261d17]">
+                <span className="whitespace-nowrap">
+                  Kurs:{' '}
+                  <strong className="text-[#f5ede4]">
+                    {etfLivePrice.toLocaleString('pl-PL', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{' '}
+                    zł
+                  </strong>
+                  {etfChangePercent !== null && (
+                    <span
+                      className={`ml-1 text-[10px] ${
+                        etfChangePercent >= 0 ? 'text-[#7ec29a]' : 'text-[#e07a68]'
+                      }`}
+                    >
+                      ({etfChangePercent >= 0 ? '+' : ''}
+                      {etfChangePercent.toFixed(2)}%)
+                    </span>
+                  )}
+                </span>
+                <span className="whitespace-nowrap privacy-mask">
+                  Wkład: {ikeInvestedCost.toLocaleString('pl-PL', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} zł
+                </span>
+              </div>
+
+              {/* Inline form: + Dokup jednostki / Edytuj stan */}
+              {isEditingIkePortfolio && (
+                <form
+                  onSubmit={handleSaveIkePortfolio}
+                  className="mt-2 pt-2.5 border-t border-[#2e231c] space-y-2.5 animate-in fade-in duration-150"
+                >
+                  <div className="flex items-center gap-1 p-0.5 rounded-full bg-[#120e0a] border border-[#2e231c] text-[10px] font-mono w-fit">
+                    <button
+                      type="button"
+                      onClick={() => setIkeEditMode('buy')}
+                      className={`px-2.5 py-1 rounded-full transition-all ${
+                        ikeEditMode === 'buy'
+                          ? 'bg-[#d99b5a] text-[#120e0a] font-semibold'
+                          : 'text-[#9e8f82] hover:text-[#f5ede4]'
+                      }`}
+                    >
+                      Dokup szt.
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIkeEditMode('set')}
+                      className={`px-2.5 py-1 rounded-full transition-all ${
+                        ikeEditMode === 'set'
+                          ? 'bg-[#d99b5a] text-[#120e0a] font-semibold'
+                          : 'text-[#9e8f82] hover:text-[#f5ede4]'
+                      }`}
+                    >
+                      Ustaw stan
+                    </button>
+                  </div>
+
+                  {ikeEditMode === 'buy' ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[10px] text-[#9e8f82] font-mono block mb-0.5">
+                          Ile szt. dokupiono
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0.0001"
+                          required
+                          value={ikeBuyUnitsInput}
+                          onChange={(e) => setIkeBuyUnitsInput(e.target.value)}
+                          className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-2.5 py-1.5 text-xs font-mono text-[#f5ede4] outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-[#9e8f82] font-mono block mb-0.5">
+                          Cena za 1 szt. (zł)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="1"
+                          required
+                          value={ikeBuyPriceInput}
+                          onChange={(e) => setIkeBuyPriceInput(e.target.value)}
+                          className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-2.5 py-1.5 text-xs font-mono text-[#f5ede4] outline-none"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[10px] text-[#9e8f82] font-mono block mb-0.5">
+                          Łącznie szt. ETF
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          required
+                          value={ikeSetUnitsInput}
+                          onChange={(e) => setIkeSetUnitsInput(e.target.value)}
+                          className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-2.5 py-1.5 text-xs font-mono text-[#f5ede4] outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-[#9e8f82] font-mono block mb-0.5">
+                          Łączny wkład (zł)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          required
+                          value={ikeSetCostInput}
+                          onChange={(e) => setIkeSetCostInput(e.target.value)}
+                          className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-2.5 py-1.5 text-xs font-mono text-[#f5ede4] outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingIkePortfolio(false)}
+                      className="px-2.5 py-1 rounded-lg text-[11px] text-[#9e8f82] hover:text-[#f5ede4]"
+                    >
+                      Anuluj
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-3 py-1 rounded-lg bg-[#f5ede4] text-[#120e0a] text-[11px] font-semibold"
+                    >
+                      Zapisz
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+
+            {/* Kumulacyjny licznik wpłat 2027 (200 zł/mc) */}
             <div className="space-y-1.5">
               <div className="flex items-baseline justify-between gap-2 font-mono">
                 <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-                  <span className="text-xl sm:text-2xl font-semibold text-[#7ec29a] privacy-mask">
-                    {ikeTotalSaved.toLocaleString('pl-PL')} zł
+                  <span className="text-sm font-semibold text-[#7ec29a] privacy-mask">
+                    Wpłaty 2027: {ikeTotalSaved.toLocaleString('pl-PL')} zł
                   </span>
-                  <span className="text-xs text-[#9e8f82]">/ {ikeYearlyTarget.toLocaleString('pl-PL')} zł</span>
+                  <span className="text-[11px] text-[#9e8f82]">/ {ikeYearlyTarget.toLocaleString('pl-PL')} zł</span>
                 </div>
                 <span className="text-[11px] text-[#9e8f82] whitespace-nowrap">
                   {ikeChecked.length}/12 mies.

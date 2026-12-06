@@ -92,7 +92,28 @@ const LEGACY_SEEDED_GOAL_IDS = new Set([
 const DEFAULT_GOALS_2027_TRACKER: Goals2027Tracker = {
   ikeCheckedMonths: [],
   cushionCheckedMonths: [],
+  ikeUnits: 2,
+  ikeInvestedCost: 590,
+  ikeLastPrice: 311.6,
 };
+
+const normalizeGoals2027Tracker = (raw: any): Goals2027Tracker => ({
+  ikeCheckedMonths: Array.isArray(raw?.ikeCheckedMonths) ? raw.ikeCheckedMonths : [],
+  cushionCheckedMonths: Array.isArray(raw?.cushionCheckedMonths) ? raw.cushionCheckedMonths : [],
+  ikeUnits:
+    typeof raw?.ikeUnits === 'number' && !isNaN(raw.ikeUnits)
+      ? raw.ikeUnits
+      : DEFAULT_GOALS_2027_TRACKER.ikeUnits,
+  ikeInvestedCost:
+    typeof raw?.ikeInvestedCost === 'number' && !isNaN(raw.ikeInvestedCost)
+      ? raw.ikeInvestedCost
+      : DEFAULT_GOALS_2027_TRACKER.ikeInvestedCost,
+  ikeLastPrice:
+    typeof raw?.ikeLastPrice === 'number' && !isNaN(raw.ikeLastPrice) && raw.ikeLastPrice > 0
+      ? raw.ikeLastPrice
+      : DEFAULT_GOALS_2027_TRACKER.ikeLastPrice,
+  ikeLastUpdatedAt: typeof raw?.ikeLastUpdatedAt === 'string' ? raw.ikeLastUpdatedAt : undefined,
+});
 
 const DEFAULT_API_KEY = (import.meta.env.VITE_OPENAI_API_KEY as string) || '';
 
@@ -153,16 +174,12 @@ export function App() {
     }
   });
 
-  // Live monthly checkmark tracker for 2027 fixed goals (IKE 200 zł/mc + Poduszka 150 zł/mc)
+  // Live monthly checkmark tracker for 2027 fixed goals (IKE 200 zł/mc + ETFSP500 + Poduszka 150 zł/mc)
   const [goals2027Tracker, setGoals2027Tracker] = useState<Goals2027Tracker>(() => {
     try {
       const saved = localStorage.getItem('taskhub_goals_2027_tracker');
       if (saved) {
-        const parsed = JSON.parse(saved);
-        return {
-          ikeCheckedMonths: Array.isArray(parsed?.ikeCheckedMonths) ? parsed.ikeCheckedMonths : [],
-          cushionCheckedMonths: Array.isArray(parsed?.cushionCheckedMonths) ? parsed.cushionCheckedMonths : [],
-        };
+        return normalizeGoals2027Tracker(JSON.parse(saved));
       }
     } catch {}
     return DEFAULT_GOALS_2027_TRACKER;
@@ -667,14 +684,7 @@ export function App() {
             }
           }
           if (goals2027TrackerRow && goals2027TrackerRow.data) {
-            setGoals2027Tracker({
-              ikeCheckedMonths: Array.isArray(goals2027TrackerRow.data.ikeCheckedMonths)
-                ? goals2027TrackerRow.data.ikeCheckedMonths
-                : [],
-              cushionCheckedMonths: Array.isArray(goals2027TrackerRow.data.cushionCheckedMonths)
-                ? goals2027TrackerRow.data.cushionCheckedMonths
-                : [],
-            });
+            setGoals2027Tracker(normalizeGoals2027Tracker(goals2027TrackerRow.data));
           }
           if (monthlyReportsRow && Array.isArray(monthlyReportsRow.data)) {
             // Merge cloud & local reports by id so no archived month is ever lost
@@ -760,14 +770,7 @@ export function App() {
             );
           }
           if (payload.new && payload.new.key === 'goals_2027_tracker' && payload.new.data) {
-            setGoals2027Tracker({
-              ikeCheckedMonths: Array.isArray(payload.new.data.ikeCheckedMonths)
-                ? payload.new.data.ikeCheckedMonths
-                : [],
-              cushionCheckedMonths: Array.isArray(payload.new.data.cushionCheckedMonths)
-                ? payload.new.data.cushionCheckedMonths
-                : [],
-            });
+            setGoals2027Tracker(normalizeGoals2027Tracker(payload.new.data));
           }
           if (payload.new && payload.new.key === 'monthly_reports' && Array.isArray(payload.new.data)) {
             saveAllMonthlyReportsLocal(payload.new.data);
