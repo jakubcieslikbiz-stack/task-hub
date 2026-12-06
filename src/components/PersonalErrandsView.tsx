@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import type { Task, FixedBillItem, MonthlyBillsData, StickyNoteColor } from '../types';
+import type { Task, FixedBillItem, MonthlyBillsData, StickyNoteColor, YearlyGoal, YearlyGoalCategory } from '../types';
+import confetti from 'canvas-confetti';
 import {
   POLISH_MONTH_NAMES,
 } from '../lib/monthlyReport';
@@ -37,6 +38,7 @@ import {
   Info,
   Pencil,
   StickyNote as StickyIcon,
+  Target,
 } from 'lucide-react';
 
 interface PersonalErrandsViewProps {
@@ -66,7 +68,20 @@ interface PersonalErrandsViewProps {
   ) => void;
   onAddFixedBill: (bill: FixedBillItem) => void;
   onDeleteFixedBill: (billId: string) => void;
+  goals2027?: YearlyGoal[];
+  onUpdateGoals2027?: (goals: YearlyGoal[]) => void;
 }
+
+const GOAL_CATEGORIES: Record<
+  YearlyGoalCategory,
+  { label: string; color: string }
+> = {
+  business: { label: 'Biznes', color: 'bg-[#d99b5a]/15 text-[#f1c38e] border-[#d99b5a]/35' },
+  finance: { label: 'Finanse', color: 'bg-[#7ec29a]/15 text-[#9ee2b9] border-[#7ec29a]/35' },
+  health: { label: 'Zdrowie', color: 'bg-[#e07a68]/15 text-[#f19b8c] border-[#e07a68]/35' },
+  personal: { label: 'Rozwój', color: 'bg-[#b49be2]/15 text-[#d4bcf6] border-[#b49be2]/35' },
+  travel: { label: 'Podróże', color: 'bg-[#6ba4cd]/15 text-[#a9d0ed] border-[#6ba4cd]/35' },
+};
 
 const BILL_ICONS: Record<string, React.ReactNode> = {
   Home: <Home className="w-5 h-5" />,
@@ -159,6 +174,8 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
   onUpdateMonthlyBill,
   onAddFixedBill,
   onDeleteFixedBill,
+  goals2027 = [],
+  onUpdateGoals2027,
 }) => {
   const now = new Date();
   const [currentYear, setCurrentYear] = useState(now.getFullYear());
@@ -194,6 +211,101 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
 
   // Inline edit state for slim constant fixed-amount bills (Czynsz, Rata kredytu, Księgowość)
   const [editingFixedBillId, setEditingFixedBillId] = useState<string | null>(null);
+
+  // Cele na 2027 state
+  const [isAddingGoal, setIsAddingGoal] = useState(false);
+  const [newGoalTitle, setNewGoalTitle] = useState('');
+  const [newGoalCategory, setNewGoalCategory] = useState<YearlyGoalCategory>('finance');
+  const [newGoalQuarter, setNewGoalQuarter] = useState<'Q1' | 'Q2' | 'Q3' | 'Q4' | ''>('');
+  const [newGoalNotes, setNewGoalNotes] = useState('');
+  const [editingGoalId, setEditingGoalId] = useState<string | null>(null);
+  const [editGoalTitle, setEditGoalTitle] = useState('');
+  const [editGoalNotes, setEditGoalNotes] = useState('');
+  const [editGoalCategory, setEditGoalCategory] = useState<YearlyGoalCategory>('finance');
+  const [editGoalQuarter, setEditGoalQuarter] = useState<'Q1' | 'Q2' | 'Q3' | 'Q4' | ''>('');
+
+  const handleCreateGoal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newGoalTitle.trim() || !onUpdateGoals2027) return;
+    const goal: YearlyGoal = {
+      id: `goal_2027_${Date.now()}`,
+      title: newGoalTitle.trim(),
+      category: newGoalCategory,
+      targetQuarter: newGoalQuarter || undefined,
+      notes: newGoalNotes.trim() || undefined,
+      completed: false,
+      createdAt: new Date().toISOString(),
+    };
+    onUpdateGoals2027([goal, ...goals2027]);
+    setNewGoalTitle('');
+    setNewGoalNotes('');
+    setNewGoalQuarter('');
+    setIsAddingGoal(false);
+  };
+
+  const handleToggleGoal = (goalId: string) => {
+    if (!onUpdateGoals2027) return;
+    const target = goals2027.find((g) => g.id === goalId);
+    if (target && !target.completed) {
+      confetti({
+        particleCount: 55,
+        spread: 65,
+        origin: { y: 0.78 },
+        colors: ['#f5ede4', '#d99b5a', '#7ec29a', '#fbbf24'],
+      });
+    }
+    onUpdateGoals2027(
+      goals2027.map((g) =>
+        g.id === goalId
+          ? {
+              ...g,
+              completed: !g.completed,
+              completedAt: !g.completed ? new Date().toISOString() : undefined,
+            }
+          : g
+      )
+    );
+  };
+
+  const handleStartEditGoal = (goal: YearlyGoal) => {
+    setEditingGoalId(goal.id);
+    setEditGoalTitle(goal.title);
+    setEditGoalNotes(goal.notes || '');
+    setEditGoalCategory(goal.category || 'finance');
+    setEditGoalQuarter(goal.targetQuarter || '');
+  };
+
+  const handleSaveEditGoal = (e: React.FormEvent, goalId: string) => {
+    e.preventDefault();
+    if (!editGoalTitle.trim() || !onUpdateGoals2027) return;
+    onUpdateGoals2027(
+      goals2027.map((g) =>
+        g.id === goalId
+          ? {
+              ...g,
+              title: editGoalTitle.trim(),
+              notes: editGoalNotes.trim() || undefined,
+              category: editGoalCategory,
+              targetQuarter: editGoalQuarter || undefined,
+            }
+          : g
+      )
+    );
+    setEditingGoalId(null);
+  };
+
+  const handleDeleteGoal = (goalId: string) => {
+    if (!onUpdateGoals2027) return;
+    onUpdateGoals2027(goals2027.filter((g) => g.id !== goalId));
+  };
+
+  const completedGoalsCount = goals2027.filter((g) => g.completed).length;
+  const goalsProgressPercent =
+    goals2027.length > 0 ? Math.round((completedGoalsCount / goals2027.length) * 100) : 0;
+  const sortedGoals2027 = [...goals2027].sort((a, b) => {
+    if (a.completed !== b.completed) return a.completed ? 1 : -1;
+    return b.createdAt.localeCompare(a.createdAt);
+  });
 
   // Filter personal errands tasks
   const personalTasks = tasks.filter((t) => t.category === 'personal');
@@ -1265,6 +1377,319 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                         Załatwione ✓
                       </span>
                     )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* SECTION 3: CELE NA 2027 */}
+      <div className="pt-8 border-t border-[#2e231c]/70">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-[#2a1e16] border border-[#d99b5a]/40 flex items-center justify-center text-[#d99b5a] shadow-sm">
+              <Target className="w-4 h-4" />
+            </div>
+            <h2 className="text-lg font-light text-[#f5ede4] flex items-center gap-2">
+              <span>Cele na 2027</span>
+              {goals2027.length > 0 && (
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-mono border whitespace-nowrap ${
+                    goalsProgressPercent === 100
+                      ? 'bg-[#7ec29a]/20 text-[#9ee2b9] border-[#7ec29a]/40'
+                      : 'bg-[#d99b5a]/15 text-[#f1c38e] border-[#d99b5a]/30'
+                  }`}
+                >
+                  {completedGoalsCount}/{goals2027.length} • {goalsProgressPercent}%
+                </span>
+              )}
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsAddingGoal((prev) => !prev)}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#d99b5a] hover:bg-[#e6a867] text-[#120e0a] text-xs font-semibold shadow-lg shadow-[#d99b5a]/20 transition-all active:scale-95 whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+            <span>Nowy cel</span>
+          </button>
+        </div>
+
+        {/* Progress Bar */}
+        {goals2027.length > 0 && (
+          <div className="mb-4 w-full h-2 rounded-full bg-[#1a130e] border border-[#2e231c] overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all duration-500 ${
+                goalsProgressPercent === 100
+                  ? 'bg-gradient-to-r from-[#5ea378] to-[#7ec29a]'
+                  : 'bg-gradient-to-r from-[#d99b5a] to-[#f1c38e]'
+              }`}
+              style={{ width: `${goalsProgressPercent}%` }}
+            />
+          </div>
+        )}
+
+        {/* Inline Add Goal Form */}
+        {isAddingGoal && (
+          <form
+            onSubmit={handleCreateGoal}
+            className="mb-5 p-4 sm:p-5 rounded-3xl border border-[#d99b5a]/45 bg-[#1a130e]/95 shadow-2xl space-y-3 animate-in fade-in slide-in-from-top-2 duration-200"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Target className="w-4 h-4 text-[#d99b5a]" />
+                <h3 className="text-sm font-semibold text-[#f5ede4]">Nowy cel na 2027</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAddingGoal(false)}
+                className="text-[#9e8f82] hover:text-[#f5ede4]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <input
+              type="text"
+              required
+              placeholder="np. Nadpłacić 60 000 zł kredytu, Uruchomić nowy projekt..."
+              value={newGoalTitle}
+              onChange={(e) => setNewGoalTitle(e.target.value)}
+              className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-3.5 py-2.5 text-sm text-[#f5ede4] placeholder-[#6b5b4f] outline-none"
+              autoFocus
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {/* Category pills */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(Object.keys(GOAL_CATEGORIES) as YearlyGoalCategory[]).map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setNewGoalCategory(cat)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-all ${
+                      newGoalCategory === cat
+                        ? 'bg-[#f5ede4] text-[#120e0a] border-[#f5ede4] font-semibold'
+                        : `${GOAL_CATEGORIES[cat].color} opacity-75 hover:opacity-100`
+                    }`}
+                  >
+                    {GOAL_CATEGORIES[cat].label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Optional Quarter */}
+              <div className="flex items-center gap-1 p-0.5 rounded-full bg-[#120e0a] border border-[#2e231c] text-[10px] font-mono">
+                {(['', 'Q1', 'Q2', 'Q3', 'Q4'] as const).map((q) => (
+                  <button
+                    key={q || 'all'}
+                    type="button"
+                    onClick={() => setNewGoalQuarter(q)}
+                    className={`px-2 py-1 rounded-full transition-all ${
+                      newGoalQuarter === q
+                        ? 'bg-[#d99b5a] text-[#120e0a] font-semibold'
+                        : 'text-[#9e8f82] hover:text-[#f5ede4]'
+                    }`}
+                  >
+                    {q || 'Cały rok'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <input
+              type="text"
+              placeholder="Krótka notatka / krok (opcjonalnie)..."
+              value={newGoalNotes}
+              onChange={(e) => setNewGoalNotes(e.target.value)}
+              className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-3.5 py-2 text-xs text-[#f5ede4] placeholder-[#6b5b4f] outline-none"
+            />
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setIsAddingGoal(false)}
+                className="px-3.5 py-2 rounded-xl text-xs text-[#9e8f82] hover:text-[#f5ede4]"
+              >
+                Anuluj
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-xl bg-[#f5ede4] hover:bg-white text-[#120e0a] text-xs font-semibold shadow-md active:scale-95 transition-all"
+              >
+                Dodaj cel
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Goals List */}
+        {sortedGoals2027.length === 0 ? (
+          <div className="glass-panel rounded-3xl border border-dashed border-[#382b20] p-7 text-center">
+            <Target className="w-6 h-6 text-[#d99b5a]/70 mx-auto mb-2" />
+            <p className="text-sm text-[#c4b5a5] font-light">Brak zapisanych celów na 2027</p>
+            <button
+              type="button"
+              onClick={() => setIsAddingGoal(true)}
+              className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2a1e16] hover:bg-[#382b20] text-[#f1c38e] border border-[#d99b5a]/35 text-xs font-medium transition-all active:scale-95"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Dodaj pierwszy cel</span>
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {sortedGoals2027.map((goal) => {
+              const catMeta = goal.category ? GOAL_CATEGORIES[goal.category] : null;
+              const isEditing = editingGoalId === goal.id;
+
+              if (isEditing) {
+                return (
+                  <form
+                    key={goal.id}
+                    onSubmit={(e) => handleSaveEditGoal(e, goal.id)}
+                    className="glass-panel rounded-2xl border border-[#d99b5a]/50 p-3.5 space-y-2.5"
+                  >
+                    <input
+                      type="text"
+                      required
+                      value={editGoalTitle}
+                      onChange={(e) => setEditGoalTitle(e.target.value)}
+                      className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-3 py-2 text-sm text-[#f5ede4] outline-none"
+                      autoFocus
+                    />
+                    <input
+                      type="text"
+                      placeholder="Notatka (opcjonalnie)..."
+                      value={editGoalNotes}
+                      onChange={(e) => setEditGoalNotes(e.target.value)}
+                      className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-3 py-1.5 text-xs text-[#f5ede4] outline-none"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap gap-1">
+                        {(Object.keys(GOAL_CATEGORIES) as YearlyGoalCategory[]).map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setEditGoalCategory(cat)}
+                            className={`px-2 py-0.5 rounded-full text-[10px] border transition-all ${
+                              editGoalCategory === cat
+                                ? 'bg-[#f5ede4] text-[#120e0a] border-[#f5ede4] font-semibold'
+                                : `${GOAL_CATEGORIES[cat].color} opacity-75`
+                            }`}
+                          >
+                            {GOAL_CATEGORIES[cat].label}
+                          </button>
+                        ))}
+                      </div>
+                      <select
+                        value={editGoalQuarter}
+                        onChange={(e) => setEditGoalQuarter(e.target.value as any)}
+                        className="bg-[#120e0a] border border-[#382b20] rounded-lg px-2 py-1 text-[11px] font-mono text-[#f5ede4] outline-none"
+                      >
+                        <option value="">Cały rok</option>
+                        <option value="Q1">Q1</option>
+                        <option value="Q2">Q2</option>
+                        <option value="Q3">Q3</option>
+                        <option value="Q4">Q4</option>
+                      </select>
+                    </div>
+                    <div className="flex justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setEditingGoalId(null)}
+                        className="px-3 py-1.5 rounded-xl text-xs text-[#9e8f82] hover:text-[#f5ede4]"
+                      >
+                        Anuluj
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 rounded-xl bg-[#f5ede4] text-[#120e0a] text-xs font-semibold"
+                      >
+                        Zapisz
+                      </button>
+                    </div>
+                  </form>
+                );
+              }
+
+              return (
+                <div
+                  key={goal.id}
+                  className={`glass-panel rounded-2xl border p-3.5 sm:p-4 transition-all flex items-start justify-between gap-3 ${
+                    goal.completed
+                      ? 'border-[#7ec29a]/30 bg-[#151b16]/75 opacity-75'
+                      : 'border-[#2e231c] hover:border-[#d99b5a]/40'
+                  }`}
+                >
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleGoal(goal.id)}
+                      className={`mt-0.5 w-6 h-6 rounded-full border flex items-center justify-center shrink-0 transition-all active:scale-90 ${
+                        goal.completed
+                          ? 'bg-[#7ec29a] border-[#7ec29a] text-[#120e0a] shadow-sm shadow-[#7ec29a]/30'
+                          : 'border-[#4a392d] hover:border-[#d99b5a] text-transparent'
+                      }`}
+                      title={goal.completed ? 'Cofnij ukończenie' : 'Oznacz cel jako zrealizowany'}
+                    >
+                      <Check className="w-3.5 h-3.5 stroke-[3]" />
+                    </button>
+
+                    <div className="min-w-0 flex-1">
+                      <h3
+                        className={`text-sm font-medium leading-snug break-words ${
+                          goal.completed ? 'line-through text-[#8c8075]' : 'text-[#f5ede4]'
+                        }`}
+                      >
+                        {goal.title}
+                      </h3>
+
+                      {goal.notes && (
+                        <p className="text-xs text-[#9e8f82] mt-1 leading-relaxed break-words">
+                          {goal.notes}
+                        </p>
+                      )}
+
+                      {(catMeta || goal.targetQuarter) && (
+                        <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                          {catMeta && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-medium border ${catMeta.color}`}
+                            >
+                              {catMeta.label}
+                            </span>
+                          )}
+                          {goal.targetQuarter && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#251b14] text-[#c4b5a5] border border-[#382b20]">
+                              {goal.targetQuarter} 2027
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleStartEditGoal(goal)}
+                      className="p-1.5 rounded-full text-[#7a6b5e] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors"
+                      title="Edytuj cel"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteGoal(goal.id)}
+                      className="p-1.5 rounded-full text-[#7a6b5e] hover:text-[#e07a68] hover:bg-[#2a1411] transition-colors"
+                      title="Usuń cel"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
               );

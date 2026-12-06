@@ -60,7 +60,7 @@ import {
   autoAlignMortgageAndBillsOnLoad,
   MORTGAGE_OVERPAYMENT_BILL_ID,
 } from './lib/mortgageSync';
-import type { FixedBillItem, MonthlyBillsData, StickyNoteColor, MortgageConfig, MortgagePaymentRecord } from './types';
+import type { FixedBillItem, MonthlyBillsData, StickyNoteColor, MortgageConfig, MortgagePaymentRecord, YearlyGoal } from './types';
 import {
   getStoredCredentials,
   saveStoredCredentials,
@@ -121,6 +121,16 @@ export function App() {
       return saved ? JSON.parse(saved) : INITIAL_NOTES;
     } catch {
       return INITIAL_NOTES;
+    }
+  });
+
+  // Yearly Goals 2027 state
+  const [goals2027, setGoals2027] = useState<YearlyGoal[]>(() => {
+    try {
+      const saved = localStorage.getItem('taskhub_goals_2027');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
     }
   });
 
@@ -523,6 +533,10 @@ export function App() {
   }, [notes]);
 
   useEffect(() => {
+    localStorage.setItem('taskhub_goals_2027', JSON.stringify(goals2027));
+  }, [goals2027]);
+
+  useEffect(() => {
     localStorage.setItem('taskhub_costs', JSON.stringify(costs));
   }, [costs]);
 
@@ -555,6 +569,7 @@ export function App() {
           const authRow = data.find((r) => r.key === 'auth');
           const fixedBillsRow = data.find((r) => r.key === 'fixed_bills');
           const monthlyBillsRow = data.find((r) => r.key === 'monthly_bills');
+          const goals2027Row = data.find((r) => r.key === 'goals_2027');
 
           if (tasksRow && Array.isArray(tasksRow.data)) {
             const sanitized = sanitizeTasks(tasksRow.data);
@@ -597,6 +612,9 @@ export function App() {
             setMonthlyBills(monthlyBillsRow.data);
             saveStoredMonthlyBills(monthlyBillsRow.data);
           }
+          if (goals2027Row && Array.isArray(goals2027Row.data)) {
+            setGoals2027(goals2027Row.data);
+          }
           if (authRow && authRow.data && authRow.data.hash && authRow.data.salt) {
             setAuthCredentials(authRow.data);
             saveStoredCredentials(authRow.data);
@@ -610,6 +628,7 @@ export function App() {
             { key: 'portfolio', data: portfolioProjects },
             { key: 'fixed_bills', data: fixedBills },
             { key: 'monthly_bills', data: monthlyBills },
+            { key: 'goals_2027', data: goals2027 },
           ]);
           setCloudSynced(true);
         }
@@ -652,6 +671,9 @@ export function App() {
             setMonthlyBills(payload.new.data);
             saveStoredMonthlyBills(payload.new.data);
           }
+          if (payload.new && payload.new.key === 'goals_2027' && Array.isArray(payload.new.data)) {
+            setGoals2027(payload.new.data);
+          }
           if (payload.new && payload.new.key === 'auth' && payload.new.data?.hash) {
             setAuthCredentials(payload.new.data);
             saveStoredCredentials(payload.new.data);
@@ -691,6 +713,26 @@ export function App() {
       setCloudSynced(true);
     } catch {}
   }, []);
+
+  const syncGoals2027ToCloud = useCallback(async (updatedGoals: YearlyGoal[]) => {
+    if (!supabase || isInitialRemoteLoad.current) return;
+    try {
+      await supabase.from('taskhub_state').upsert({
+        key: 'goals_2027',
+        data: updatedGoals,
+        updated_at: new Date().toISOString(),
+      });
+      setCloudSynced(true);
+    } catch {}
+  }, []);
+
+  const handleUpdateGoals2027 = useCallback(
+    (updatedGoals: YearlyGoal[]) => {
+      setGoals2027(updatedGoals);
+      syncGoals2027ToCloud(updatedGoals);
+    },
+    [syncGoals2027ToCloud]
+  );
   const syncTasksToCloud = useCallback(async (updatedTasks: Task[]) => {
     if (!supabase || isInitialRemoteLoad.current) return;
     try {
@@ -1792,6 +1834,8 @@ export function App() {
               onUpdateMonthlyBill={handleUpdateMonthlyBill}
               onAddFixedBill={handleAddFixedBill}
               onDeleteFixedBill={handleDeleteFixedBill}
+              goals2027={goals2027}
+              onUpdateGoals2027={handleUpdateGoals2027}
             />
           ) : currentView === 'reminders' ? (
             <RemindersScheduleView

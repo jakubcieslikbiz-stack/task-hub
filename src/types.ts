@@ -179,3 +179,16 @@ export interface MonthlyReport {
   orders: MonthlyReportOrder[];
   executiveNotes?: string;
 }
+
+export type YearlyGoalCategory = 'business' | 'finance' | 'health' | 'personal' | 'travel';
+
+export interface YearlyGoal {
+  id: string;
+  title: string;
+  category?: YearlyGoalCategory;
+  targetQuarter?: 'Q1' | 'Q2' | 'Q3' | 'Q4';
+  notes?: string;
+  completed: boolean;
+  createdAt: string;
+  completedAt?: string;
+}
