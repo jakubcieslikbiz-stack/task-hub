@@ -1634,120 +1634,125 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
           </button>
         </div>
 
-        {/* STAŁY CEL 1: ROCZNY PRZYCHÓD 300 000 ZŁ (JEDEN DUŻY LICZNIK ZA CAŁY 2027) */}
-        <div className="glass-panel rounded-3xl border border-[#d99b5a]/35 p-4 sm:p-5 space-y-3 shadow-xl">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-[#d99b5a]/15 border border-[#d99b5a]/35 flex items-center justify-center text-[#d99b5a] shrink-0">
-                <TrendingUp className="w-4 h-4" />
+        {/* STAŁE CELE 1 & 2 OBOK SIEBIE: ROCZNY PRZYCHÓD 300K + ŚREDNIA NADPŁAT 5 000 ZŁ */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {/* STAŁY CEL 1: ROCZNY PRZYCHÓD 300 000 ZŁ */}
+          <div className="glass-panel rounded-3xl border border-[#d99b5a]/35 p-4 sm:p-5 flex flex-col justify-between gap-3 shadow-xl">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-[#d99b5a]/15 border border-[#d99b5a]/35 flex items-center justify-center text-[#d99b5a] shrink-0">
+                  <TrendingUp className="w-4 h-4" />
+                </div>
+                <span className="text-sm sm:text-base font-medium text-[#f5ede4] truncate">
+                  Roczny przychód 2027
+                </span>
               </div>
-              <span className="text-sm sm:text-base font-medium text-[#f5ede4] truncate">
-                Roczny przychód 2027
-              </span>
-            </div>
-            <span
-              className={`px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold border whitespace-nowrap shrink-0 privacy-mask ${
-                revenue2027 >= REVENUE_2027_TARGET
-                  ? 'bg-[#7ec29a]/20 text-[#9ee2b9] border-[#7ec29a]/40'
-                  : 'bg-[#d99b5a]/15 text-[#f1c38e] border-[#d99b5a]/35'
-              }`}
-            >
-              {revenue2027Percent.toFixed(1)}%
-            </span>
-          </div>
-
-          <div className="flex items-baseline justify-between gap-2 flex-wrap">
-            <div className="flex items-baseline gap-2 whitespace-nowrap">
-              <span className="text-2xl sm:text-4xl font-light text-[#f5ede4] font-mono tracking-tight privacy-mask">
-                {revenue2027.toLocaleString('pl-PL')} zł
-              </span>
-              <span className="text-xs sm:text-sm text-[#9e8f82] font-mono">
-                / 300 000 zł
-              </span>
-            </div>
-
-            <span className="text-xs font-mono text-[#9e8f82] privacy-mask whitespace-nowrap">
-              {revenue2027Remaining > 0
-                ? `Pozostało: ${revenue2027Remaining.toLocaleString('pl-PL')} zł`
-                : 'Cel osiągnięty! 🎉'}
-            </span>
-          </div>
-
-          <div className="w-full h-3 rounded-full bg-[#1a130e] border border-[#2e231c] overflow-hidden privacy-mask">
-            <div
-              className={`h-full rounded-full transition-all duration-700 ${
-                revenue2027 >= REVENUE_2027_TARGET
-                  ? 'bg-gradient-to-r from-[#5ea378] to-[#7ec29a]'
-                  : 'bg-gradient-to-r from-[#d99b5a] via-[#e6ab6e] to-[#f5ede4]'
-              }`}
-              style={{ width: `${Math.min(100, revenue2027Percent)}%` }}
-            />
-          </div>
-        </div>
-
-        {/* STAŁY CEL 2: ŚREDNIA NADPŁAT KREDYTU NA KONIEC 2027 (5 000 ZŁ/MC) */}
-        <div className="glass-panel rounded-3xl border border-[#b49be2]/35 p-4 sm:p-5 space-y-3 shadow-xl">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-[#b49be2]/15 border border-[#b49be2]/35 flex items-center justify-center text-[#d4bcf6] shrink-0">
-                <Landmark className="w-4 h-4" />
-              </div>
-              <span className="text-sm sm:text-base font-medium text-[#f5ede4] truncate">
-                Średnia nadpłat kredytu (cel 5 000 zł)
-              </span>
-            </div>
-
-            <span
-              className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold border whitespace-nowrap shrink-0 privacy-mask ${
-                !mortgage2027Pacing.isBelowBase
-                  ? 'bg-[#7ec29a]/20 text-[#9ee2b9] border-[#7ec29a]/40'
-                  : 'bg-[#e07a68]/15 text-[#f19b8c] border-[#e07a68]/35'
-              }`}
-            >
-              {!mortgage2027Pacing.isBelowBase
-                ? `+${Math.round(mortgage2027Pacing.diffToBase).toLocaleString('pl-PL')} zł/mc ✓`
-                : `${Math.round(mortgage2027Pacing.diffToBase).toLocaleString('pl-PL')} zł/mc`}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2 sm:gap-3">
-            <div className="p-2.5 sm:p-3 rounded-2xl bg-[#140e0a] border border-[#2e231c]">
-              <div className="text-[10px] font-mono uppercase text-[#9e8f82] truncate">Aktualna średnia</div>
-              <div className="mt-0.5 text-sm sm:text-lg font-semibold font-mono text-[#f5ede4] privacy-mask whitespace-nowrap">
-                {Math.round(mortgage2027Pacing.averageOverpayment).toLocaleString('pl-PL')} zł
-              </div>
-            </div>
-
-            <div className="p-2.5 sm:p-3 rounded-2xl bg-[#140e0a] border border-[#2e231c]">
-              <div className="text-[10px] font-mono uppercase text-[#9e8f82] truncate">Dopłata do 5k teraz</div>
-              <div
-                className={`mt-0.5 text-sm sm:text-lg font-semibold font-mono privacy-mask whitespace-nowrap ${
-                  mortgage2027Pacing.cumulativeShortfall > 0 ? 'text-[#f19b8c]' : 'text-[#7ec29a]'
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold border whitespace-nowrap shrink-0 privacy-mask ${
+                  revenue2027 >= REVENUE_2027_TARGET
+                    ? 'bg-[#7ec29a]/20 text-[#9ee2b9] border-[#7ec29a]/40'
+                    : 'bg-[#d99b5a]/15 text-[#f1c38e] border-[#d99b5a]/35'
                 }`}
               >
-                {mortgage2027Pacing.cumulativeShortfall > 0
-                  ? `+${Math.round(mortgage2027Pacing.cumulativeShortfall).toLocaleString('pl-PL')} zł`
-                  : '0 zł ✓'}
-              </div>
+                {revenue2027Percent.toFixed(1)}%
+              </span>
             </div>
 
-            <div className="p-2.5 sm:p-3 rounded-2xl bg-[#140e0a] border border-[#2e231c]">
-              <div className="text-[10px] font-mono uppercase text-[#9e8f82] truncate">Tempo na 2027</div>
-              <div className="mt-0.5 text-sm sm:text-lg font-semibold font-mono text-[#d4bcf6] privacy-mask whitespace-nowrap">
-                {mortgage2027Pacing.neededPerRemainingMonth.toLocaleString('pl-PL')} zł/mc
+            <div className="space-y-2">
+              <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+                  <span className="text-2xl sm:text-3xl font-light text-[#f5ede4] font-mono tracking-tight privacy-mask">
+                    {revenue2027.toLocaleString('pl-PL')} zł
+                  </span>
+                  <span className="text-xs text-[#9e8f82] font-mono">
+                    / 300 000 zł
+                  </span>
+                </div>
+
+                <span className="text-[11px] font-mono text-[#9e8f82] privacy-mask whitespace-nowrap">
+                  {revenue2027Remaining > 0
+                    ? `Pozostało: ${revenue2027Remaining.toLocaleString('pl-PL')} zł`
+                    : 'Cel osiągnięty! 🎉'}
+                </span>
+              </div>
+
+              <div className="w-full h-2.5 rounded-full bg-[#1a130e] border border-[#2e231c] overflow-hidden privacy-mask">
+                <div
+                  className={`h-full rounded-full transition-all duration-700 ${
+                    revenue2027 >= REVENUE_2027_TARGET
+                      ? 'bg-gradient-to-r from-[#5ea378] to-[#7ec29a]'
+                      : 'bg-gradient-to-r from-[#d99b5a] via-[#e6ab6e] to-[#f5ede4]'
+                  }`}
+                  style={{ width: `${Math.min(100, revenue2027Percent)}%` }}
+                />
               </div>
             </div>
           </div>
 
-          <div className="w-full h-2.5 rounded-full bg-[#1a130e] border border-[#2e231c] overflow-hidden privacy-mask">
-            <div
-              className={`h-full rounded-full transition-all duration-700 ${
-                !mortgage2027Pacing.isBelowBase
-                  ? 'bg-gradient-to-r from-[#5ea378] to-[#7ec29a]'
-                  : 'bg-gradient-to-r from-[#9b7fd1] to-[#d4bcf6]'
-              }`}
-              style={{ width: `${mortgage2027Pacing.progressPercent}%` }}
-            />
+          {/* STAŁY CEL 2: ŚREDNIA NADPŁAT KREDYTU NA KONIEC 2027 (5 000 ZŁ/MC) */}
+          <div className="glass-panel rounded-3xl border border-[#b49be2]/35 p-4 sm:p-5 flex flex-col justify-between gap-3 shadow-xl">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-[#b49be2]/15 border border-[#b49be2]/35 flex items-center justify-center text-[#d4bcf6] shrink-0">
+                  <Landmark className="w-4 h-4" />
+                </div>
+                <span className="text-sm sm:text-base font-medium text-[#f5ede4] truncate">
+                  Średnia nadpłat (5 000 zł)
+                </span>
+              </div>
+
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold border whitespace-nowrap shrink-0 privacy-mask ${
+                  !mortgage2027Pacing.isBelowBase
+                    ? 'bg-[#7ec29a]/20 text-[#9ee2b9] border-[#7ec29a]/40'
+                    : 'bg-[#e07a68]/15 text-[#f19b8c] border-[#e07a68]/35'
+                }`}
+              >
+                {!mortgage2027Pacing.isBelowBase
+                  ? `+${Math.round(mortgage2027Pacing.diffToBase).toLocaleString('pl-PL')} zł/mc ✓`
+                  : `${Math.round(mortgage2027Pacing.diffToBase).toLocaleString('pl-PL')} zł/mc`}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="p-2 sm:p-2.5 rounded-2xl bg-[#140e0a] border border-[#2e231c] min-w-0">
+                <div className="text-[10px] font-mono uppercase text-[#9e8f82] truncate">Średnia</div>
+                <div className="mt-0.5 text-xs sm:text-sm font-semibold font-mono text-[#f5ede4] privacy-mask whitespace-nowrap">
+                  {Math.round(mortgage2027Pacing.averageOverpayment).toLocaleString('pl-PL')} zł
+                </div>
+              </div>
+
+              <div className="p-2 sm:p-2.5 rounded-2xl bg-[#140e0a] border border-[#2e231c] min-w-0">
+                <div className="text-[10px] font-mono uppercase text-[#9e8f82] truncate">Dopłata do 5k</div>
+                <div
+                  className={`mt-0.5 text-xs sm:text-sm font-semibold font-mono privacy-mask whitespace-nowrap ${
+                    mortgage2027Pacing.cumulativeShortfall > 0 ? 'text-[#f19b8c]' : 'text-[#7ec29a]'
+                  }`}
+                >
+                  {mortgage2027Pacing.cumulativeShortfall > 0
+                    ? `+${Math.round(mortgage2027Pacing.cumulativeShortfall).toLocaleString('pl-PL')} zł`
+                    : '0 zł ✓'}
+                </div>
+              </div>
+
+              <div className="p-2 sm:p-2.5 rounded-2xl bg-[#140e0a] border border-[#2e231c] min-w-0">
+                <div className="text-[10px] font-mono uppercase text-[#9e8f82] truncate">Tempo 2027</div>
+                <div className="mt-0.5 text-xs sm:text-sm font-semibold font-mono text-[#d4bcf6] privacy-mask whitespace-nowrap">
+                  {mortgage2027Pacing.neededPerRemainingMonth.toLocaleString('pl-PL')} zł
+                </div>
+              </div>
+            </div>
+
+            <div className="w-full h-2.5 rounded-full bg-[#1a130e] border border-[#2e231c] overflow-hidden privacy-mask">
+              <div
+                className={`h-full rounded-full transition-all duration-700 ${
+                  !mortgage2027Pacing.isBelowBase
+                    ? 'bg-gradient-to-r from-[#5ea378] to-[#7ec29a]'
+                    : 'bg-gradient-to-r from-[#9b7fd1] to-[#d4bcf6]'
+                }`}
+                style={{ width: `${mortgage2027Pacing.progressPercent}%` }}
+              />
+            </div>
           </div>
         </div>
 
