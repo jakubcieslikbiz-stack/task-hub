@@ -103,25 +103,66 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
     setTimeout(() => setCopiedPhone(false), 2500);
   };
 
+  const ambientOrbs: {
+    top: string;
+    left?: string;
+    right?: string;
+    size: number;
+    color: 'sage' | 'terracotta';
+    intensity: number;
+  }[] = [
+    // Hero
+    { top: '-120px', left: '12%', size: 620, color: 'sage', intensity: 0.24 },
+    { top: '20px', right: '8%', size: 680, color: 'terracotta', intensity: 0.22 },
+    // Zakres prac
+    { top: '18%', right: '-6%', size: 760, color: 'terracotta', intensity: 0.22 },
+    { top: '26%', left: '-4%', size: 540, color: 'sage', intensity: 0.21 },
+    // Realizacje
+    { top: '40%', left: '6%', size: 700, color: 'sage', intensity: 0.22 },
+    { top: '51%', right: '-4%', size: 800, color: 'terracotta', intensity: 0.22 },
+    { top: '62%', left: '0%', size: 580, color: 'terracotta', intensity: 0.20 },
+    // Workflow
+    { top: '73%', right: '8%', size: 680, color: 'sage', intensity: 0.22 },
+    // Kontakt
+    { top: '85%', left: '10%', size: 640, color: 'sage', intensity: 0.22 },
+    { top: '88%', right: '6%', size: 720, color: 'terracotta', intensity: 0.22 },
+  ];
+
   return (
     <div className="relative min-h-screen bg-black text-neutral-100 font-sans selection:bg-neutral-800 selection:text-white antialiased overflow-x-hidden">
-      {/* Continuous full-page ambient blurred brand orbs (Sage Green #8CA168 & Warm Terracotta #864C4C) */}
+      {/* Continuous full-page smooth radial-gradient ambient orbs + micro-dither grain (eliminates 8-bit color banding) */}
       <div className="pointer-events-none select-none absolute inset-0 overflow-hidden z-0">
-        {/* Hero */}
-        <div className="absolute top-[1%] left-[18%] w-80 h-80 rounded-full bg-[#8CA168] opacity-30 blur-[110px]" />
-        <div className="absolute top-[4%] right-[14%] w-96 h-96 rounded-full bg-[#864C4C] opacity-25 blur-[120px]" />
-        {/* Zakres prac */}
-        <div className="absolute top-[19%] right-[4%] w-[420px] h-[420px] rounded-full bg-[#864C4C] opacity-25 blur-[135px]" />
-        <div className="absolute top-[27%] left-[3%] w-64 h-64 rounded-full bg-[#8CA168] opacity-25 blur-[105px]" />
-        {/* Realizacje */}
-        <div className="absolute top-[41%] left-[10%] w-96 h-96 rounded-full bg-[#8CA168] opacity-25 blur-[125px]" />
-        <div className="absolute top-[52%] right-[6%] w-[460px] h-[460px] rounded-full bg-[#864C4C] opacity-25 blur-[140px]" />
-        <div className="absolute top-[63%] left-[5%] w-72 h-72 rounded-full bg-[#864C4C] opacity-25 blur-[115px]" />
-        {/* Workflow */}
-        <div className="absolute top-[74%] right-[14%] w-[360px] h-[360px] rounded-full bg-[#8CA168] opacity-25 blur-[120px]" />
-        {/* Kontakt */}
-        <div className="absolute top-[86%] left-[15%] w-80 h-80 rounded-full bg-[#8CA168] opacity-25 blur-[120px]" />
-        <div className="absolute top-[90%] right-[12%] w-96 h-96 rounded-full bg-[#864C4C] opacity-25 blur-[130px]" />
+        {ambientOrbs.map((orb, idx) => {
+          const rgb = orb.color === 'sage' ? '140, 161, 104' : '150, 78, 78';
+          const a1 = orb.intensity;
+          const a2 = +(orb.intensity * 0.52).toFixed(3);
+          const a3 = +(orb.intensity * 0.18).toFixed(3);
+          const a4 = +(orb.intensity * 0.05).toFixed(3);
+          return (
+            <div
+              key={idx}
+              style={{
+                position: 'absolute',
+                top: orb.top,
+                left: orb.left,
+                right: orb.right,
+                width: `${orb.size}px`,
+                height: `${orb.size}px`,
+                background: `radial-gradient(circle closest-side, rgba(${rgb}, ${a1}) 0%, rgba(${rgb}, ${a2}) 32%, rgba(${rgb}, ${a3}) 60%, rgba(${rgb}, ${a4}) 82%, rgba(${rgb}, 0) 100%)`,
+                transform: 'translateZ(0)',
+              }}
+            />
+          );
+        })}
+
+        {/* Ultra-fine film-grain dither layer so dark gradients have zero visible rings/layers */}
+        <svg className="absolute inset-0 w-full h-full opacity-[0.045] mix-blend-soft-light" aria-hidden="true">
+          <filter id="portfolio-dither-noise">
+            <feTurbulence type="fractalNoise" baseFrequency="0.82" numOctaves="2" stitchTiles="stitch" />
+            <feColorMatrix type="saturate" values="0" />
+          </filter>
+          <rect width="100%" height="100%" filter="url(#portfolio-dither-noise)" />
+        </svg>
       </div>
 
       {/* Editorial Minimalist Navigation Header */}
