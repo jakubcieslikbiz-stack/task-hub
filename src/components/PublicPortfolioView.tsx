@@ -104,9 +104,28 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
   };
 
   return (
-    <div className="min-h-screen bg-black text-neutral-100 font-sans selection:bg-neutral-800 selection:text-white antialiased">
+    <div className="relative min-h-screen bg-black text-neutral-100 font-sans selection:bg-neutral-800 selection:text-white antialiased overflow-x-hidden">
+      {/* Continuous full-page ambient blurred brand orbs (Sage Green #8CA168 & Warm Terracotta #864C4C) */}
+      <div className="pointer-events-none select-none absolute inset-0 overflow-hidden z-0">
+        {/* Hero */}
+        <div className="absolute top-[1%] left-[18%] w-80 h-80 rounded-full bg-[#8CA168] opacity-30 blur-[110px]" />
+        <div className="absolute top-[4%] right-[14%] w-96 h-96 rounded-full bg-[#864C4C] opacity-25 blur-[120px]" />
+        {/* Zakres prac */}
+        <div className="absolute top-[19%] right-[4%] w-[420px] h-[420px] rounded-full bg-[#864C4C] opacity-25 blur-[135px]" />
+        <div className="absolute top-[27%] left-[3%] w-64 h-64 rounded-full bg-[#8CA168] opacity-25 blur-[105px]" />
+        {/* Realizacje */}
+        <div className="absolute top-[41%] left-[10%] w-96 h-96 rounded-full bg-[#8CA168] opacity-25 blur-[125px]" />
+        <div className="absolute top-[52%] right-[6%] w-[460px] h-[460px] rounded-full bg-[#864C4C] opacity-25 blur-[140px]" />
+        <div className="absolute top-[63%] left-[5%] w-72 h-72 rounded-full bg-[#864C4C] opacity-25 blur-[115px]" />
+        {/* Workflow */}
+        <div className="absolute top-[74%] right-[14%] w-[360px] h-[360px] rounded-full bg-[#8CA168] opacity-25 blur-[120px]" />
+        {/* Kontakt */}
+        <div className="absolute top-[86%] left-[15%] w-80 h-80 rounded-full bg-[#8CA168] opacity-25 blur-[120px]" />
+        <div className="absolute top-[90%] right-[12%] w-96 h-96 rounded-full bg-[#864C4C] opacity-25 blur-[130px]" />
+      </div>
+
       {/* Editorial Minimalist Navigation Header */}
-      <header className="sticky top-0 z-40 bg-black/85 backdrop-blur-md border-b border-neutral-900/90 px-6 sm:px-12 py-4 transition-all">
+      <header className="sticky top-0 z-40 bg-black/80 backdrop-blur-md border-b border-neutral-900/90 px-6 sm:px-12 py-4 transition-all">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           <a href="/portfolio" className="group flex items-center">
             <div>
@@ -168,13 +187,7 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
       </header>
 
       {/* Hero Section — Minimalist Editorial Typography with Atmospheric Brand Lighting */}
-      <section className="relative px-6 sm:px-12 pt-20 pb-20 sm:pt-28 sm:pb-28 border-b border-neutral-900 overflow-hidden">
-        {/* Ambient atmospheric lighting spheres inspired by Frame 260.svg: Sage Green & Warm Terracotta */}
-        <div className="pointer-events-none absolute -top-32 left-1/2 -translate-x-1/2 w-full max-w-5xl h-[520px] overflow-hidden opacity-30 blur-[100px] -z-0">
-          <div className="absolute top-12 left-1/4 w-80 h-80 rounded-full bg-[#8CA168]" />
-          <div className="absolute top-24 right-1/4 w-88 h-88 rounded-full bg-[#864C4C]" />
-        </div>
-
+      <section className="relative z-10 px-6 sm:px-12 pt-20 pb-20 sm:pt-28 sm:pb-28 border-b border-neutral-900/80">
         <div className="max-w-7xl mx-auto relative z-10 flex flex-col lg:flex-row lg:items-center gap-10 lg:gap-16">
           {/* Large frameless brand logo on the left */}
           <div className="shrink-0 flex items-center justify-start lg:justify-center">
@@ -237,7 +250,7 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
       </section>
 
       {/* Services Breakdown / Scope of Work */}
-      <section id="uslugi" className="border-b border-neutral-900 bg-neutral-950/40 py-20 sm:py-24 px-6 sm:px-12">
+      <section id="uslugi" className="relative z-10 border-b border-neutral-900/80 bg-neutral-950/35 py-20 sm:py-24 px-6 sm:px-12">
         <div className="max-w-7xl mx-auto space-y-12">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div className="space-y-2">
@@ -294,7 +307,7 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
       </section>
 
       {/* Main Showcase Section */}
-      <main id="projekty" className="max-w-7xl mx-auto px-6 sm:px-12 py-16 sm:py-24 space-y-12">
+      <main id="projekty" className="relative z-10 max-w-7xl mx-auto px-6 sm:px-12 py-16 sm:py-24 space-y-12">
         {/* Category Filters */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6 border-b border-neutral-900 pb-6">
           <div className="flex items-center flex-wrap gap-x-6 gap-y-3">
@@ -392,7 +405,7 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
       </main>
 
       {/* Collaboration Workflow — Architectural Process */}
-      <section className="border-t border-neutral-900 bg-neutral-950/60 py-20 sm:py-28 px-6 sm:px-12">
+      <section className="relative z-10 border-t border-neutral-900/80 bg-neutral-950/40 py-20 sm:py-28 px-6 sm:px-12">
         <div className="max-w-5xl mx-auto space-y-14">
           <div className="space-y-3">
             <span className="text-[10px] font-mono tracking-[0.25em] uppercase text-neutral-500 block">
@@ -444,7 +457,7 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
       </section>
 
       {/* Minimalist Contact Section */}
-      <section className="py-24 sm:py-32 px-6 sm:px-12 border-t border-neutral-900 bg-black">
+      <section className="relative z-10 py-24 sm:py-32 px-6 sm:px-12 border-t border-neutral-900/80 bg-black/30">
         <div className="max-w-4xl mx-auto text-center space-y-8">
           <span className="text-[10px] font-mono tracking-[0.25em] uppercase text-neutral-500 block">
             Kontakt & Zapytania ofertowe
@@ -518,7 +531,7 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
       </section>
 
       {/* Minimalist Footer */}
-      <footer id="kontakt" className="border-t border-neutral-900 py-12 px-6 sm:px-12 text-center text-xs text-neutral-600 font-mono tracking-wider bg-black">
+      <footer id="kontakt" className="relative z-10 border-t border-neutral-900/80 py-12 px-6 sm:px-12 text-center text-xs text-neutral-600 font-mono tracking-wider bg-black/50">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-6">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg border border-neutral-800 bg-[#120f0d] flex items-center justify-center p-1">
