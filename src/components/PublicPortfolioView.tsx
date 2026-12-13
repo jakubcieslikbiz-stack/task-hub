@@ -161,10 +161,7 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
       {/* Editorial Minimalist Navigation Header */}
       <header className="sticky top-0 z-40 bg-black/85 backdrop-blur-md border-b border-neutral-900/90 px-6 sm:px-12 py-4 transition-all">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <a href="/portfolio" className="group flex items-center gap-3.5">
-            <div className="w-10 h-10 rounded-xl border border-neutral-800 bg-[#120f0d] flex items-center justify-center p-1.5 group-hover:border-neutral-600 transition-all shadow-md group-hover:scale-105">
-              <JCStudioLogo variant="dark" withGlow size="custom" className="w-7 h-auto" />
-            </div>
+          <a href="/portfolio" className="group flex items-center">
             <div>
               <span className="block text-xs font-semibold tracking-[0.22em] uppercase text-white group-hover:text-neutral-300 transition-colors">
                 JC Studio • Jakub Cieślik
@@ -235,50 +232,63 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
           <div className="absolute top-24 right-1/4 w-88 h-88 rounded-full bg-[#864C4C]" />
         </div>
 
-        <div className="max-w-5xl mx-auto space-y-8 relative z-10">
-          <div className="flex items-center gap-3">
-            <div className="inline-flex items-center gap-2.5 px-3 py-1 rounded-full border border-neutral-800 bg-neutral-950/80 text-neutral-300 text-[10px] tracking-[0.25em] uppercase font-mono shadow-sm">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#8CA168] animate-pulse" />
-              Wizualizacje 3D & Kompleksowy Marketing Deweloperski
-            </div>
-            <span className="hidden sm:inline-block text-[10px] font-mono text-neutral-500 tracking-widest uppercase">
-              Standaryzacja Brand & CGI
-            </span>
+        <div className="max-w-7xl mx-auto relative z-10 flex flex-col lg:flex-row lg:items-center gap-10 lg:gap-16">
+          {/* Large frameless brand logo on the left */}
+          <div className="shrink-0 flex items-center justify-start lg:justify-center">
+            <JCStudioLogo
+              variant="dark"
+              withGlow
+              size="custom"
+              className="w-36 sm:w-44 lg:w-60 xl:w-72 h-auto"
+            />
           </div>
 
-          <h1 className="text-3xl sm:text-5xl md:text-6xl font-light tracking-tight text-neutral-100 leading-[1.15]">
-            Światło, materiał i forma{' '}
-            <span className="font-serif italic font-normal text-neutral-400">
-              przeniesione w kadr.
-            </span>
-          </h1>
+          {/* Right editorial copy */}
+          <div className="flex-1 min-w-0 space-y-8">
+            <div className="flex items-center gap-3">
+              <div className="inline-flex items-center gap-2.5 px-3 py-1 rounded-full border border-neutral-800 bg-neutral-950/80 text-neutral-300 text-[10px] tracking-[0.25em] uppercase font-mono shadow-sm">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#8CA168] animate-pulse" />
+                Wizualizacje 3D & Kompleksowy Marketing Deweloperski
+              </div>
+              <span className="hidden sm:inline-block text-[10px] font-mono text-neutral-500 tracking-widest uppercase">
+                Standaryzacja Brand & CGI
+              </span>
+            </div>
 
-          <p className="text-sm sm:text-base text-neutral-400 max-w-3xl font-light leading-relaxed">
-            Tworzę fotorealistyczne wizualizacje architektury i wnętrz, precyzyjne rzuty 3D, karty lokali dla biur sprzedaży deweloperów, ujęcia z lotu ptaka (dron), a także wielkoformatowe banery na budowę oraz unikalne loga i branding nieruchomości.
-          </p>
+            <h1 className="text-3xl sm:text-5xl md:text-6xl font-light tracking-tight text-neutral-100 leading-[1.15]">
+              Światło, materiał i forma{' '}
+              <span className="font-serif italic font-normal text-neutral-400">
+                przeniesione w kadr.
+              </span>
+            </h1>
 
-          {/* Minimalist Specs & Services Strip */}
-          <div className="pt-4 flex flex-wrap items-center gap-y-3 gap-x-7 text-[11px] text-neutral-500 font-mono tracking-widest uppercase border-t border-neutral-900/80 pt-6">
-            <span className="flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#8CA168]" />
-              Wizualizacje 4K & Wnętrza
-            </span>
-            <span className="flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#8CA168]" />
-              Rzuty 3D & Karty Lokali
-            </span>
-            <span className="flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#864C4C]" />
-              Lot Ptaka (Dron)
-            </span>
-            <span className="flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#d99b5a]" />
-              Banery Inwestycji & Branding
-            </span>
-            <span className="flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-neutral-600" />
-              Warszawa & Remote
-            </span>
+            <p className="text-sm sm:text-base text-neutral-400 max-w-3xl font-light leading-relaxed">
+              Tworzę fotorealistyczne wizualizacje architektury i wnętrz, precyzyjne rzuty 3D, karty lokali dla biur sprzedaży deweloperów, ujęcia z lotu ptaka (dron), a także wielkoformatowe banery na budowę oraz unikalne loga i branding nieruchomości.
+            </p>
+
+            {/* Minimalist Specs & Services Strip */}
+            <div className="flex flex-wrap items-center gap-y-3 gap-x-7 text-[11px] text-neutral-500 font-mono tracking-widest uppercase border-t border-neutral-900/80 pt-6">
+              <span className="flex items-center gap-2">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#8CA168]" />
+                Wizualizacje 4K & Wnętrza
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#8CA168]" />
+                Rzuty 3D & Karty Lokali
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#864C4C]" />
+                Lot Ptaka (Dron)
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#d99b5a]" />
+                Banery Inwestycji & Branding
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="w-1.5 h-1.5 rounded-full bg-neutral-600" />
+                Warszawa & Remote
+              </span>
+            </div>
           </div>
         </div>
       </section>
