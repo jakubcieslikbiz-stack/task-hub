@@ -1,8 +1,9 @@
-import React, { useId } from 'react';
+import React, { useId, useEffect, useRef } from 'react';
 
 interface JCStudioLogoProps {
   variant?: 'light' | 'dark' | 'monochrome' | 'gold';
   withGlow?: boolean;
+  animated?: boolean;
   size?: 'sm' | 'md' | 'lg' | 'xl' | 'custom';
   className?: string;
   showStudioText?: boolean;
@@ -11,10 +12,12 @@ interface JCStudioLogoProps {
 /**
  * Authentic JC Studio brand mark & logo
  * Exact reproduction of LOGO GŁOWNE.svg (sharp frosted-glass Sage & Terracotta circles + jc studio paths)
+ * Supports subtle 60fps floating glass-lens animation + cursor parallax when `animated` is true.
  */
 export const JCStudioLogo: React.FC<JCStudioLogoProps> = ({
   variant = 'dark',
   withGlow = false,
+  animated = false,
   size = 'md',
   className = '',
   showStudioText = true,
@@ -23,6 +26,107 @@ export const JCStudioLogo: React.FC<JCStudioLogoProps> = ({
   const clip1Id = `jc-glass-1-${uid}`;
   const clip2Id = `jc-glass-2-${uid}`;
   const blurFilterId = `jc-frosted-blur-${uid}`;
+  const sheen1Id = `jc-sheen-1-${uid}`;
+  const sheen2Id = `jc-sheen-2-${uid}`;
+
+  // Refs for 60fps zero-rerender frosted-glass lens drift & subtle cursor parallax
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const pointerTargetRef = useRef({ x: 0, y: 0 });
+  const pointerCurrentRef = useRef({ x: 0, y: 0 });
+
+  const c1ClipRef = useRef<SVGCircleElement | null>(null);
+  const c1BgRef = useRef<SVGCircleElement | null>(null);
+  const c1TintRef = useRef<SVGCircleElement | null>(null);
+  const c1SheenRef = useRef<SVGCircleElement | null>(null);
+  const c1StrokeRef = useRef<SVGCircleElement | null>(null);
+
+  const c2ClipRef = useRef<SVGCircleElement | null>(null);
+  const c2BgRef = useRef<SVGCircleElement | null>(null);
+  const c2TintRef = useRef<SVGCircleElement | null>(null);
+  const c2SheenRef = useRef<SVGCircleElement | null>(null);
+  const c2StrokeRef = useRef<SVGCircleElement | null>(null);
+
+  useEffect(() => {
+    if (!animated || !withGlow) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+
+    let rafId = 0;
+    const startTime = performance.now();
+
+    const setCirclePos = (
+      els: (SVGCircleElement | null)[],
+      cx: number,
+      cy: number,
+      rOffset: number
+    ) => {
+      const cxStr = cx.toFixed(2);
+      const cyStr = cy.toFixed(2);
+      els.forEach((el, i) => {
+        if (!el) return;
+        el.setAttribute('cx', cxStr);
+        el.setAttribute('cy', cyStr);
+        // Subtle breathing radius (stroke circle stays 0.5 smaller)
+        const baseR = i === els.length - 1 ? 100 : 100.5;
+        el.setAttribute('r', (baseR + rOffset).toFixed(2));
+      });
+    };
+
+    const tick = (now: number) => {
+      const t = (now - startTime) / 1000;
+
+      // Smooth spring lerp toward pointer offset
+      pointerCurrentRef.current.x += (pointerTargetRef.current.x - pointerCurrentRef.current.x) * 0.06;
+      pointerCurrentRef.current.y += (pointerTargetRef.current.y - pointerCurrentRef.current.y) * 0.06;
+      const px = pointerCurrentRef.current.x;
+      const py = pointerCurrentRef.current.y;
+
+      // Bottom-right Warm Terracotta glass lens: slow counter-phase architectural drift
+      const c1x = 444.5 + Math.sin(t * 0.62 + 1.4) * 9.5 + px * 14;
+      const c1y = 329.5 + Math.cos(t * 0.48 + 0.6) * 8.5 + py * 14;
+      const c1r = Math.sin(t * 0.55) * 2.2;
+
+      // Top Sage Green glass lens: slow organic floating drift (slightly different depth parallax)
+      const c2x = 296.5 + Math.cos(t * 0.54) * 10.5 - px * 11;
+      const c2y = 100.5 + Math.sin(t * 0.68 + 0.9) * 8.0 - py * 11;
+      const c2r = Math.cos(t * 0.5 + 1.1) * 2.2;
+
+      setCirclePos(
+        [c1ClipRef.current, c1BgRef.current, c1TintRef.current, c1SheenRef.current, c1StrokeRef.current],
+        c1x,
+        c1y,
+        c1r
+      );
+      setCirclePos(
+        [c2ClipRef.current, c2BgRef.current, c2TintRef.current, c2SheenRef.current, c2StrokeRef.current],
+        c2x,
+        c2y,
+        c2r
+      );
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [animated, withGlow]);
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!animated || !containerRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2; // -1..1
+    const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2; // -1..1
+    pointerTargetRef.current = { x: nx, y: ny };
+  };
+
+  const handleMouseLeave = () => {
+    pointerTargetRef.current = { x: 0, y: 0 };
+  };
 
   // Size presets (height/width aspect ratio ~ 593 : 492)
   const sizeClasses = {
@@ -43,13 +147,18 @@ export const JCStudioLogo: React.FC<JCStudioLogoProps> = ({
 
   const backdropBase = variant === 'light' ? '#F4F3EE' : '#080808';
   const circleFillOpacity = variant === 'dark' ? 0.34 : 0.26;
-  const circleStrokeOpacity = variant === 'dark' ? 0.16 : 0.12;
+  const circleStrokeOpacity = variant === 'dark' ? 0.18 : 0.12;
 
   const jcPathD =
     'M130.4 412V116H188.4V412H130.4ZM130 82V36.8H188.8V82H130ZM336.428 324C300.695 324 272.828 315.2 252.828 297.6C232.828 279.733 222.828 253.6 222.828 219.2C222.828 184.533 232.828 158.4 252.828 140.8C272.828 122.933 300.695 114 336.428 114H470.428V160H336.428C319.095 160 305.761 164.8 296.428 174.4C287.361 184 282.828 198.933 282.828 219.2C282.828 239.2 287.361 254 296.428 263.6C305.761 273.2 319.095 278 336.428 278H474.428V324H336.428Z';
 
   return (
-    <div className={`relative inline-flex items-center justify-center select-none ${sizeClasses} ${className}`}>
+    <div
+      ref={containerRef}
+      onMouseMove={handleMouseMove}
+      onMouseLeave={handleMouseLeave}
+      className={`relative inline-flex items-center justify-center select-none ${sizeClasses} ${className}`}
+    >
       <svg
         viewBox="0 0 593 495"
         fill="none"
@@ -58,15 +167,26 @@ export const JCStudioLogo: React.FC<JCStudioLogoProps> = ({
       >
         <defs>
           <clipPath id={clip1Id}>
-            <circle cx="444.5" cy="329.5" r="100.5" />
+            <circle ref={c1ClipRef} cx="444.5" cy="329.5" r="100.5" />
           </clipPath>
           <clipPath id={clip2Id}>
-            <circle cx="296.5" cy="100.5" r="100.5" />
+            <circle ref={c2ClipRef} cx="296.5" cy="100.5" r="100.5" />
           </clipPath>
           {/* Exact Figma frosted-glass blur (17.7px) applied ONLY to the monogram inside the clipped circles */}
           <filter id={blurFilterId} x="-35%" y="-35%" width="170%" height="170%">
             <feGaussianBlur stdDeviation="17.7" />
           </filter>
+          {/* Delicate diagonal specular glass reflection inside each lens */}
+          <linearGradient id={sheen1Id} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.16" />
+            <stop offset="45%" stopColor="#ffffff" stopOpacity="0.02" />
+            <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id={sheen2Id} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.18" />
+            <stop offset="45%" stopColor="#ffffff" stopOpacity="0.02" />
+            <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+          </linearGradient>
         </defs>
 
         {/* Monogram "jc" vector path */}
@@ -85,19 +205,21 @@ export const JCStudioLogo: React.FC<JCStudioLogoProps> = ({
           <g className="pointer-events-none">
             {/* Warm Terracotta frosted glass lens (bottom-right) */}
             <g clipPath={`url(#${clip1Id})`}>
-              <circle cx="444.5" cy="329.5" r="100.5" fill={backdropBase} />
+              <circle ref={c1BgRef} cx="444.5" cy="329.5" r="100.5" fill={backdropBase} />
               <path d={jcPathD} fill={fillColors} filter={`url(#${blurFilterId})`} />
-              <circle cx="444.5" cy="329.5" r="100.5" fill="#864C4C" fillOpacity={circleFillOpacity} />
+              <circle ref={c1TintRef} cx="444.5" cy="329.5" r="100.5" fill="#864C4C" fillOpacity={circleFillOpacity} />
+              <circle ref={c1SheenRef} cx="444.5" cy="329.5" r="100.5" fill={`url(#${sheen1Id})`} />
             </g>
-            <circle cx="444.5" cy="329.5" r="100" stroke="white" strokeOpacity={circleStrokeOpacity} />
+            <circle ref={c1StrokeRef} cx="444.5" cy="329.5" r="100" stroke="white" strokeOpacity={circleStrokeOpacity} />
 
             {/* Sage Green frosted glass lens (top) */}
             <g clipPath={`url(#${clip2Id})`}>
-              <circle cx="296.5" cy="100.5" r="100.5" fill={backdropBase} />
+              <circle ref={c2BgRef} cx="296.5" cy="100.5" r="100.5" fill={backdropBase} />
               <path d={jcPathD} fill={fillColors} filter={`url(#${blurFilterId})`} />
-              <circle cx="296.5" cy="100.5" r="100.5" fill="#8CA168" fillOpacity={circleFillOpacity} />
+              <circle ref={c2TintRef} cx="296.5" cy="100.5" r="100.5" fill="#8CA168" fillOpacity={circleFillOpacity} />
+              <circle ref={c2SheenRef} cx="296.5" cy="100.5" r="100.5" fill={`url(#${sheen2Id})`} />
             </g>
-            <circle cx="296.5" cy="100.5" r="100" stroke="white" strokeOpacity={circleStrokeOpacity} />
+            <circle ref={c2StrokeRef} cx="296.5" cy="100.5" r="100" stroke="white" strokeOpacity={circleStrokeOpacity} />
           </g>
         )}
       </svg>

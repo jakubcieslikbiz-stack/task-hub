@@ -235,6 +235,7 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
             <JCStudioLogo
               variant="dark"
               withGlow
+              animated
               size="custom"
               className="w-36 sm:w-44 lg:w-60 xl:w-72 h-auto"
             />
