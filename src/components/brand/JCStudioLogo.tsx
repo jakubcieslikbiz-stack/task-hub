@@ -22,6 +22,7 @@ export const JCStudioLogo: React.FC<JCStudioLogoProps> = ({
   const uid = useId().replace(/:/g, '');
   const clip1Id = `jc-glass-1-${uid}`;
   const clip2Id = `jc-glass-2-${uid}`;
+  const blurFilterId = `jc-frosted-blur-${uid}`;
 
   // Size presets (height/width aspect ratio ~ 593 : 492)
   const sizeClasses = {
@@ -40,8 +41,12 @@ export const JCStudioLogo: React.FC<JCStudioLogoProps> = ({
     gold: '#d99b5a', // Kindra warm gold accent
   }[variant];
 
+  const backdropBase = variant === 'light' ? '#F4F3EE' : '#080808';
   const circleFillOpacity = variant === 'dark' ? 0.34 : 0.26;
   const circleStrokeOpacity = variant === 'dark' ? 0.16 : 0.12;
+
+  const jcPathD =
+    'M130.4 412V116H188.4V412H130.4ZM130 82V36.8H188.8V82H130ZM336.428 324C300.695 324 272.828 315.2 252.828 297.6C232.828 279.733 222.828 253.6 222.828 219.2C222.828 184.533 232.828 158.4 252.828 140.8C272.828 122.933 300.695 114 336.428 114H470.428V160H336.428C319.095 160 305.761 164.8 296.428 174.4C287.361 184 282.828 198.933 282.828 219.2C282.828 239.2 287.361 254 296.428 263.6C305.761 273.2 319.095 278 336.428 278H474.428V324H336.428Z';
 
   return (
     <div className={`relative inline-flex items-center justify-center select-none ${sizeClasses} ${className}`}>
@@ -58,13 +63,14 @@ export const JCStudioLogo: React.FC<JCStudioLogoProps> = ({
           <clipPath id={clip2Id}>
             <circle cx="296.5" cy="100.5" r="100.5" />
           </clipPath>
+          {/* Exact Figma frosted-glass blur (17.7px) applied ONLY to the monogram inside the clipped circles */}
+          <filter id={blurFilterId} x="-35%" y="-35%" width="170%" height="170%">
+            <feGaussianBlur stdDeviation="17.7" />
+          </filter>
         </defs>
 
         {/* Monogram "jc" vector path */}
-        <path
-          d="M130.4 412V116H188.4V412H130.4ZM130 82V36.8H188.8V82H130ZM336.428 324C300.695 324 272.828 315.2 252.828 297.6C232.828 279.733 222.828 253.6 222.828 219.2C222.828 184.533 232.828 158.4 252.828 140.8C272.828 122.933 300.695 114 336.428 114H470.428V160H336.428C319.095 160 305.761 164.8 296.428 174.4C287.361 184 282.828 198.933 282.828 219.2C282.828 239.2 287.361 254 296.428 263.6C305.761 273.2 319.095 278 336.428 278H474.428V324H336.428Z"
-          fill={fillColors}
-        />
+        <path d={jcPathD} fill={fillColors} />
 
         {/* "studio" letter-spaced sub-label vector path */}
         {showStudioText && (
@@ -74,39 +80,23 @@ export const JCStudioLogo: React.FC<JCStudioLogoProps> = ({
           />
         )}
 
-        {/* Sharp frosted-glass circles from original LOGO GŁOWNE.svg (NO blur on circle edges) */}
+        {/* Sharp frosted-glass circles from original LOGO GŁOWNE.svg — pure SVG clipPath + inner blur (works in every browser) */}
         {withGlow && (
           <g className="pointer-events-none">
-            {/* Warm Terracotta frosted glass circle (bottom-right) */}
-            <foreignObject x="344" y="229" width="201" height="201" clipPath={`url(#${clip1Id})`}>
-              <div
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  borderRadius: '50%',
-                  overflow: 'hidden',
-                  backdropFilter: 'blur(8px)',
-                  WebkitBackdropFilter: 'blur(8px)',
-                }}
-              />
-            </foreignObject>
-            <circle cx="444.5" cy="329.5" r="100.5" fill="#864C4C" fillOpacity={circleFillOpacity} />
+            {/* Warm Terracotta frosted glass lens (bottom-right) */}
+            <g clipPath={`url(#${clip1Id})`}>
+              <circle cx="444.5" cy="329.5" r="100.5" fill={backdropBase} />
+              <path d={jcPathD} fill={fillColors} filter={`url(#${blurFilterId})`} />
+              <circle cx="444.5" cy="329.5" r="100.5" fill="#864C4C" fillOpacity={circleFillOpacity} />
+            </g>
             <circle cx="444.5" cy="329.5" r="100" stroke="white" strokeOpacity={circleStrokeOpacity} />
 
-            {/* Sage Green frosted glass circle (top) */}
-            <foreignObject x="196" y="0" width="201" height="201" clipPath={`url(#${clip2Id})`}>
-              <div
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  borderRadius: '50%',
-                  overflow: 'hidden',
-                  backdropFilter: 'blur(8px)',
-                  WebkitBackdropFilter: 'blur(8px)',
-                }}
-              />
-            </foreignObject>
-            <circle cx="296.5" cy="100.5" r="100.5" fill="#8CA168" fillOpacity={circleFillOpacity} />
+            {/* Sage Green frosted glass lens (top) */}
+            <g clipPath={`url(#${clip2Id})`}>
+              <circle cx="296.5" cy="100.5" r="100.5" fill={backdropBase} />
+              <path d={jcPathD} fill={fillColors} filter={`url(#${blurFilterId})`} />
+              <circle cx="296.5" cy="100.5" r="100.5" fill="#8CA168" fillOpacity={circleFillOpacity} />
+            </g>
             <circle cx="296.5" cy="100.5" r="100" stroke="white" strokeOpacity={circleStrokeOpacity} />
           </g>
         )}
