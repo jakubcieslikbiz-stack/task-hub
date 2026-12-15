@@ -100,10 +100,10 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
     const compYm = t.completedAt ? t.completedAt.slice(0, 7) : '';
     if (createdYm === ym || dueYm === ym || startYm === ym || compYm === ym) return true;
 
-    // Automatyczny rollover: nieskończone zlecenia z ubiegłych miesięcy automatycznie przechodzą na kolejny miesiąc
-    const isUnfinished = t.status !== 'done';
+    // Automatyczny rollover: nieskończone lub skończone ale nieopłacone zlecenia z ubiegłych miesięcy przechodzą na kolejny miesiąc
+    const isUnfinishedOrUnpaid = t.status !== 'done' || !t.isPaid;
     const originYm = dueYm || createdYm || startYm;
-    if (isUnfinished && originYm && originYm < ym) return true;
+    if (isUnfinishedOrUnpaid && originYm && originYm < ym) return true;
 
     return false;
   });
@@ -124,7 +124,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
           title: o.title,
           price: o.price,
           status: o.status,
-          isPaid: o.isPaid !== undefined ? o.isPaid : o.status === 'paid' || o.status === 'done',
+          isPaid: o.isPaid !== undefined ? o.isPaid : o.status === 'paid',
           category: o.category,
           priority: 'medium',
           dueDate: o.dueDate,
@@ -160,10 +160,10 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
     isArchivedMonthView && archivedReport
       ? Math.max(liveTotalValue, archivedReport.financials.totalValue || 0)
       : liveTotalValue;
-  const pendingValue =
-    isArchivedMonthView && archivedReport
-      ? Math.max(0, archivedReport.financials.pendingRevenue || 0)
-      : Math.max(0, totalValue - earnings);
+
+  // Oczekujące płatności: WYŁĄCZNIE zlecenia oznaczone jako zrobione (done), ale jeszcze nieopłacone
+  const doneUnpaidTasks = monthTasks.filter((t) => t.status === 'done' && !t.isPaid);
+  const pendingValue = doneUnpaidTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
 
   // Obliczenie wszystkich kosztów z sekcji Moje Sprawy (ZUS, podatek, prąd, czynsz, księgowość itd.)
   const currentMonthBillsMap = monthlyBills?.[ym] || {};

@@ -102,7 +102,8 @@ export const generateMonthlyReport = (
   const paidTasks = monthTasks.filter((t) => t.isPaid || t.status === 'paid');
   const paidRevenue = paidTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
 
-  const pendingTasks = monthTasks.filter((t) => t.status === 'in_progress' || t.status === 'todo');
+  // Oczekujące płatności: zlecenia zrobione (done), ale jeszcze nieopłacone
+  const pendingTasks = monthTasks.filter((t) => t.status === 'done' && !t.isPaid);
   const pendingRevenue = pendingTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
 
   const doneTasks = monthTasks.filter((t) => t.status === 'done');
@@ -118,7 +119,7 @@ export const generateMonthlyReport = (
   const carriedOverCount = carriedOverTasks.length;
   const carriedOverValue = carriedOverTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
 
-  const totalValue = paidRevenue + pendingRevenue;
+  const totalValue = monthTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
   const zus = Number(costs.zus) || 0;
   const tax = Number(costs.tax) || 0;
   const totalCosts = zus + tax;
