@@ -183,6 +183,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
   const netProfit = Math.round((earnings - totalCosts) * 100) / 100;
 
   // Animated counters for KPI boxes
+  const animTotalValue = useAnimatedCounter(totalValue, 1000);
   const animEarnings = useAnimatedCounter(earnings, 1000);
   const animPendingValue = useAnimatedCounter(pendingValue, 1000);
   const animTotalCosts = useAnimatedCounter(totalCosts, 1000);
@@ -236,19 +237,23 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Month Navigator Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 glass-panel p-4 sm:p-6 rounded-3xl border border-[#2b211a] shadow-2xl overflow-hidden">
+      {/* Top Hero Header: Łączna kwota wszystkich zleceń + Month Navigator */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 glass-panel p-5 sm:p-6 rounded-3xl border border-[#2b211a] shadow-2xl overflow-hidden">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-[#7ec29a] flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#7ec29a] animate-pulse shrink-0" />
-              Rozliczenie miesięczne (1 – {daysInMonth} {POLISH_MONTH_NAMES[currentMonth].slice(0, 3)})
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[11px] font-mono uppercase tracking-wider text-[#d99b5a] flex items-center gap-1.5">
+              <DollarSign className="w-3.5 h-3.5 text-[#d99b5a] shrink-0" />
+              Łączna wartość wszystkich zleceń (1 – {daysInMonth} {POLISH_MONTH_NAMES[currentMonth].slice(0, 3)})
             </span>
           </div>
-          <h2 className="text-lg sm:text-xl font-light text-[#f5ede4] flex items-center gap-2 mt-0.5">
-            <DollarSign className="w-5 h-5 text-[#7ec29a] shrink-0" />
-            <span className="truncate">Finanse & Koszty — JC Studio</span>
-          </h2>
+          <div className="mt-1.5 flex items-baseline gap-3 flex-wrap">
+            <div className="text-3xl sm:text-5xl font-light text-[#f5ede4] font-mono tracking-tight privacy-mask whitespace-nowrap">
+              {animTotalValue.toLocaleString('pl-PL')} <span className="text-xl sm:text-2xl text-[#9e8f82]">zł</span>
+            </div>
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-[#1a1410] text-[#9e8f82] border border-[#2e231c] whitespace-nowrap">
+              {monthTasks.length} {monthTasks.length === 1 ? 'zlecenie' : monthTasks.length >= 2 && monthTasks.length <= 4 ? 'zlecenia' : 'zleceń'}
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end">
