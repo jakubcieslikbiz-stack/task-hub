@@ -345,6 +345,14 @@ export function App() {
     task: Task;
     token?: string | null;
   } | null>(null);
+  const [seenClientReviewsMap, setSeenClientReviewsMap] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem('taskhub_seen_client_reviews');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
   const [isPhoneModalOpen, setIsPhoneModalOpen] = useState(false);
   const [defaultStatusForNewTask, setDefaultStatusForNewTask] = useState<Status>('in_progress');
   const [defaultCategoryForNewTask, setDefaultCategoryForNewTask] = useState<string>('work');
@@ -2347,6 +2355,41 @@ export function App() {
     return map;
   }, [clientReviewsIndex]);
 
+  const unreadClientReviewAlerts = React.useMemo(() => {
+    return clientReviewsIndex.filter((rev) => {
+      if (!rev.lastClientActivityAt) return false;
+      if (rev.status !== 'approved' && rev.status !== 'changes_requested') return false;
+      return seenClientReviewsMap[rev.token] !== rev.lastClientActivityAt;
+    });
+  }, [clientReviewsIndex, seenClientReviewsMap]);
+
+  const markClientReviewSeen = (rev: ClientReviewIndexItem) => {
+    if (!rev.lastClientActivityAt) return;
+    setSeenClientReviewsMap((prev) => {
+      if (prev[rev.token] === rev.lastClientActivityAt) return prev;
+      const next = { ...prev, [rev.token]: rev.lastClientActivityAt! };
+      try {
+        localStorage.setItem('taskhub_seen_client_reviews', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const openClientReviewByIndex = (rev: ClientReviewIndexItem) => {
+    markClientReviewSeen(rev);
+    const matchedTask =
+      tasks.find((t) => t.id === rev.taskId) || {
+        id: rev.taskId,
+        title: rev.projectTitle,
+        category: 'work',
+        priority: 'medium',
+        status: 'in_progress',
+        subtasks: [],
+        createdAt: rev.updatedAt,
+      };
+    setReviewModalState({ task: matchedTask, token: rev.token });
+  };
+
   // Refresh client reviews index whenever the tab regains focus or when entering Portfolio Manager
   useEffect(() => {
     if (!supabase) return;
@@ -2477,6 +2520,7 @@ export function App() {
         todayCount={todayTasks.filter((t) => t.status !== 'done').length}
         totalCount={tasks.filter((t) => t.status !== 'done').length}
         personalCount={tasks.filter((t) => t.category === 'personal' && t.status !== 'done').length}
+        unreadClientReviewsCount={unreadClientReviewAlerts.length}
         remindersCount={
           tasks.filter((t) => {
             if ((t.remindByEmail || t.emailReminderScheduledAt) && !t.emailReminderSentAt) return true;
@@ -2546,6 +2590,21 @@ export function App() {
               )}
 
               {/* Security & Settings Actions */}
+              {unreadClientReviewAlerts.length > 0 && (
+                <button
+                  onClick={() => openClientReviewByIndex(unreadClientReviewAlerts[0])}
+                  title={`Nowe powiadomienia od klientów (${unreadClientReviewAlerts.length})`}
+                  className="relative flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#e07a68]/20 hover:bg-[#e07a68]/30 border border-[#e07a68]/45 text-[11px] text-[#f5b4a8] font-medium transition-all active:scale-95"
+                >
+                  <Bell className="w-3 h-3 text-[#f19b8c] animate-pulse" />
+                  <span className="hidden sm:inline">
+                    {unreadClientReviewAlerts.length === 1
+                      ? 'Nowa aktywność klienta'
+                      : `Klienci (${unreadClientReviewAlerts.length})`}
+                  </span>
+                  <span className="sm:hidden font-mono font-bold">{unreadClientReviewAlerts.length}</span>
+                </button>
+              )}
               <button
                 onClick={() => setCurrentView('settings')}
                 title="Ustawienia panelu"
@@ -2567,6 +2626,63 @@ export function App() {
               </button>
             </div>
           </div>
+
+          {/* Live Client Review Notifications Banner (uwagi lub akceptacja klienta) */}
+          {unreadClientReviewAlerts.length > 0 && (
+            <div className="mb-4 space-y-2">
+              {unreadClientReviewAlerts.map((rev) => {
+                const isApproved = rev.status === 'approved';
+                return (
+                  <div
+                    key={rev.token}
+                    className={`p-3.5 sm:p-4 rounded-2xl border text-[#f5ede4] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xl animate-in fade-in duration-300 ${
+                      isApproved
+                        ? 'bg-[#132219]/90 border-[#7ec29a]/45'
+                        : 'bg-[#241310]/90 border-[#e07a68]/45'
+                    }`}
+                  >
+                    <div className="flex items-start sm:items-center gap-2.5 text-xs min-w-0">
+                      <span className="text-base shrink-0">{isApproved ? '✅' : '💬'}</span>
+                      <div className="min-w-0">
+                        <span className="font-semibold text-[#f5ede4]">
+                          {isApproved
+                            ? `Klient zaakceptował projekt „${rev.projectTitle}”`
+                            : `Klient wysłał uwagi do projektu „${rev.projectTitle}”`}
+                        </span>
+                        <span className="text-[#b5a79a] ml-2 font-mono text-[11px]">
+                          {isApproved
+                            ? `Runda ${rev.currentRound} • ${rev.approvedShotsCount}/${rev.shotsCount} ujęć`
+                            : `${rev.openCommentsCount} ${rev.openCommentsCount === 1 ? 'uwaga' : rev.openCommentsCount < 5 ? 'uwagi' : 'uwag'} • Runda ${rev.currentRound}`}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openClientReviewByIndex(rev)}
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-semibold shadow-sm transition-all active:scale-95 ${
+                          isApproved
+                            ? 'bg-[#7ec29a] hover:bg-[#8fd1aa] text-[#09120c]'
+                            : 'bg-[#f5ede4] hover:bg-white text-[#120e0a]'
+                        }`}
+                      >
+                        {isApproved ? 'Otwórz projekt →' : 'Zobacz uwagi →'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => markClientReviewSeen(rev)}
+                        className="p-1.5 rounded-lg text-[#9e8f82] hover:text-[#f5ede4] transition-colors"
+                        title="Oznacz jako przeczytane"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {/* Automated Monthly Report Alert Banner */}
           {autoReportNotice && (
@@ -2706,19 +2822,7 @@ export function App() {
               }}
               tasks={tasks}
               clientReviews={clientReviewsIndex}
-              onOpenClientReview={(rev) => {
-                const matchedTask =
-                  tasks.find((t) => t.id === rev.taskId) || {
-                    id: rev.taskId,
-                    title: rev.projectTitle,
-                    category: 'work',
-                    priority: 'medium',
-                    status: 'in_progress',
-                    subtasks: [],
-                    createdAt: rev.updatedAt,
-                  };
-                setReviewModalState({ task: matchedTask, token: rev.token });
-              }}
+              onOpenClientReview={(rev) => openClientReviewByIndex(rev)}
               onCreateReviewForTask={async (chosenTask) => {
                 const { review: created, index } = await createClientReviewForTask(chosenTask);
                 setClientReviewsIndex(index);
@@ -2889,9 +2993,11 @@ export function App() {
                       onOpenNew={() => handleOpenNew('in_progress', 'work')}
                       onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
                       clientReviewsByTaskId={clientReviewsByTaskId}
-                      onOpenClientReview={(t) =>
-                        setReviewModalState({ task: t, token: clientReviewsByTaskId[t.id]?.token || null })
-                      }
+                      onOpenClientReview={(t) => {
+                        const existingRev = clientReviewsByTaskId[t.id];
+                        if (existingRev) markClientReviewSeen(existingRev);
+                        setReviewModalState({ task: t, token: existingRev?.token || null });
+                      }}
                     />
                   </div>
                   {/* Mobile: Always Cards */}
@@ -2908,9 +3014,11 @@ export function App() {
                         onDelete={handleDeleteTask}
                         onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
                         clientReview={clientReviewsByTaskId[task.id]}
-                        onOpenClientReview={(t) =>
-                          setReviewModalState({ task: t, token: clientReviewsByTaskId[t.id]?.token || null })
-                        }
+                        onOpenClientReview={(t) => {
+                          const existingRev = clientReviewsByTaskId[t.id];
+                          if (existingRev) markClientReviewSeen(existingRev);
+                          setReviewModalState({ task: t, token: existingRev?.token || null });
+                        }}
                       />
                     ))}
                   </div>
@@ -2982,9 +3090,11 @@ export function App() {
           initialTask={editingTask}
           defaultCategory={defaultCategoryForNewTask}
           clientReview={editingTask ? clientReviewsByTaskId[editingTask.id] : undefined}
-          onOpenClientReview={(t) =>
-            setReviewModalState({ task: t, token: clientReviewsByTaskId[t.id]?.token || null })
-          }
+          onOpenClientReview={(t) => {
+            const existingRev = clientReviewsByTaskId[t.id];
+            if (existingRev) markClientReviewSeen(existingRev);
+            setReviewModalState({ task: t, token: existingRev?.token || null });
+          }}
         />
       </ErrorBoundary>
 
