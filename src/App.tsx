@@ -702,6 +702,15 @@ export function App() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isInitialRemoteLoad = useRef(true);
+  const monthlyBillsRef = useRef<MonthlyBillsData>(monthlyBills);
+  const monthlyBillsSyncTimerRef = useRef<number | null>(null);
+  const monthlyBillsInFlightRef = useRef<boolean>(false);
+  const monthlyBillsQueuedDataRef = useRef<MonthlyBillsData | null>(null);
+  const lastLocalMonthlyBillsEditAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    monthlyBillsRef.current = monthlyBills;
+  }, [monthlyBills]);
 
   // Local storage persistence
   useEffect(() => {
@@ -795,8 +804,12 @@ export function App() {
             }
           }
           if (monthlyBillsRow && monthlyBillsRow.data && typeof monthlyBillsRow.data === 'object') {
-            setMonthlyBills(monthlyBillsRow.data);
-            saveStoredMonthlyBills(monthlyBillsRow.data);
+            // Nie nadpisuj świeżych zmian, jeśli użytkownik zdążył już coś wpisać przed końcem ładowania z chmury
+            if (lastLocalMonthlyBillsEditAtRef.current === 0) {
+              monthlyBillsRef.current = monthlyBillsRow.data;
+              setMonthlyBills(monthlyBillsRow.data);
+              saveStoredMonthlyBills(monthlyBillsRow.data);
+            }
           }
           if (goals2027Row && Array.isArray(goals2027Row.data)) {
             const cleanedRemote = goals2027Row.data.filter(
@@ -889,8 +902,17 @@ export function App() {
             saveStoredFixedBills(normalizedBills);
           }
           if (payload.new && payload.new.key === 'monthly_bills' && payload.new.data) {
-            setMonthlyBills(payload.new.data);
-            saveStoredMonthlyBills(payload.new.data);
+            // Ignoruj echa własnych zapisów w locie / świeżo po edycji lokalnej, aby starszy keystroke nie nadpisał nowszej kwoty ani statusu opłacenia
+            const msSinceLocalEdit = Date.now() - lastLocalMonthlyBillsEditAtRef.current;
+            if (
+              !monthlyBillsInFlightRef.current &&
+              monthlyBillsSyncTimerRef.current === null &&
+              msSinceLocalEdit > 3000
+            ) {
+              monthlyBillsRef.current = payload.new.data;
+              setMonthlyBills(payload.new.data);
+              saveStoredMonthlyBills(payload.new.data);
+            }
           }
           if (payload.new && payload.new.key === 'goals_2027' && Array.isArray(payload.new.data)) {
             setGoals2027(
@@ -932,17 +954,73 @@ export function App() {
     } catch {}
   }, []);
 
-  const syncMonthlyBillsToCloud = useCallback(async (updatedData: MonthlyBillsData) => {
+  const flushMonthlyBillsToCloud = useCallback(async (dataToSync: MonthlyBillsData) => {
     if (!supabase || isInitialRemoteLoad.current) return;
+    if (monthlyBillsInFlightRef.current) {
+      monthlyBillsQueuedDataRef.current = dataToSync;
+      return;
+    }
+    monthlyBillsInFlightRef.current = true;
     try {
-      await supabase.from('taskhub_state').upsert({
-        key: 'monthly_bills',
-        data: updatedData,
-        updated_at: new Date().toISOString(),
-      });
-      setCloudSynced(true);
-    } catch {}
+      let currentPayload: MonthlyBillsData | null = dataToSync;
+      while (currentPayload) {
+        monthlyBillsQueuedDataRef.current = null;
+        await supabase.from('taskhub_state').upsert({
+          key: 'monthly_bills',
+          data: currentPayload,
+          updated_at: new Date().toISOString(),
+        });
+        setCloudSynced(true);
+        currentPayload = monthlyBillsQueuedDataRef.current;
+      }
+    } catch {
+      // fallback to localStorage
+    } finally {
+      monthlyBillsInFlightRef.current = false;
+    }
   }, []);
+
+  const syncMonthlyBillsToCloud = useCallback(
+    (updatedData: MonthlyBillsData, immediate = false) => {
+      lastLocalMonthlyBillsEditAtRef.current = Date.now();
+      if (!supabase || isInitialRemoteLoad.current) return;
+
+      if (monthlyBillsSyncTimerRef.current !== null) {
+        window.clearTimeout(monthlyBillsSyncTimerRef.current);
+        monthlyBillsSyncTimerRef.current = null;
+      }
+
+      if (immediate) {
+        flushMonthlyBillsToCloud(updatedData);
+      } else {
+        monthlyBillsSyncTimerRef.current = window.setTimeout(() => {
+          monthlyBillsSyncTimerRef.current = null;
+          flushMonthlyBillsToCloud(monthlyBillsRef.current);
+        }, 350);
+      }
+    },
+    [flushMonthlyBillsToCloud]
+  );
+
+  // Flush any pending debounced bill edits immediately if user switches tab / closes app
+  useEffect(() => {
+    const flushPendingBills = () => {
+      if (monthlyBillsSyncTimerRef.current !== null) {
+        window.clearTimeout(monthlyBillsSyncTimerRef.current);
+        monthlyBillsSyncTimerRef.current = null;
+        flushMonthlyBillsToCloud(monthlyBillsRef.current);
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushPendingBills();
+    };
+    window.addEventListener('pagehide', flushPendingBills);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingBills);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [flushMonthlyBillsToCloud]);
 
   const syncGoals2027ToCloud = useCallback(async (updatedGoals: YearlyGoal[]) => {
     if (!supabase || isInitialRemoteLoad.current) return;
@@ -2022,15 +2100,14 @@ export function App() {
       await syncCostsToCloud(zeroedCosts);
 
       // 4. Przygotowanie czystego konta na rachunki w nowym miesiącu (z automatycznym wpisaniem stałych kwot, np. Księgowość 343,17 zł)
-      setMonthlyBills((prev) => {
-        const updated = {
-          ...prev,
-          [nextYm]: buildDefaultMonthBills(fixedBills),
-        };
-        saveStoredMonthlyBills(updated);
-        syncMonthlyBillsToCloud(updated);
-        return updated;
-      });
+      const nextBillsState: MonthlyBillsData = {
+        ...monthlyBillsRef.current,
+        [nextYm]: buildDefaultMonthBills(fixedBills),
+      };
+      monthlyBillsRef.current = nextBillsState;
+      setMonthlyBills(nextBillsState);
+      saveStoredMonthlyBills(nextBillsState);
+      syncMonthlyBillsToCloud(nextBillsState, true);
 
       // Konfetti
       confetti({
@@ -2056,35 +2133,36 @@ export function App() {
       billId: string,
       entry: { amount?: number; paid?: boolean; paidAt?: string; notes?: string }
     ) => {
-      setMonthlyBills((prev) => {
-        const monthData = prev[monthKey] || {};
-        const existingEntry = monthData[billId] || { amount: 0, paid: false };
-        const updatedEntry = {
-          ...existingEntry,
-          ...entry,
-        };
-        const updatedMonth = {
-          ...monthData,
-          [billId]: updatedEntry,
-        };
-        const updated = {
-          ...prev,
-          [monthKey]: updatedMonth,
-        };
-        saveStoredMonthlyBills(updated);
-        syncMonthlyBillsToCloud(updated);
+      const prev = monthlyBillsRef.current;
+      const monthData = prev[monthKey] || {};
+      const existingEntry = monthData[billId] || { amount: 0, paid: false };
+      const updatedEntry = {
+        ...existingEntry,
+        ...entry,
+      };
+      const updatedMonth = {
+        ...monthData,
+        [billId]: updatedEntry,
+      };
+      const updated: MonthlyBillsData = {
+        ...prev,
+        [monthKey]: updatedMonth,
+      };
 
-        // Dwukierunkowa synchronizacja: Moje Sprawy -> Kredyt Hipoteczny
-        if (billId === MORTGAGE_OVERPAYMENT_BILL_ID) {
-          const syncRes = syncMonthlyBillToMortgagePayment(monthKey, updatedEntry, mortgagePayments, mortgageConfig);
-          if (syncRes.changed) {
-            setMortgagePayments(syncRes.payments);
-            setMortgageConfig(syncRes.config);
-          }
+      monthlyBillsRef.current = updated;
+      setMonthlyBills(updated);
+      saveStoredMonthlyBills(updated);
+      // Natychmiastowy zapis w chmurze przy kliknięciu "Opłacono", a debounce przy wpisywaniu kwoty
+      syncMonthlyBillsToCloud(updated, entry.paid !== undefined);
+
+      // Dwukierunkowa synchronizacja: Moje Sprawy -> Kredyt Hipoteczny
+      if (billId === MORTGAGE_OVERPAYMENT_BILL_ID) {
+        const syncRes = syncMonthlyBillToMortgagePayment(monthKey, updatedEntry, mortgagePayments, mortgageConfig);
+        if (syncRes.changed) {
+          setMortgagePayments(syncRes.payments);
+          setMortgageConfig(syncRes.config);
         }
-
-        return updated;
-      });
+      }
     },
     [syncMonthlyBillsToCloud, mortgagePayments, mortgageConfig]
   );

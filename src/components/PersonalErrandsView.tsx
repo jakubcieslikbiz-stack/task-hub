@@ -233,6 +233,8 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
 
   // Inline edit state for slim constant fixed-amount bills (Czynsz, Rata kredytu, Księgowość)
   const [editingFixedBillId, setEditingFixedBillId] = useState<string | null>(null);
+  // Local draft strings for bill amount inputs (prevents snapping to 0 while typing/clearing & prevents sync races)
+  const [draftBillAmounts, setDraftBillAmounts] = useState<Record<string, string>>({});
 
   // Cele na 2027 state
   const [isAddingGoal, setIsAddingGoal] = useState(false);
@@ -626,14 +628,60 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
   totalPaidAmount = Math.round(totalPaidAmount * 100) / 100;
   const unpaidAmount = Math.max(0, Math.round((totalDeclaredAmount - totalPaidAmount) * 100) / 100);
 
-  // Amount update handler
+  const getBillDraftKey = (billId: string) => `${monthKey}:${billId}`;
+
+  const getDisplayAmountValue = (bill: FixedBillItem, entry?: { amount?: number }) => {
+    const key = getBillDraftKey(bill.id);
+    if (key in draftBillAmounts) {
+      return draftBillAmounts[key];
+    }
+    const stored = entry !== undefined && entry.amount !== undefined ? entry.amount : bill.defaultAmount;
+    if (stored === undefined || stored === null || stored === 0) return '';
+    return String(stored);
+  };
+
+  // Amount update handler (buffered locally so clearing/typing decimals never resets to 0 or races cloud sync)
   const handleAmountChange = (billId: string, valStr: string) => {
-    const parsed = parseFloat(valStr.replace(',', '.'));
-    const cleanAmount = isNaN(parsed) || parsed < 0 ? 0 : parsed;
+    // Akceptuj cyfry, przecinek i kropkę
+    const sanitized = valStr.replace(/[^\d.,]/g, '');
+    const key = getBillDraftKey(billId);
+    setDraftBillAmounts((prev) => ({ ...prev, [key]: sanitized }));
+
+    if (sanitized.trim() === '') {
+      // Nie nadpisuj chmury zerem w trakcie czyszczenia pola — zapiszemy 0 dopiero po wyjściu z pola jeśli zostanie puste
+      return;
+    }
+    if (sanitized.endsWith('.') || sanitized.endsWith(',')) {
+      return;
+    }
+
+    const parsed = parseFloat(sanitized.replace(',', '.'));
+    if (!isNaN(parsed) && parsed >= 0) {
+      const cleanAmount = Math.round(parsed * 100) / 100;
+      onUpdateMonthlyBill(monthKey, billId, {
+        amount: cleanAmount,
+        // Jeśli to nadpłata kredytu i wpisano kwotę > 0, automatycznie oznaczamy jako opłacone
+        ...(billId === 'mortgage_overpayment' ? { paid: cleanAmount > 0 } : {}),
+      });
+    }
+  };
+
+  const handleAmountBlur = (billId: string) => {
+    const key = getBillDraftKey(billId);
+    if (!(key in draftBillAmounts)) return;
+    const raw = (draftBillAmounts[key] || '').trim();
+    const parsed = parseFloat(raw.replace(',', '.'));
+    const cleanAmount = raw === '' || isNaN(parsed) || parsed < 0 ? 0 : Math.round(parsed * 100) / 100;
+
     onUpdateMonthlyBill(monthKey, billId, {
       amount: cleanAmount,
-      // Jeśli to nadpłata kredytu i wpisano kwotę > 0, automatycznie oznaczamy jako opłacone
       ...(billId === 'mortgage_overpayment' ? { paid: cleanAmount > 0 } : {}),
+    });
+
+    setDraftBillAmounts((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
     });
   };
 
@@ -642,7 +690,23 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
     const bill = fixedBills.find((b) => b.id === billId);
     const currentEntry = currentMonthEntries[billId];
     const newPaid = !currentEntry?.paid;
+    const key = getBillDraftKey(billId);
+
+    // Jeśli użytkownik przed chwilą wpisał kwotę i od razu kliknął "Opłacone", użyj dokładnie wpisanej kwoty
     let newAmount = currentEntry?.amount ?? bill?.defaultAmount;
+    if (key in draftBillAmounts) {
+      const raw = (draftBillAmounts[key] || '').trim();
+      const parsed = parseFloat(raw.replace(',', '.'));
+      if (raw !== '' && !isNaN(parsed) && parsed >= 0) {
+        newAmount = Math.round(parsed * 100) / 100;
+      }
+      setDraftBillAmounts((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+
     // Jeśli oznaczamy nadpłatę kredytu jako opłaconą, a kwota była pusta/0, wstawiamy domyślny cel bazowy
     if (billId === 'mortgage_overpayment' && newPaid && (!newAmount || newAmount <= 0)) {
       newAmount = 4670;
@@ -968,10 +1032,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                   const entry = currentMonthEntries[bill.id];
                   const isPaid = entry?.paid || false;
                   const effectiveAmount = getEffectiveBillAmount(bill, entry);
-                  const inputAmount =
-                    entry !== undefined && entry.amount !== undefined
-                      ? entry.amount
-                      : bill.defaultAmount ?? '';
+                  const inputAmount = getDisplayAmountValue(bill, entry);
                   const isEditing = editingFixedBillId === bill.id;
                   const accent = BILL_ACCENTS[bill.id] || {
                     color: '#d99b5a',
@@ -1041,15 +1102,16 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                         {isEditing ? (
                           <div className="relative flex items-center">
                             <input
-                              type="number"
-                              step="any"
-                              min="0"
+                              type="text"
+                              inputMode="decimal"
                               autoFocus
                               placeholder="0.00"
                               value={inputAmount}
                               onChange={(e) => handleAmountChange(bill.id, e.target.value)}
+                              onBlur={() => handleAmountBlur(bill.id)}
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter' || e.key === 'Escape') {
+                                  handleAmountBlur(bill.id);
                                   setEditingFixedBillId(null);
                                 }
                               }}
@@ -1093,7 +1155,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
               {variableBills.map((bill) => {
                 const entry = currentMonthEntries[bill.id];
                 const isPaid = entry?.paid || false;
-                const amount = entry !== undefined && entry.amount !== undefined ? entry.amount : (bill.defaultAmount ?? '');
+                const amount = getDisplayAmountValue(bill, entry);
                 const statusInfo = getBillStatus(bill, entry, currentYear, currentMonth);
                 const accent = BILL_ACCENTS[bill.id] || {
                   color: '#d99b5a',
@@ -1249,12 +1311,18 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                     </label>
                     <div className="relative flex items-center">
                       <input
-                        type="number"
-                        step="any"
-                        min="0"
+                        type="text"
+                        inputMode="decimal"
                         placeholder="0.00"
                         value={amount}
                         onChange={(e) => handleAmountChange(bill.id, e.target.value)}
+                        onBlur={() => handleAmountBlur(bill.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            handleAmountBlur(bill.id);
+                            (e.target as HTMLInputElement).blur();
+                          }
+                        }}
                         className="w-full bg-[#100c09] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-3 py-2 text-sm font-mono font-semibold text-[#f5ede4] placeholder-[#5a4c40] outline-none transition-all pr-10 privacy-mask"
                       />
                       <span className="absolute right-3 text-xs text-[#7a6b5e] font-mono pointer-events-none">
