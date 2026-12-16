@@ -17,7 +17,7 @@ import {
   getClientReviewPublicUrl,
   loadClientReview,
   loadShotImage,
-  saveClientReview,
+  mutateClientReviewInCloud,
   saveShotImage,
 } from '../lib/clientReview';
 import { supabase } from '../lib/supabase';
@@ -44,6 +44,7 @@ import {
   Settings2,
   Clock,
   Maximize2,
+  RefreshCw,
 } from 'lucide-react';
 
 interface ClientReviewModalProps {
@@ -184,15 +185,34 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
 
   if (!isOpen || !task) return null;
 
-  const persist = async (next: ClientReview) => {
-    setReview(next);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const mutateStudioReview = async (updater: (latest: ClientReview) => ClientReview) => {
+    if (!review) return;
+    setReview(updater(review));
     setIsSaving(true);
     try {
-      const { review: saved, index } = await saveClientReview(next);
+      const { review: saved, index } = await mutateClientReviewInCloud(review.token, review, updater);
       setReview(saved);
       onIndexUpdated(index);
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleManualRefresh = async () => {
+    if (!review) return;
+    setIsRefreshing(true);
+    try {
+      const fresh = await loadClientReview(review.token);
+      if (fresh) {
+        setReview(fresh);
+        setEditProjectTitle(fresh.projectTitle);
+        setEditClientName(fresh.clientName || '');
+        setEditStudioIntro(fresh.studioIntro || '');
+      }
+    } finally {
+      setIsRefreshing(false);
     }
   };
 
@@ -244,10 +264,10 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
 
     setUploadStatus(null);
     if (newShots.length > 0) {
-      await persist({
-        ...review,
-        shots: [...review.shots, ...newShots],
-      });
+      await mutateStudioReview((latest) => ({
+        ...latest,
+        shots: [...latest.shots, ...newShots],
+      }));
     }
   };
 
@@ -266,43 +286,49 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
     setExternalUrl('');
     setExternalTitle('');
     setShowUrlInput(false);
-    await persist({
-      ...review,
-      shots: [...review.shots, shot],
-    });
+    await mutateStudioReview((latest) => ({
+      ...latest,
+      shots: [...latest.shots, shot],
+    }));
   };
 
   const handleRenameShot = async (shotId: string, newTitle: string) => {
     if (!review) return;
     const trimmed = newTitle.trim();
     if (!trimmed) return;
-    const nextShots = review.shots.map((s) => (s.id === shotId ? { ...s, title: trimmed } : s));
-    await persist({ ...review, shots: nextShots });
+    await mutateStudioReview((latest) => ({
+      ...latest,
+      shots: latest.shots.map((s) => (s.id === shotId ? { ...s, title: trimmed } : s)),
+    }));
   };
 
   const handleDeleteShot = async (shot: ClientReviewShot) => {
     if (!review) return;
     if (!confirm(`Usunąć ujęcie „${shot.title}” z podglądu klienta?`)) return;
     await deleteShotImage(shot.imageKey);
-    const nextShots = review.shots.filter((s) => s.id !== shot.id);
-    await persist({ ...review, shots: nextShots });
+    await mutateStudioReview((latest) => ({
+      ...latest,
+      shots: latest.shots.filter((s) => s.id !== shot.id),
+    }));
   };
 
   const handleToggleCommentResolved = async (shotId: string, commentId: string) => {
     if (!review) return;
-    const nextShots = review.shots.map((s) => {
-      if (s.id !== shotId) return s;
-      const nextComments = s.comments.map((c) =>
-        c.id === commentId ? { ...c, resolved: !c.resolved } : c
-      );
-      const stillOpen = nextComments.some((c) => c.author === 'client' && !c.resolved);
-      return {
-        ...s,
-        comments: nextComments,
-        status: !stillOpen && s.status === 'changes_requested' ? ('pending' as const) : s.status,
-      };
-    });
-    await persist({ ...review, shots: nextShots });
+    await mutateStudioReview((latest) => ({
+      ...latest,
+      shots: latest.shots.map((s) => {
+        if (s.id !== shotId) return s;
+        const nextComments = s.comments.map((c) =>
+          c.id === commentId ? { ...c, resolved: !c.resolved } : c
+        );
+        const stillOpen = nextComments.some((c) => c.author === 'client' && !c.resolved);
+        return {
+          ...s,
+          comments: nextComments,
+          status: !stillOpen && s.status === 'changes_requested' ? ('pending' as const) : s.status,
+        };
+      }),
+    }));
   };
 
   const handleStudioReply = async (shotId: string) => {
@@ -319,35 +345,37 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
       resolved: false,
     };
 
-    const nextShots = review.shots.map((s) =>
-      s.id === shotId ? { ...s, comments: [...s.comments, reply] } : s
-    );
     setReplyDrafts((prev) => ({ ...prev, [shotId]: '' }));
-    await persist({ ...review, shots: nextShots });
+    await mutateStudioReview((latest) => ({
+      ...latest,
+      shots: latest.shots.map((s) =>
+        s.id === shotId ? { ...s, comments: [...s.comments, reply] } : s
+      ),
+    }));
   };
 
   const handleStartNewRound = async () => {
     if (!review) return;
     const nextRound = (review.currentRound || 1) + 1;
     setSelectedRound(nextRound);
-    await persist({
-      ...review,
-      currentRound: nextRound,
+    await mutateStudioReview((latest) => ({
+      ...latest,
+      currentRound: Math.max(nextRound, (latest.currentRound || 1) + 1),
       status: 'waiting_client',
       approvedAt: undefined,
       approvedBy: undefined,
-    });
+    }));
   };
 
   const handleSaveMeta = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!review) return;
-    await persist({
-      ...review,
+    await mutateStudioReview((latest) => ({
+      ...latest,
       projectTitle: editProjectTitle.trim() || task.title,
       clientName: editClientName.trim() || undefined,
       studioIntro: editStudioIntro.trim() || undefined,
-    });
+    }));
     setShowMetaSettings(false);
   };
 
@@ -423,12 +451,25 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
             </h2>
           </div>
 
-          <button
-            onClick={onClose}
-            className="p-2 rounded-full text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {review && (
+              <button
+                type="button"
+                onClick={handleManualRefresh}
+                disabled={isRefreshing}
+                title="Odśwież uwagi klienta z chmury"
+                className="p-2 rounded-full text-[#9e8f82] hover:text-[#7ec29a] hover:bg-[#251b14] transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-[#7ec29a]' : ''}`} />
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="p-2 rounded-full text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}

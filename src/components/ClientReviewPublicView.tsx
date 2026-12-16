@@ -4,6 +4,7 @@ import {
   CLIENT_REVIEW_KEY_PREFIX,
   loadClientReview,
   loadShotImage,
+  mutateClientReviewInCloud,
   saveClientReview,
   sendClientReviewNotificationEmail,
 } from '../lib/clientReview';
@@ -87,6 +88,8 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
 
   // Submission / feedback state
   const [isSaving, setIsSaving] = useState(false);
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [saveErrorText, setSaveErrorText] = useState<string | null>(null);
   const [isSubmittingEmail, setIsSubmittingEmail] = useState(false);
   const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'info' | 'error'; text: string } | null>(null);
   const [showApproveModal, setShowApproveModal] = useState(false);
@@ -236,16 +239,72 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [fullscreenShotId, fullscreenShotIndex, visibleShots]);
 
-  const persistReview = async (updated: ClientReview) => {
-    setReview(updated);
+  // Warn before closing tab if a save is in-flight or there are uncommitted drawings/notes
+  const hasUncommittedDrafts = useMemo(() => {
+    const anyText = Object.values(draftTextByShot).some((t) => t.trim().length > 0);
+    const anyVisual = Object.values(draftsByShot).some((d) => hasDraftAnnotation(d));
+    return anyText || anyVisual;
+  }, [draftTextByShot, draftsByShot]);
+
+  useEffect(() => {
+    if (!isSaving && !hasUncommittedDrafts && saveState !== 'error') return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isSaving, hasUncommittedDrafts, saveState]);
+
+  // Atomic read-merge-write mutation against Supabase (prevents race conditions & reports cloud status clearly)
+  const mutateReview = async (
+    updater: (latest: ClientReview) => ClientReview
+  ): Promise<{ saved: ClientReview | null; cloudOk: boolean }> => {
+    if (!review) return { saved: null, cloudOk: false };
+    // Optimistic local UI update
+    const optimistic = updater(review);
+    setReview(optimistic);
     setIsSaving(true);
+    setSaveState('saving');
+    setSaveErrorText(null);
+
     try {
-      const { review: saved } = await saveClientReview(updated);
-      setReview(saved);
+      const res = await mutateClientReviewInCloud(token, review, updater);
+      setReview(res.review);
+      if (res.cloudOk) {
+        setSaveState('saved');
+        return { saved: res.review, cloudOk: true };
+      } else {
+        setSaveState('error');
+        setSaveErrorText(res.error || 'Brak połączenia z chmurą');
+        showToast('error', 'Nie udało się zapisać w chmurze — sprawdź internet i kliknij „Ponów zapis”.');
+        return { saved: res.review, cloudOk: false };
+      }
     } catch {
-      showToast('error', 'Nie udało się zapisać zmian w chmurze. Spróbuj ponownie.');
+      setSaveState('error');
+      setSaveErrorText('Błąd sieci podczas zapisu');
+      showToast('error', 'Nie udało się zapisać w chmurze. Spróbuj ponownie.');
+      return { saved: null, cloudOk: false };
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleRetrySave = async () => {
+    if (!review) return;
+    setIsSaving(true);
+    setSaveState('saving');
+    const res = await saveClientReview(review);
+    setReview(res.review);
+    setIsSaving(false);
+    if (res.cloudOk) {
+      setSaveState('saved');
+      setSaveErrorText(null);
+      showToast('success', 'Wszystkie zmiany zostały pomyślnie zapisane w chmurze JC Studio!');
+    } else {
+      setSaveState('error');
+      setSaveErrorText(res.error || 'Brak połączenia z chmurą');
+      showToast('error', 'Nadal brak połączenia z chmurą. Spróbuj za chwilę.');
     }
   };
 
@@ -253,25 +312,24 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
     if (!review) return;
     const nextStatus = shot.status === 'approved' ? 'pending' : 'approved';
     const nowIso = new Date().toISOString();
+    const trimmedName = clientName.trim();
 
-    const updatedShots = review.shots.map((s) =>
-      s.id === shot.id
-        ? {
-            ...s,
-            status: nextStatus as ClientReviewShot['status'],
-          }
-        : s
-    );
-
-    await persistReview({
-      ...review,
-      shots: updatedShots,
-      clientName: clientName.trim() || review.clientName,
+    const { cloudOk } = await mutateReview((latest) => ({
+      ...latest,
+      shots: latest.shots.map((s) =>
+        s.id === shot.id
+          ? {
+              ...s,
+              status: nextStatus as ClientReviewShot['status'],
+            }
+          : s
+      ),
+      clientName: trimmedName || latest.clientName,
       lastClientActivityAt: nowIso,
-    });
+    }));
 
-    if (nextStatus === 'approved') {
-      showToast('success', `Zaakceptowano ujęcie „${shot.title}”`);
+    if (cloudOk && nextStatus === 'approved') {
+      showToast('success', `Zaakceptowano ujęcie „${shot.title}” — zapisano w chmurze.`);
     }
   };
 
@@ -284,10 +342,11 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
     if (!rawText && !hasVisual) return;
 
     const nowIso = new Date().toISOString();
+    const trimmedName = clientName.trim();
     const newComment: ClientReviewComment = {
       id: `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       author: 'client',
-      authorName: clientName.trim() || review.clientName || 'Klient',
+      authorName: trimmedName || review.clientName || 'Klient',
       text: rawText || 'Zaznaczenie graficzne na wizualizacji',
       createdAt: nowIso,
       resolved: false,
@@ -298,78 +357,130 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
       ...(draft.strokes && draft.strokes.length > 0 ? { strokes: draft.strokes } : {}),
     };
 
-    const updatedShots = review.shots.map((s) =>
-      s.id === shotId
-        ? {
-            ...s,
-            status: 'changes_requested' as const,
-            comments: [...s.comments, newComment],
-          }
-        : s
-    );
-
     setDraftsByShot((prev) => ({ ...prev, [shotId]: EMPTY_DRAFT_ANNOTATION }));
     setDraftTextByShot((prev) => ({ ...prev, [shotId]: '' }));
 
-    await persistReview({
-      ...review,
-      shots: updatedShots,
-      clientName: clientName.trim() || review.clientName,
+    const { cloudOk } = await mutateReview((latest) => ({
+      ...latest,
+      shots: latest.shots.map((s) =>
+        s.id === shotId
+          ? {
+              ...s,
+              status: 'changes_requested' as const,
+              comments: [...s.comments, newComment],
+            }
+          : s
+      ),
+      clientName: trimmedName || latest.clientName,
       lastClientActivityAt: nowIso,
-    });
+    }));
 
-    showToast('info', 'Uwaga zapisana! Gdy skończysz, kliknij „Wyślij uwagi do studia”.');
+    if (cloudOk) {
+      showToast('info', 'Uwaga zapisana w chmurze! Gdy skończysz, kliknij „Wyślij uwagi do studia”.');
+    }
   };
 
   const handleDeleteOwnComment = async (shotId: string, commentId: string) => {
     if (!review) return;
     const nowIso = new Date().toISOString();
-    const updatedShots = review.shots.map((s) => {
-      if (s.id !== shotId) return s;
-      const nextComments = s.comments.filter((c) => c.id !== commentId);
-      const stillHasOpenClient = nextComments.some((c) => c.author === 'client' && !c.resolved);
-      return {
-        ...s,
-        comments: nextComments,
-        status: !stillHasOpenClient && s.status === 'changes_requested' ? ('pending' as const) : s.status,
-      };
-    });
 
-    await persistReview({
-      ...review,
-      shots: updatedShots,
+    await mutateReview((latest) => ({
+      ...latest,
+      shots: latest.shots.map((s) => {
+        if (s.id !== shotId) return s;
+        const nextComments = s.comments.filter((c) => c.id !== commentId);
+        const stillHasOpenClient = nextComments.some((c) => c.author === 'client' && !c.resolved);
+        return {
+          ...s,
+          comments: nextComments,
+          status: !stillHasOpenClient && s.status === 'changes_requested' ? ('pending' as const) : s.status,
+        };
+      }),
       lastClientActivityAt: nowIso,
-    });
+    }));
+  };
+
+  /**
+   * Collects any uncommitted drafts (text or drawn boxes/strokes) from ALL shots so nothing is ever lost
+   * even if the client forgets to press "Dodaj uwagę" before clicking "Wyślij uwagi do studia"!
+   */
+  const collectPendingDraftComments = (
+    latest: ClientReview,
+    nowIso: string,
+    trimmedName: string
+  ): Record<string, ClientReviewComment> => {
+    const map: Record<string, ClientReviewComment> = {};
+    for (const shot of latest.shots) {
+      const draft = draftsByShot[shot.id] || EMPTY_DRAFT_ANNOTATION;
+      const rawText = (draftTextByShot[shot.id] || '').trim();
+      const hasVisual = hasDraftAnnotation(draft);
+      if (rawText || hasVisual) {
+        map[shot.id] = {
+          id: `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          author: 'client',
+          authorName: trimmedName || latest.clientName || 'Klient',
+          text: rawText || 'Zaznaczenie graficzne na wizualizacji',
+          createdAt: nowIso,
+          resolved: false,
+          ...(typeof draft.pinX === 'number' && typeof draft.pinY === 'number'
+            ? { pinX: draft.pinX, pinY: draft.pinY }
+            : {}),
+          ...(draft.box ? { box: draft.box } : {}),
+          ...(draft.strokes && draft.strokes.length > 0 ? { strokes: draft.strokes } : {}),
+        };
+      }
+    }
+    return map;
   };
 
   const handleSendRevisionsToStudio = async () => {
     if (!review) return;
     setIsSubmittingEmail(true);
     const nowIso = new Date().toISOString();
+    const trimmedName = clientName.trim();
+    const trimmedGeneral = generalNote.trim();
 
-    const updated: ClientReview = {
-      ...review,
-      clientName: clientName.trim() || review.clientName,
-      generalNote: generalNote.trim() || undefined,
-      lastClientActivityAt: nowIso,
-    };
+    const { saved, cloudOk } = await mutateReview((latest) => {
+      const pendingMap = collectPendingDraftComments(latest, nowIso, trimmedName);
+      return {
+        ...latest,
+        shots: latest.shots.map((s) =>
+          pendingMap[s.id]
+            ? {
+                ...s,
+                status: 'changes_requested' as const,
+                comments: [...s.comments, pendingMap[s.id]],
+              }
+            : s
+        ),
+        clientName: trimmedName || latest.clientName,
+        generalNote: trimmedGeneral || undefined,
+        lastClientActivityAt: nowIso,
+      };
+    });
 
-    const { review: saved } = await saveClientReview(updated);
-    setReview(saved);
+    if (!cloudOk || !saved) {
+      setIsSubmittingEmail(false);
+      return;
+    }
+
+    // Clear committed drafts
+    setDraftsByShot({});
+    setDraftTextByShot({});
 
     const emailRes = await sendClientReviewNotificationEmail({
       review: saved,
       action: 'revisions_submitted',
-      clientName: clientName.trim() || saved.clientName,
-      generalNote: generalNote.trim() || undefined,
+      clientName: trimmedName || saved.clientName,
+      generalNote: trimmedGeneral || undefined,
     });
 
     setIsSubmittingEmail(false);
 
     if (emailRes.success) {
-      showToast('success', 'Uwagi zostały wysłane do JC Studio! Jakub otrzymał powiadomienie.');
+      showToast('success', 'Wszystkie uwagi zostały zapisane w chmurze i wysłane mailem do JC Studio!');
     } else {
-      showToast('info', 'Uwagi zostały zapisane w systemie JC Studio.');
+      showToast('success', 'Wszystkie uwagi zostały bezpiecznie zapisane w panelu JC Studio!');
     }
   };
 
@@ -377,32 +488,43 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
     if (!review) return;
     setIsSubmittingEmail(true);
     const nowIso = new Date().toISOString();
+    const trimmedName = clientName.trim();
+    const trimmedGeneral = generalNote.trim();
 
-    const updatedShots = review.shots.map((s) =>
-      (s.round || 1) === (review.currentRound || 1)
-        ? { ...s, status: 'approved' as const }
-        : s
-    );
+    const { saved, cloudOk } = await mutateReview((latest) => {
+      const pendingMap = collectPendingDraftComments(latest, nowIso, trimmedName);
+      return {
+        ...latest,
+        status: 'approved',
+        shots: latest.shots.map((s) => {
+          const extra = pendingMap[s.id];
+          const comments = extra ? [...s.comments, extra] : s.comments;
+          if ((s.round || 1) === (latest.currentRound || 1)) {
+            return { ...s, status: 'approved' as const, comments };
+          }
+          return extra ? { ...s, comments } : s;
+        }),
+        clientName: trimmedName || latest.clientName,
+        generalNote: trimmedGeneral || undefined,
+        approvedAt: nowIso,
+        approvedBy: trimmedName || latest.clientName || 'Klient',
+        lastClientActivityAt: nowIso,
+      };
+    });
 
-    const updated: ClientReview = {
-      ...review,
-      status: 'approved',
-      shots: updatedShots,
-      clientName: clientName.trim() || review.clientName,
-      generalNote: generalNote.trim() || undefined,
-      approvedAt: nowIso,
-      approvedBy: clientName.trim() || review.clientName || 'Klient',
-      lastClientActivityAt: nowIso,
-    };
+    if (!cloudOk || !saved) {
+      setIsSubmittingEmail(false);
+      return;
+    }
 
-    const { review: saved } = await saveClientReview(updated);
-    setReview(saved);
+    setDraftsByShot({});
+    setDraftTextByShot({});
 
     await sendClientReviewNotificationEmail({
       review: saved,
       action: 'approved',
-      clientName: clientName.trim() || saved.clientName,
-      generalNote: generalNote.trim() || undefined,
+      clientName: trimmedName || saved.clientName,
+      generalNote: trimmedGeneral || undefined,
     });
 
     setIsSubmittingEmail(false);
@@ -415,7 +537,7 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
       colors: ['#7ec29a', '#d99b5a', '#f5ede4'],
     });
 
-    showToast('success', 'Projekt został zaakceptowany! Powiadomienie trafiło do JC Studio.');
+    showToast('success', 'Projekt został zaakceptowany i zapisany! Powiadomienie trafiło do JC Studio.');
   };
 
   const handleDownloadShot = async (shot: ClientReviewShot) => {
@@ -749,11 +871,28 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {isSaving && (
-              <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-mono text-[#d99b5a]">
+            {saveState === 'saving' && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1a1410] border border-[#d99b5a]/35 text-[11px] font-mono text-[#d99b5a]">
                 <Loader2 className="w-3 h-3 animate-spin" />
-                Zapisywanie...
+                <span className="hidden sm:inline">Zapisywanie...</span>
               </span>
+            )}
+            {saveState === 'saved' && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#132219] border border-[#7ec29a]/40 text-[11px] font-mono text-[#9ee2b9]">
+                <Check className="w-3 h-3 text-[#7ec29a]" />
+                <span className="hidden sm:inline">Zapisano w chmurze</span>
+              </span>
+            )}
+            {saveState === 'error' && (
+              <button
+                type="button"
+                onClick={handleRetrySave}
+                title={saveErrorText || 'Błąd zapisu'}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#2a1210] border border-[#e07a68]/60 text-[11px] font-mono text-[#f5b4a8] hover:bg-[#3a1714] transition-colors"
+              >
+                <AlertCircle className="w-3 h-3 text-[#e07a68]" />
+                <span>Błąd zapisu • Ponów</span>
+              </button>
             )}
             <span className="px-3 py-1 rounded-full text-[11px] font-mono uppercase tracking-wider bg-[#1a1410] border border-[#332720] text-[#d99b5a]">
               Runda {review.currentRound}

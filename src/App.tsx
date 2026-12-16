@@ -25,6 +25,7 @@ import {
   CLIENT_REVIEWS_INDEX_KEY,
   createClientReviewForTask,
   createStandaloneClientReview,
+  fetchReviewsIndexFromCloud,
   getLocalReviewsIndex,
   saveLocalReviewsIndex,
 } from './lib/clientReview';
@@ -2332,6 +2333,31 @@ export function App() {
     }
     return map;
   }, [clientReviewsIndex]);
+
+  // Refresh client reviews index whenever the tab regains focus or when entering Portfolio Manager
+  useEffect(() => {
+    if (!supabase) return;
+    const refreshReviews = () => {
+      fetchReviewsIndexFromCloud().then((list) => {
+        setClientReviewsIndex(list);
+      });
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') refreshReviews();
+    };
+    window.addEventListener('focus', refreshReviews);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', refreshReviews);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (currentView === 'portfolio_manager' && supabase) {
+      fetchReviewsIndexFromCloud().then((list) => setClientReviewsIndex(list));
+    }
+  }, [currentView]);
 
   const handleImportReviewCommentsToSubtasks = (taskId: string, comments: string[]) => {
     if (!comments.length) return;

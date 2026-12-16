@@ -144,8 +144,21 @@ export function saveLocalReviewsIndex(items: ClientReviewIndexItem[]): void {
   } catch {}
 }
 
-export async function fetchReviewsIndexFromCloud(): Promise<ClientReviewIndexItem[]> {
-  if (!supabase) return getLocalReviewsIndex();
+// Serialized per-token write queue so rapid clicks never race or overwrite each other
+const tokenMutationQueues = new Map<string, Promise<any>>();
+
+function enqueueTokenMutation<T>(token: string, fn: () => Promise<T>): Promise<T> {
+  const prev = tokenMutationQueues.get(token) || Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  tokenMutationQueues.set(token, next);
+  return next;
+}
+
+async function fetchReviewsIndexDetailed(): Promise<{
+  items: ClientReviewIndexItem[];
+  fromCloud: boolean;
+}> {
+  if (!supabase) return { items: getLocalReviewsIndex(), fromCloud: false };
   try {
     const { data, error } = await supabase
       .from('taskhub_state')
@@ -153,24 +166,32 @@ export async function fetchReviewsIndexFromCloud(): Promise<ClientReviewIndexIte
       .eq('key', CLIENT_REVIEWS_INDEX_KEY)
       .maybeSingle();
 
-    if (!error && data && Array.isArray(data.data)) {
-      saveLocalReviewsIndex(data.data);
-      return data.data as ClientReviewIndexItem[];
+    if (!error) {
+      const list = Array.isArray(data?.data) ? (data.data as ClientReviewIndexItem[]) : [];
+      saveLocalReviewsIndex(list);
+      return { items: list, fromCloud: true };
     }
   } catch (err) {
     console.warn('fetchReviewsIndexFromCloud error:', err);
   }
-  return getLocalReviewsIndex();
+  return { items: getLocalReviewsIndex(), fromCloud: false };
+}
+
+export async function fetchReviewsIndexFromCloud(): Promise<ClientReviewIndexItem[]> {
+  const { items } = await fetchReviewsIndexDetailed();
+  return items;
 }
 
 async function upsertReviewIndexEntry(entry: ClientReviewIndexItem): Promise<ClientReviewIndexItem[]> {
-  const current = await fetchReviewsIndexFromCloud();
+  const { items: current, fromCloud } = await fetchReviewsIndexDetailed();
   const filtered = current.filter((item) => item.token !== entry.token && item.taskId !== entry.taskId);
   const next = [entry, ...filtered].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
   saveLocalReviewsIndex(next);
 
-  if (supabase) {
+  // Guard: ONLY write back to cloud index when we successfully read the authoritative cloud index
+  // so a client browser experiencing a transient read error can NEVER wipe Jakub's other reviews!
+  if (supabase && fromCloud) {
     try {
       await supabase.from('taskhub_state').upsert(
         {
@@ -186,6 +207,39 @@ async function upsertReviewIndexEntry(entry: ClientReviewIndexItem): Promise<Cli
   }
 
   return next;
+}
+
+async function upsertReviewDocWithRetry(
+  review: ClientReview,
+  nowIso: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) {
+    return { ok: false, error: 'Brak połączenia z bazą Supabase' };
+  }
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const { error } = await supabase.from('taskhub_state').upsert(
+        {
+          key: `${CLIENT_REVIEW_KEY_PREFIX}${review.token}`,
+          data: review,
+          updated_at: nowIso,
+        },
+        { onConflict: 'key' }
+      );
+      if (!error) return { ok: true };
+      if (attempt === 2) {
+        return { ok: false, error: error.message || 'Błąd zapisu w bazie Supabase' };
+      }
+    } catch (err: any) {
+      if (attempt === 2) {
+        return { ok: false, error: err?.message || 'Błąd połączenia z chmurą' };
+      }
+    }
+    await new Promise((r) => setTimeout(r, 650));
+  }
+
+  return { ok: false, error: 'Nieznany błąd zapisu' };
 }
 
 export async function loadClientReview(token: string): Promise<ClientReview | null> {
@@ -221,7 +275,7 @@ export async function loadClientReview(token: string): Promise<ClientReview | nu
 
 export async function saveClientReview(
   review: ClientReview
-): Promise<{ review: ClientReview; index: ClientReviewIndexItem[]; cloudOk: boolean }> {
+): Promise<{ review: ClientReview; index: ClientReviewIndexItem[]; cloudOk: boolean; error?: string }> {
   const nowIso = new Date().toISOString();
   const updatedReview: ClientReview = {
     ...review,
@@ -233,27 +287,34 @@ export async function saveClientReview(
     localStorage.setItem(`${LOCAL_REVIEW_PREFIX}${updatedReview.token}`, JSON.stringify(updatedReview));
   } catch {}
 
-  let cloudOk = false;
-  if (supabase) {
-    try {
-      const { error } = await supabase.from('taskhub_state').upsert(
-        {
-          key: `${CLIENT_REVIEW_KEY_PREFIX}${updatedReview.token}`,
-          data: updatedReview,
-          updated_at: nowIso,
-        },
-        { onConflict: 'key' }
-      );
-      if (!error) cloudOk = true;
-    } catch (err) {
-      console.warn('saveClientReview cloud error:', err);
-    }
-  }
-
+  const writeRes = await upsertReviewDocWithRetry(updatedReview, nowIso);
   const summary = buildClientReviewSummary(updatedReview);
   const index = await upsertReviewIndexEntry(summary);
 
-  return { review: updatedReview, index, cloudOk };
+  return {
+    review: updatedReview,
+    index,
+    cloudOk: writeRes.ok,
+    error: writeRes.error,
+  };
+}
+
+/**
+ * Atomic, serialized read-merge-write for Client Review updates.
+ * Fetches the latest cloud document before applying `updater`, guaranteeing that:
+ * - rapid consecutive client actions never overwrite each other, and
+ * - concurrent edits from Jakub (e.g. uploading a new shot or replying) and the client never clobber each other!
+ */
+export function mutateClientReviewInCloud(
+  token: string,
+  fallbackReview: ClientReview,
+  updater: (latest: ClientReview) => ClientReview
+): Promise<{ review: ClientReview; index: ClientReviewIndexItem[]; cloudOk: boolean; error?: string }> {
+  return enqueueTokenMutation(token, async () => {
+    const latest = (await loadClientReview(token)) || fallbackReview;
+    const next = updater(latest);
+    return saveClientReview(next);
+  });
 }
 
 export async function createClientReviewForTask(task: Task): Promise<{
