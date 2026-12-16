@@ -14,6 +14,9 @@ import {
   Trash2,
   Send,
   Maximize2,
+  ZoomIn,
+  ZoomOut,
+  Hand,
 } from 'lucide-react';
 
 export type AnnotationTool = 'box' | 'pen' | 'arrow' | 'cross' | 'pin';
@@ -317,8 +320,109 @@ export const RenderAnnotationStage: React.FC<RenderAnnotationStageProps> = ({
   const [activeFreehandPoints, setActiveFreehandPoints] = useState<{ x: number; y: number }[]>([]);
   const [showFloatingBubble, setShowFloatingBubble] = useState(false);
 
+  // Moderate hover wheel zoom (1.0x .. 2.2x) + smooth panning when zoomed in
+  const MAX_ZOOM = 2.2;
+  const [zoom, setZoom] = useState<number>(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isPanMode, setIsPanMode] = useState<boolean>(false);
+  const [isPanning, setIsPanning] = useState<boolean>(false);
+  const panDragStartRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null);
+  const zoomRef = useRef<number>(1);
+  const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const bubbleInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+
+  useEffect(() => {
+    panRef.current = pan;
+  }, [pan]);
+
+  // Reset zoom when switching image
+  useEffect(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setIsPanMode(false);
+  }, [imageSrc]);
+
+  const clampPan = (x: number, y: number, targetZoom: number): { x: number; y: number } => {
+    const vp = viewportRef.current;
+    if (!vp || targetZoom <= 1) return { x: 0, y: 0 };
+    const vw = vp.clientWidth;
+    const vh = vp.clientHeight;
+    const minX = vw * (1 - targetZoom);
+    const minY = vh * (1 - targetZoom);
+    return {
+      x: Math.max(minX, Math.min(0, x)),
+      y: Math.max(minY, Math.min(0, y)),
+    };
+  };
+
+  const applyZoomAtPoint = (nextZoomRaw: number, cursorX?: number, cursorY?: number) => {
+    const vp = viewportRef.current;
+    const oldZoom = zoomRef.current;
+    const oldPan = panRef.current;
+    const nextZoom = Math.round(Math.max(1, Math.min(MAX_ZOOM, nextZoomRaw)) * 100) / 100;
+
+    if (nextZoom <= 1.01) {
+      zoomRef.current = 1;
+      panRef.current = { x: 0, y: 0 };
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      setIsPanMode(false);
+      return;
+    }
+
+    if (!vp) {
+      zoomRef.current = nextZoom;
+      setZoom(nextZoom);
+      return;
+    }
+
+    const cx = typeof cursorX === 'number' ? cursorX : vp.clientWidth / 2;
+    const cy = typeof cursorY === 'number' ? cursorY : vp.clientHeight / 2;
+    const imgX = (cx - oldPan.x) / oldZoom;
+    const imgY = (cy - oldPan.y) / oldZoom;
+    const clamped = clampPan(cx - imgX * nextZoom, cy - imgY * nextZoom, nextZoom);
+
+    zoomRef.current = nextZoom;
+    panRef.current = clamped;
+    setZoom(nextZoom);
+    setPan(clamped);
+  };
+
+  // Native non-passive wheel listener ONLY over the render viewport:
+  // - Hovering on the image: wheel gently zooms in/out (1.0x..2.2x) around cursor
+  // - Outside the image (or scrolling down while already at 1.0x): normal page scroll!
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      const currentZoom = zoomRef.current;
+      const scrollingUp = e.deltaY < 0;
+      const scrollingDown = e.deltaY > 0;
+
+      // At 1.0x and scrolling down -> let the page scroll down naturally
+      if (scrollingDown && currentZoom <= 1.01) {
+        return;
+      }
+
+      e.preventDefault();
+      const rect = vp.getBoundingClientRect();
+      const cx = e.clientX - rect.left;
+      const cy = e.clientY - rect.top;
+      const step = scrollingUp ? 0.16 : -0.18;
+      applyZoomAtPoint(currentZoom + step, cx, cy);
+    };
+
+    vp.addEventListener('wheel', handleWheel, { passive: false });
+    return () => vp.removeEventListener('wheel', handleWheel);
+  }, []);
 
   // Close floating bubble when draft is cleared externally (e.g. submitted from side panel)
   useEffect(() => {
@@ -341,7 +445,24 @@ export const RenderAnnotationStage: React.FC<RenderAnnotationStageProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    // Only primary mouse button or touch
+    // Allow panning when zoomed in using Hand mode, middle click, or right click
+    const wantsPan = zoom > 1.01 && (isPanMode || e.button === 1 || e.button === 2);
+    if (wantsPan) {
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {}
+      setIsPanning(true);
+      panDragStartRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        panX: panRef.current.x,
+        panY: panRef.current.y,
+      };
+      return;
+    }
+
+    // Only primary mouse button or touch for drawing
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const pt = getNormalizedPoint(e);
     if (!pt) return;
@@ -359,6 +480,19 @@ export const RenderAnnotationStage: React.FC<RenderAnnotationStageProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isPanning && panDragStartRef.current) {
+      const dx = e.clientX - panDragStartRef.current.clientX;
+      const dy = e.clientY - panDragStartRef.current.clientY;
+      const clamped = clampPan(
+        panDragStartRef.current.panX + dx,
+        panDragStartRef.current.panY + dy,
+        zoomRef.current
+      );
+      panRef.current = clamped;
+      setPan(clamped);
+      return;
+    }
+
     if (!isDrawing || !activeStart) return;
     const pt = getNormalizedPoint(e);
     if (!pt) return;
@@ -376,6 +510,15 @@ export const RenderAnnotationStage: React.FC<RenderAnnotationStageProps> = ({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isPanning) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {}
+      setIsPanning(false);
+      panDragStartRef.current = null;
+      return;
+    }
+
     if (!isDrawing || !activeStart) return;
     const endPt = getNormalizedPoint(e) || activeCurrent || activeStart;
 
@@ -591,6 +734,50 @@ export const RenderAnnotationStage: React.FC<RenderAnnotationStageProps> = ({
             </div>
           )}
 
+          {/* Subtle Zoom controls */}
+          <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-xl bg-[#0e0a08] border border-[#261d17]">
+            <button
+              type="button"
+              onClick={() => applyZoomAtPoint(zoom - 0.25)}
+              disabled={zoom <= 1.01}
+              title="Oddal"
+              className="p-1 rounded-lg text-[#a89a8d] hover:text-[#f5ede4] disabled:opacity-30 transition-colors"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => applyZoomAtPoint(1)}
+              title="Resetuj powiększenie (100%)"
+              className="px-1 text-[10px] font-mono text-[#c4b5a5] hover:text-[#f5ede4] min-w-[34px] text-center"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => applyZoomAtPoint(zoom + 0.25)}
+              disabled={zoom >= MAX_ZOOM - 0.01}
+              title="Przybliż"
+              className="p-1 rounded-lg text-[#a89a8d] hover:text-[#f5ede4] disabled:opacity-30 transition-colors"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            {zoom > 1.01 && (
+              <button
+                type="button"
+                onClick={() => setIsPanMode((prev) => !prev)}
+                title={isPanMode ? 'Wyłącz przesuwanie (wróć do rysowania)' : 'Przesuwaj przybliżony kadr'}
+                className={`p-1 rounded-lg transition-colors ${
+                  isPanMode
+                    ? 'bg-[#d99b5a] text-[#120d0a]'
+                    : 'text-[#a89a8d] hover:text-[#f5ede4]'
+                }`}
+              >
+                <Hand className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
           {!isFullscreen && onOpenFullscreen && (
             <button
               type="button"
@@ -604,18 +791,32 @@ export const RenderAnnotationStage: React.FC<RenderAnnotationStageProps> = ({
         </div>
       </div>
 
-      {/* Interactive Render Canvas */}
-      <div className="relative flex items-center justify-center rounded-2xl bg-[#080605] border border-[#261e18] overflow-hidden select-none">
+      {/* Interactive Render Canvas with Hover Wheel Zoom */}
+      <div
+        ref={viewportRef}
+        onContextMenu={(e) => {
+          if (zoom > 1.01) e.preventDefault();
+        }}
+        className="relative flex items-center justify-center rounded-2xl bg-[#080605] border border-[#261e18] overflow-hidden select-none"
+      >
         <div
           ref={stageRef}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          style={{
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+            transformOrigin: '0 0',
+          }}
           className={`relative inline-block max-w-full touch-none ${
-            tool === 'pen' || tool === 'cross' || tool === 'arrow' || tool === 'box'
+            isPanning
+              ? 'cursor-grabbing'
+              : zoom > 1.01 && isPanMode
+              ? 'cursor-grab'
+              : tool === 'pen' || tool === 'cross' || tool === 'arrow' || tool === 'box'
               ? 'cursor-crosshair'
               : 'cursor-pointer'
-          }`}
+          } ${isPanning ? '' : 'transition-transform duration-100 ease-out'}`}
         >
           <img
             src={imageSrc}
@@ -686,8 +887,8 @@ export const RenderAnnotationStage: React.FC<RenderAnnotationStageProps> = ({
             )}
           </div>
 
-          {/* Google Drive-Style Instant Mini Comment Popover right next to the selected box/drawing */}
-          {showFloatingBubble && draftActive && draftAnchor && (
+          {/* Google Drive-Style Instant Mini Comment Popover (only inside stage when at 1x) */}
+          {showFloatingBubble && draftActive && draftAnchor && zoom <= 1.05 && (
             <div
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
@@ -738,21 +939,80 @@ export const RenderAnnotationStage: React.FC<RenderAnnotationStageProps> = ({
               </form>
             </div>
           )}
-
-          {isLoadingFull && (
-            <div className="pointer-events-none absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-black/75 border border-white/10 text-[10px] font-mono text-[#d99b5a] backdrop-blur-md">
-              Wczytywanie pełnej rozdzielczości...
-            </div>
-          )}
         </div>
+
+        {/* Unscaled Floating Comment Popover when zoomed in (stays crisp 1:1 at bottom center) */}
+        {showFloatingBubble && draftActive && zoom > 1.05 && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-40 w-[280px] sm:w-[320px] rounded-2xl bg-[#130e0b]/96 border border-[#d99b5a]/60 shadow-2xl p-2.5 backdrop-blur-xl"
+          >
+            <div className="flex items-center justify-between gap-2 mb-1.5 px-1">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-[#f1c38e]">
+                Dopisz uwagę do zaznaczenia
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowFloatingBubble(false)}
+                className="text-[#8a7c70] hover:text-[#f5ede4] text-xs leading-none"
+              >
+                ✕
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!draftText.trim()) return;
+                onSubmitDraft();
+                setShowFloatingBubble(false);
+              }}
+              className="flex items-center gap-1.5"
+            >
+              <input
+                ref={bubbleInputRef}
+                type="text"
+                value={draftText}
+                onChange={(e) => onDraftTextChange(e.target.value)}
+                placeholder="Np. Usuń tę lampę / rozjaśnij tynk..."
+                className="flex-1 min-w-0 rounded-xl bg-[#1d1611] border border-[#352920] px-2.5 py-1.5 text-xs text-[#f5ede4] placeholder-[#736559] focus:outline-none focus:border-[#d99b5a]"
+              />
+              <button
+                type="submit"
+                disabled={!draftText.trim() || isSaving}
+                className="p-2 rounded-xl bg-[#d99b5a] hover:bg-[#e5ab6d] text-[#120d0a] disabled:opacity-40 transition-colors shrink-0"
+              >
+                <Send className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* Zoom Reset Pill when zoomed in */}
+        {zoom > 1.01 && (
+          <button
+            type="button"
+            onClick={() => applyZoomAtPoint(1)}
+            className="absolute top-3 right-3 z-30 px-2.5 py-1 rounded-full bg-black/80 hover:bg-black border border-white/15 text-[10px] font-mono text-[#f1c38e] backdrop-blur-md transition-colors"
+            title="Kliknij, aby wrócić do 100%"
+          >
+            {Math.round(zoom * 100)}% • Reset
+          </button>
+        )}
+
+        {isLoadingFull && (
+          <div className="pointer-events-none absolute bottom-3 right-3 z-30 px-2.5 py-1 rounded-full bg-black/75 border border-white/10 text-[10px] font-mono text-[#d99b5a] backdrop-blur-md">
+            Wczytywanie pełnej rozdzielczości...
+          </div>
+        )}
       </div>
 
       {/* Micro helper hint */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-[#8a7c70]">
         <span>
-          {tool === 'box' && 'Przeciągnij prostokąt na wizualizacji (jak na Dysku Google) lub kliknij punkt — od razu dopiszesz uwagę.'}
-          {tool === 'pen' && 'Rysuj bezpośrednio po wizualizacji. Możesz dodać kilka kresek i opisać je jedną uwagą.'}
-          {tool === 'cross' && 'Przeciągnij po elemencie, aby go skreślić (X), a następnie dopisz uwagę.'}
+          {tool === 'box' && 'Przeciągnij prostokąt (jak na Dysku Google) lub kliknij punkt • kółkiem myszy na wizce delikatnie przybliżysz kadr.'}
+          {tool === 'pen' && 'Rysuj bezpośrednio po wizualizacji • kółkiem myszy na wizce delikatnie przybliżysz kadr.'}
+          {tool === 'cross' && 'Przeciągnij po elemencie, aby go skreślić (X) • kółkiem myszy przybliżysz detal.'}
           {tool === 'arrow' && 'Przeciągnij od punktu do elementu, aby wskazać go strzałką.'}
           {tool === 'pin' && 'Kliknij dowolny punkt na wizualizacji, aby przypiąć uwagę.'}
         </span>
