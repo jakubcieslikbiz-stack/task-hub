@@ -70,6 +70,7 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -184,8 +185,6 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
   }, [review, selectedRound]);
 
   if (!isOpen || !task) return null;
-
-  const [isRefreshing, setIsRefreshing] = useState(false);
 
   const mutateStudioReview = async (updater: (latest: ClientReview) => ClientReview) => {
     if (!review) return;
