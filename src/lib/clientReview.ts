@@ -574,7 +574,10 @@ export async function sendClientReviewNotificationEmail(params: {
 }): Promise<{ success: boolean; error?: string }> {
   const { review, action, clientName, generalNote } = params;
   const recipient = review.notifyEmail || DEFAULT_RECIPIENT_EMAIL;
-  const apiKey = getStoredResendKey();
+  // Pass client-local custom key only if explicitly saved; otherwise let /api/send-email resolve the synced cloud key securely server-side
+  const customLocalKey =
+    typeof window !== 'undefined' ? (localStorage.getItem('resend_api_key') || '').trim() : '';
+  const apiKey = customLocalKey || getStoredResendKey();
   const reviewUrl = getClientReviewPublicUrl(review.token);
 
   const activeShots = review.shots.filter((s) => s.round === review.currentRound);

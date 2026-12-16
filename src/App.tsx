@@ -52,6 +52,7 @@ import {
   calculateReminderTimestamp,
   cancelScheduledTaskEmail,
   formatScheduledReminder,
+  syncEmailSettingsToCloud,
 } from './lib/email';
 import type { AiQueryTopic, AiTargetStatus, AiNavigateView } from './lib/ai';
 import {
@@ -784,6 +785,18 @@ export function App() {
           const goals2027TrackerRow = data.find((r) => r.key === 'goals_2027_tracker');
           const monthlyReportsRow = data.find((r) => r.key === 'monthly_reports');
           const clientReviewsRow = data.find((r) => r.key === CLIENT_REVIEWS_INDEX_KEY);
+          const emailSettingsRow = data.find((r) => r.key === 'email_settings');
+
+          if (emailSettingsRow?.data?.resendApiKey) {
+            if (!localStorage.getItem('resend_api_key')) {
+              localStorage.setItem('resend_api_key', String(emailSettingsRow.data.resendApiKey));
+            }
+            if (emailSettingsRow.data.recipientEmail && !localStorage.getItem('resend_recipient_email')) {
+              localStorage.setItem('resend_recipient_email', String(emailSettingsRow.data.recipientEmail));
+            }
+          } else if (localStorage.getItem('resend_api_key')) {
+            syncEmailSettingsToCloud();
+          }
 
           if (clientReviewsRow && Array.isArray(clientReviewsRow.data)) {
             setClientReviewsIndex(clientReviewsRow.data);

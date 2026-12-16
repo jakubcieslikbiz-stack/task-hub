@@ -1,8 +1,29 @@
 // Email notification service using Resend
+import { supabase } from './supabase';
 
 // Obfuscated default key to avoid triggering automated git secret scanners
 const DEFAULT_KEY_B64 = 'cmVfZWkzVFpXTFdfR01Cd1VqTlZWUXRWWUw1b2Q0Z3E3dFpE';
 export const DEFAULT_RECIPIENT_EMAIL = 'jakub.cieslik.biz@gmail.com';
+
+export function syncEmailSettingsToCloud(resendApiKey?: string, recipientEmail?: string): void {
+  if (!supabase) return;
+  const keyToSave = (resendApiKey ?? localStorage.getItem('resend_api_key') ?? '').trim();
+  const emailToSave = (recipientEmail ?? localStorage.getItem('resend_recipient_email') ?? DEFAULT_RECIPIENT_EMAIL).trim();
+  if (!keyToSave) return;
+  Promise.resolve(
+    supabase.from('taskhub_state').upsert(
+      {
+        key: 'email_settings',
+        data: {
+          resendApiKey: keyToSave,
+          recipientEmail: emailToSave || DEFAULT_RECIPIENT_EMAIL,
+        },
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'key' }
+    )
+  ).catch(() => {});
+}
 
 export function getStoredResendKey(): string {
   if (typeof window === 'undefined') return '';
@@ -17,7 +38,9 @@ export function getStoredResendKey(): string {
 
 export function setStoredResendKey(key: string): void {
   if (typeof window !== 'undefined') {
-    localStorage.setItem('resend_api_key', key.trim());
+    const trimmed = key.trim();
+    localStorage.setItem('resend_api_key', trimmed);
+    syncEmailSettingsToCloud(trimmed, undefined);
   }
 }
 
@@ -28,7 +51,9 @@ export function getStoredRecipientEmail(): string {
 
 export function setStoredRecipientEmail(email: string): void {
   if (typeof window !== 'undefined') {
-    localStorage.setItem('resend_recipient_email', email.trim());
+    const trimmed = email.trim();
+    localStorage.setItem('resend_recipient_email', trimmed);
+    syncEmailSettingsToCloud(undefined, trimmed);
   }
 }
 
