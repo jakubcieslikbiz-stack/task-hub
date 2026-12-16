@@ -210,6 +210,21 @@ export type ClientReviewStatus = 'draft' | 'waiting_client' | 'changes_requested
 
 export type ClientReviewShotStatus = 'pending' | 'approved' | 'changes_requested';
 
+export interface ReviewDrawingStroke {
+  kind: 'freehand' | 'arrow' | 'cross' | 'line';
+  color: string;
+  width?: number;
+  points: { x: number; y: number }[]; // normalized 0..100%
+}
+
+export interface ReviewAnnotationBox {
+  x: number; // 0..100%
+  y: number; // 0..100%
+  w: number; // 0..100%
+  h: number; // 0..100%
+  color?: string;
+}
+
 export interface ClientReviewComment {
   id: string;
   author: 'client' | 'studio';
@@ -220,6 +235,10 @@ export interface ClientReviewComment {
   /** Optional click-to-pin coordinates on the render (0..100%) */
   pinX?: number;
   pinY?: number;
+  /** Optional Google Drive-style highlighted area box (0..100%) */
+  box?: ReviewAnnotationBox;
+  /** Optional freehand / arrow / cross-out strokes drawn on the render */
+  strokes?: ReviewDrawingStroke[];
 }
 
 export interface ClientReviewShot {

@@ -273,7 +273,7 @@ export async function createClientReviewForTask(task: Task): Promise<{
     projectTitle: task.title,
     clientName: '',
     studioIntro:
-      'Poniżej prezentuję aktualną rundę wizualizacji do wglądu. Możesz kliknąć w dowolne miejsce na ujęciu, aby przypiąć konkretną uwagę, albo kliknąć „Akceptuję ujęcie”.',
+      'Poniżej prezentuję aktualną rundę wizualizacji do wglądu. Możesz zaznaczyć prostokąt na wybranym elemencie (jak na Dysku Google), rysować lub skreślać bezpośrednio na wizualizacji, wpisać uwagi obok ujęcia albo kliknąć „Akceptuję”.',
     currentRound: 1,
     status: 'draft',
     shots: [],
@@ -529,12 +529,18 @@ export async function sendClientReviewNotificationEmail(params: {
         openComments.length > 0
           ? `<ul style="margin: 8px 0 0 0; padding-left: 18px; color: #e4d8cc; font-size: 13px; line-height: 1.55;">
               ${openComments
-                .map(
-                  (c, idx) =>
-                    `<li style="margin-bottom: 4px;">${
-                      typeof c.pinX === 'number' ? `<strong style="color:#d99b5a;">[Punkt #${idx + 1}]</strong> ` : ''
-                    }${escapeHtml(c.text)}</li>`
-                )
+                .map((c, idx) => {
+                  const tag = c.box
+                    ? `[Obszar #${idx + 1}]`
+                    : c.strokes?.length
+                    ? `[Rysunek #${idx + 1}]`
+                    : typeof c.pinX === 'number'
+                    ? `[Punkt #${idx + 1}]`
+                    : '';
+                  return `<li style="margin-bottom: 4px;">${
+                    tag ? `<strong style="color:#d99b5a;">${tag}</strong> ` : ''
+                  }${escapeHtml(c.text)}</li>`;
+                })
                 .join('')}
             </ul>`
           : '';

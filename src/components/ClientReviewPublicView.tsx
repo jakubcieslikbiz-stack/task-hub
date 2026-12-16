@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import type { ClientReview, ClientReviewComment, ClientReviewShot } from '../types';
 import {
   CLIENT_REVIEW_KEY_PREFIX,
@@ -9,17 +9,20 @@ import {
 } from '../lib/clientReview';
 import { supabase } from '../lib/supabase';
 import { JCStudioLogo } from './brand/JCStudioLogo';
+import {
+  RenderAnnotationStage,
+  EMPTY_DRAFT_ANNOTATION,
+  hasDraftAnnotation,
+  type DraftAnnotation,
+} from './RenderAnnotationStage';
 import confetti from 'canvas-confetti';
 import {
   Check,
   CheckCircle2,
   MessageSquarePlus,
-  MapPin,
   X,
   ChevronLeft,
   ChevronRight,
-  ZoomIn,
-  ZoomOut,
   Send,
   Loader2,
   Download,
@@ -29,7 +32,9 @@ import {
   Mail,
   Phone,
   Clock,
-  Maximize2,
+  Square,
+  PenTool,
+  MapPin,
 } from 'lucide-react';
 
 interface ClientReviewPublicViewProps {
@@ -37,6 +42,21 @@ interface ClientReviewPublicViewProps {
 }
 
 const CLIENT_NAME_STORAGE_KEY = 'jc_review_client_name';
+
+function describeAnnotationType(c: ClientReviewComment): string | null {
+  const parts: string[] = [];
+  if (c.box) parts.push('obszar');
+  if (c.strokes && c.strokes.length > 0) {
+    const hasCross = c.strokes.some((s) => s.kind === 'cross');
+    const hasArrow = c.strokes.some((s) => s.kind === 'arrow');
+    const hasPen = c.strokes.some((s) => s.kind === 'freehand' || s.kind === 'line');
+    if (hasCross) parts.push('skreślenie');
+    if (hasArrow) parts.push('strzałka');
+    if (hasPen) parts.push('rysunek');
+  }
+  if (typeof c.pinX === 'number' && !c.box) parts.push('punkt');
+  return parts.length > 0 ? parts.join(' + ') : null;
+}
 
 export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ token }) => {
   const [review, setReview] = useState<ClientReview | null>(null);
@@ -53,24 +73,23 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
   });
   const [generalNote, setGeneralNote] = useState<string>('');
 
-  // Lightbox / interactive review state
-  const [activeShotId, setActiveShotId] = useState<string | null>(null);
-  const [fullImageUrls, setFullImageUrls] = useState<Record<string, string>>({});
-  const [loadingFullShotId, setLoadingFullShotId] = useState<string | null>(null);
-  const [isPinMode, setIsPinMode] = useState<boolean>(true);
-  const [isZoomed, setIsZoomed] = useState<boolean>(false);
-  const [draftPin, setDraftPin] = useState<{ x: number; y: number } | null>(null);
-  const [commentText, setCommentText] = useState<string>('');
+  // Per-shot draft annotations & text (synced seamlessly between inline card and fullscreen!)
+  const [draftsByShot, setDraftsByShot] = useState<Record<string, DraftAnnotation>>({});
+  const [draftTextByShot, setDraftTextByShot] = useState<Record<string, string>>({});
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null);
+
+  // Full-resolution image URLs cache
+  const [fullImageUrls, setFullImageUrls] = useState<Record<string, string>>({});
+  const [loadingFullShotIds, setLoadingFullShotIds] = useState<Record<string, boolean>>({});
+
+  // Optional Fullscreen Lightbox shot ID
+  const [fullscreenShotId, setFullscreenShotId] = useState<string | null>(null);
 
   // Submission / feedback state
   const [isSaving, setIsSaving] = useState(false);
   const [isSubmittingEmail, setIsSubmittingEmail] = useState(false);
   const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'info' | 'error'; text: string } | null>(null);
   const [showApproveModal, setShowApproveModal] = useState(false);
-
-  const commentInputRef = useRef<HTMLTextAreaElement | null>(null);
-  const imageContainerRef = useRef<HTMLDivElement | null>(null);
 
   const showToast = (type: 'success' | 'info' | 'error', text: string) => {
     setToastMessage({ type, text });
@@ -140,7 +159,6 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
     } catch {}
   }, [clientName]);
 
-  // Available rounds
   const rounds = useMemo(() => {
     if (!review) return [1];
     const set = new Set<number>([review.currentRound || 1]);
@@ -158,69 +176,66 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
     return review.shots.filter((s) => (s.round || 1) === (review.currentRound || 1));
   }, [review]);
 
-  const activeShot = useMemo(() => {
-    if (!activeShotId || !review) return null;
-    return review.shots.find((s) => s.id === activeShotId) || null;
-  }, [activeShotId, review]);
-
-  const activeShotIndex = useMemo(() => {
-    if (!activeShotId) return -1;
-    return visibleShots.findIndex((s) => s.id === activeShotId);
-  }, [activeShotId, visibleShots]);
-
-  // Load full-resolution image whenever a shot opens in Lightbox
+  // Progressively load full-resolution images for all visible shots so inline drawing is razor sharp!
   useEffect(() => {
-    if (!activeShot) return;
-    if (fullImageUrls[activeShot.id]) return;
-
     let cancelled = false;
-    setLoadingFullShotId(activeShot.id);
 
-    loadShotImage(activeShot).then((url) => {
-      if (cancelled) return;
-      if (url) {
-        setFullImageUrls((prev) => ({ ...prev, [activeShot.id]: url }));
+    async function preloadVisible() {
+      for (const shot of visibleShots) {
+        if (cancelled) return;
+        if (fullImageUrls[shot.id] || !shot.imageKey) continue;
+        setLoadingFullShotIds((prev) => ({ ...prev, [shot.id]: true }));
+        const url = await loadShotImage(shot);
+        if (cancelled) return;
+        if (url) {
+          setFullImageUrls((prev) => ({ ...prev, [shot.id]: url }));
+        }
+        setLoadingFullShotIds((prev) => ({ ...prev, [shot.id]: false }));
       }
-      setLoadingFullShotId((curr) => (curr === activeShot.id ? null : curr));
-    });
+    }
+
+    if (visibleShots.length > 0) {
+      preloadVisible();
+    }
 
     return () => {
       cancelled = true;
     };
-  }, [activeShot, fullImageUrls]);
+  }, [visibleShots]);
 
-  // Keyboard navigation in lightbox
+  const fullscreenShot = useMemo(() => {
+    if (!fullscreenShotId || !review) return null;
+    return review.shots.find((s) => s.id === fullscreenShotId) || null;
+  }, [fullscreenShotId, review]);
+
+  const fullscreenShotIndex = useMemo(() => {
+    if (!fullscreenShotId) return -1;
+    return visibleShots.findIndex((s) => s.id === fullscreenShotId);
+  }, [fullscreenShotId, visibleShots]);
+
+  // Keyboard navigation in fullscreen
   useEffect(() => {
-    if (!activeShotId) return;
+    if (!fullscreenShotId) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT')) {
-        if (e.key === 'Escape') {
-          target.blur();
-        }
+        if (e.key === 'Escape') target.blur();
         return;
       }
       if (e.key === 'Escape') {
-        setActiveShotId(null);
-        setDraftPin(null);
-        setIsZoomed(false);
+        setFullscreenShotId(null);
       } else if (e.key === 'ArrowRight' && visibleShots.length > 1) {
-        const nextIdx = (activeShotIndex + 1) % visibleShots.length;
-        setActiveShotId(visibleShots[nextIdx].id);
-        setDraftPin(null);
-        setIsZoomed(false);
+        const nextIdx = (fullscreenShotIndex + 1) % visibleShots.length;
+        setFullscreenShotId(visibleShots[nextIdx].id);
       } else if (e.key === 'ArrowLeft' && visibleShots.length > 1) {
-        const prevIdx = (activeShotIndex - 1 + visibleShots.length) % visibleShots.length;
-        setActiveShotId(visibleShots[prevIdx].id);
-        setDraftPin(null);
-        setIsZoomed(false);
+        const prevIdx = (fullscreenShotIndex - 1 + visibleShots.length) % visibleShots.length;
+        setFullscreenShotId(visibleShots[prevIdx].id);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeShotId, activeShotIndex, visibleShots]);
+  }, [fullscreenShotId, fullscreenShotIndex, visibleShots]);
 
-  // Persist helper
   const persistReview = async (updated: ClientReview) => {
     setReview(updated);
     setIsSaving(true);
@@ -248,47 +263,43 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
         : s
     );
 
-    const updated: ClientReview = {
+    await persistReview({
       ...review,
       shots: updatedShots,
       clientName: clientName.trim() || review.clientName,
       lastClientActivityAt: nowIso,
-    };
-
-    await persistReview(updated);
+    });
 
     if (nextStatus === 'approved') {
       showToast('success', `Zaakceptowano ujęcie „${shot.title}”`);
     }
   };
 
-  const handleImageClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!isPinMode || isZoomed) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const x = Math.max(2, Math.min(98, ((e.clientX - rect.left) / rect.width) * 100));
-    const y = Math.max(2, Math.min(98, ((e.clientY - rect.top) / rect.height) * 100));
-    setDraftPin({ x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 });
-    setTimeout(() => commentInputRef.current?.focus(), 60);
-  };
+  const handleAddCommentForShot = async (shotId: string) => {
+    if (!review) return;
+    const draft = draftsByShot[shotId] || EMPTY_DRAFT_ANNOTATION;
+    const rawText = (draftTextByShot[shotId] || '').trim();
+    const hasVisual = hasDraftAnnotation(draft);
 
-  const handleAddComment = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!review || !activeShot || !commentText.trim()) return;
+    if (!rawText && !hasVisual) return;
 
     const nowIso = new Date().toISOString();
     const newComment: ClientReviewComment = {
       id: `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       author: 'client',
       authorName: clientName.trim() || review.clientName || 'Klient',
-      text: commentText.trim(),
+      text: rawText || 'Zaznaczenie graficzne na wizualizacji',
       createdAt: nowIso,
       resolved: false,
-      ...(draftPin ? { pinX: draftPin.x, pinY: draftPin.y } : {}),
+      ...(typeof draft.pinX === 'number' && typeof draft.pinY === 'number'
+        ? { pinX: draft.pinX, pinY: draft.pinY }
+        : {}),
+      ...(draft.box ? { box: draft.box } : {}),
+      ...(draft.strokes && draft.strokes.length > 0 ? { strokes: draft.strokes } : {}),
     };
 
     const updatedShots = review.shots.map((s) =>
-      s.id === activeShot.id
+      s.id === shotId
         ? {
             ...s,
             status: 'changes_requested' as const,
@@ -297,17 +308,17 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
         : s
     );
 
-    const updated: ClientReview = {
+    setDraftsByShot((prev) => ({ ...prev, [shotId]: EMPTY_DRAFT_ANNOTATION }));
+    setDraftTextByShot((prev) => ({ ...prev, [shotId]: '' }));
+
+    await persistReview({
       ...review,
       shots: updatedShots,
       clientName: clientName.trim() || review.clientName,
       lastClientActivityAt: nowIso,
-    };
+    });
 
-    setCommentText('');
-    setDraftPin(null);
-    await persistReview(updated);
-    showToast('info', 'Uwaga zapisana! Po dodaniu wszystkich uwag kliknij „Wyślij uwagi do studia”.');
+    showToast('info', 'Uwaga zapisana! Gdy skończysz, kliknij „Wyślij uwagi do studia”.');
   };
 
   const handleDeleteOwnComment = async (shotId: string, commentId: string) => {
@@ -418,7 +429,6 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
     document.body.removeChild(link);
   };
 
-  // Ambient orbs matching JC Studio public portfolio
   const ambientOrbs = [
     { top: '-120px', left: '10%', size: 600, color: 'sage' as const, intensity: 0.2 },
     { top: '60px', right: '4%', size: 640, color: 'terracotta' as const, intensity: 0.18 },
@@ -487,9 +497,195 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
   const progressPct = totalCurrentShots > 0 ? Math.round((approvedCount / totalCurrentShots) * 100) : 0;
   const isFullyApproved = review.status === 'approved';
 
-  const activeShotImageSrc = activeShot
-    ? fullImageUrls[activeShot.id] || activeShot.imageUrl || activeShot.thumbDataUrl || ''
-    : '';
+  const renderShotCommentsColumn = (shot: ClientReviewShot, isCompactModal = false) => {
+    const draft = draftsByShot[shot.id] || EMPTY_DRAFT_ANNOTATION;
+    const draftText = draftTextByShot[shot.id] || '';
+    const draftActive = hasDraftAnnotation(draft);
+    const clientComments = shot.comments.filter((c) => c.author === 'client');
+
+    return (
+      <div className={`flex flex-col h-full ${isCompactModal ? '' : 'bg-[#0e0a08]/95 border-t lg:border-t-0 lg:border-l border-[#241c17]'}`}>
+        {/* Column header */}
+        <div className="px-4 py-3.5 border-b border-[#221a15] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#9e8f82]">
+            <MessageSquarePlus className="w-3.5 h-3.5 text-[#d99b5a]" />
+            <span>Uwagi ({shot.comments.length})</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleToggleShotApprove(shot)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all active:scale-95 ${
+              shot.status === 'approved'
+                ? 'bg-[#7ec29a]/20 border border-[#7ec29a]/50 text-[#9ee2b9]'
+                : 'bg-[#f5ede4] hover:bg-white text-[#120d0a]'
+            }`}
+          >
+            <Check className="w-3.5 h-3.5" />
+            <span>{shot.status === 'approved' ? 'Zaakceptowane' : 'Akceptuję ujęcie'}</span>
+          </button>
+        </div>
+
+        {/* Comments list */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-2.5 sidebar-scroll max-h-[360px] lg:max-h-[430px]">
+          {shot.comments.length === 0 ? (
+            <div className="py-8 text-center space-y-2">
+              <div className="w-9 h-9 rounded-xl bg-[#18120e] border border-[#2a211b] flex items-center justify-center mx-auto text-[#7a6b5e]">
+                <Square className="w-4 h-4" />
+              </div>
+              <p className="text-xs text-[#9e8f82]">Brak uwag dla tego ujęcia</p>
+              <p className="text-[11px] text-[#6d6056] leading-relaxed">
+                Zaznacz prostokąt lub narysuj coś na wizualizacji obok albo wpisz uwagę bezpośrednio poniżej.
+              </p>
+            </div>
+          ) : (
+            shot.comments.map((c) => {
+              const clientIdx = clientComments.findIndex((item) => item.id === c.id);
+              const kindLabel = describeAnnotationType(c);
+              return (
+                <div
+                  key={c.id}
+                  onMouseEnter={() => setHoveredCommentId(c.id)}
+                  onMouseLeave={() => setHoveredCommentId(null)}
+                  className={`rounded-2xl p-3 border transition-all text-xs space-y-1.5 ${
+                    hoveredCommentId === c.id
+                      ? 'bg-[#1f1712] border-[#d99b5a]/60'
+                      : c.author === 'studio'
+                      ? 'bg-[#1a140f] border-[#d99b5a]/25'
+                      : 'bg-[#15100c] border-[#29201a]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold shrink-0 ${
+                          c.author === 'studio'
+                            ? 'bg-[#d99b5a]/20 text-[#f1c38e]'
+                            : c.resolved
+                            ? 'bg-[#7ec29a]/20 text-[#9ee2b9]'
+                            : c.box?.color === '#ef4444' || c.strokes?.[0]?.color === '#ef4444'
+                            ? 'bg-[#ef4444] text-white'
+                            : 'bg-[#f59e0b] text-[#120d0a]'
+                        }`}
+                      >
+                        {c.author === 'studio' ? 'JC STUDIO' : c.resolved ? '✓' : `#${clientIdx + 1}`}
+                      </span>
+                      <span className="font-medium text-[#e9dfd4] truncate">
+                        {c.author === 'studio' ? 'Jakub Cieślik' : c.authorName || 'Klient'}
+                      </span>
+                      {kindLabel && (
+                        <span className="text-[10px] font-mono text-[#8a7c70] truncate">• {kindLabel}</span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {c.resolved && (
+                        <span className="text-[10px] font-mono text-[#7ec29a]">Poprawione</span>
+                      )}
+                      {c.author === 'client' && !c.resolved && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteOwnComment(shot.id, c.id)}
+                          className="p-1 rounded text-[#6e6055] hover:text-[#e07a68] transition-colors"
+                          title="Usuń uwagę"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <p
+                    className={`leading-relaxed whitespace-pre-wrap ${
+                      c.resolved ? 'line-through text-[#786b60]' : 'text-[#ddd1c5]'
+                    }`}
+                  >
+                    {c.text}
+                  </p>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Direct Inline Comment Input Box */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleAddCommentForShot(shot.id);
+          }}
+          className="p-4 border-t border-[#221a15] bg-[#120d0a] space-y-2.5"
+        >
+          {draftActive && (
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#d99b5a]/15 border border-[#d99b5a]/40 text-[11px] text-[#f3c998]">
+              <span className="flex items-center gap-1.5 truncate">
+                {draft.box ? (
+                  <Square className="w-3 h-3 shrink-0" />
+                ) : draft.strokes.length > 0 ? (
+                  <PenTool className="w-3 h-3 shrink-0" />
+                ) : (
+                  <MapPin className="w-3 h-3 shrink-0" />
+                )}
+                <span className="truncate">
+                  Załączono:{' '}
+                  {[
+                    draft.box ? 'zaznaczony obszar' : null,
+                    draft.strokes.length > 0
+                      ? `${draft.strokes.length} ${draft.strokes.length === 1 ? 'rysunek' : 'rysunki'}`
+                      : null,
+                    typeof draft.pinX === 'number' ? 'punkt' : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' + ')}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setDraftsByShot((prev) => ({ ...prev, [shot.id]: EMPTY_DRAFT_ANNOTATION }))
+                }
+                className="text-[#f3c998] hover:text-white shrink-0 text-xs"
+                title="Usuń zaznaczenie"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
+          <textarea
+            rows={2}
+            value={draftText}
+            onChange={(e) =>
+              setDraftTextByShot((prev) => ({ ...prev, [shot.id]: e.target.value }))
+            }
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleAddCommentForShot(shot.id);
+              }
+            }}
+            placeholder={
+              draftActive
+                ? 'Opisz poprawkę dla zaznaczonego miejsca...'
+                : 'Wpisz uwagę do tego ujęcia (albo zaznacz obszar / narysuj na wizce)...'
+            }
+            className="w-full rounded-2xl bg-[#1a1410] border border-[#322720] px-3.5 py-2.5 text-xs text-[#f5ede4] placeholder-[#6e6055] focus:outline-none focus:border-[#d99b5a]/60 resize-none"
+          />
+
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-mono text-[#6e6055]">Enter = zapisz uwagę</span>
+            <button
+              type="submit"
+              disabled={(!draftText.trim() && !draftActive) || isSaving}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#d99b5a] hover:bg-[#e5ab6d] text-[#120d0a] text-xs font-bold transition-all active:scale-95 disabled:opacity-40"
+            >
+              <Send className="w-3 h-3" />
+              <span>Dodaj uwagę</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-[#070605] text-[#f5ede4] relative overflow-x-hidden selection:bg-[#d99b5a]/30 pb-36">
@@ -537,7 +733,7 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
       )}
 
       {/* Top Sticky Studio Header */}
-      <header className="sticky top-0 z-40 border-b border-[#241c17]/80 bg-[#090706]/80 backdrop-blur-xl">
+      <header className="sticky top-0 z-40 border-b border-[#241c17]/80 bg-[#090706]/85 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="w-10 shrink-0">
@@ -574,7 +770,7 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
       </header>
 
       {/* Main Content */}
-      <main className="relative z-10 max-w-7xl mx-auto px-4 sm:px-8 pt-8 sm:pt-12 space-y-8">
+      <main className="relative z-10 max-w-7xl mx-auto px-4 sm:px-8 pt-8 sm:pt-10 space-y-8">
         {/* Project Overview Banner */}
         <section className="rounded-3xl border border-[#2a211b] bg-[#110d0a]/85 backdrop-blur-xl p-6 sm:p-8 shadow-2xl">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
@@ -648,7 +844,6 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
             </div>
           </div>
 
-          {/* Approved confirmation strip */}
           {isFullyApproved && (
             <div className="mt-6 rounded-2xl bg-[#132219] border border-[#7ec29a]/35 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2.5 text-[#a7e6bf]">
@@ -671,7 +866,6 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
             </div>
           )}
 
-          {/* Round switcher if multiple rounds */}
           {rounds.length > 1 && (
             <div className="mt-6 pt-5 border-t border-[#241c17] flex flex-wrap items-center gap-2">
               <span className="text-[11px] font-mono uppercase text-[#8a7c70] mr-1">Wersje:</span>
@@ -692,184 +886,92 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
           )}
         </section>
 
-        {/* How it works micro-hint */}
-        {visibleShots.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-[#9e8f82]">
-            <div className="flex items-center gap-2">
-              <MapPin className="w-3.5 h-3.5 text-[#d99b5a]" />
-              <span>
-                Kliknij dowolne ujęcie, aby otworzyć pełny ekran i <strong className="text-[#f5ede4]">przypiąć uwagę w dokładnym miejscu na wizualizacji</strong>.
-              </span>
-            </div>
-            <span className="font-mono text-[11px] text-[#7a6b5e]">
-              {visibleShots.length} {visibleShots.length === 1 ? 'ujęcie' : visibleShots.length < 5 ? 'ujęcia' : 'ujęć'} w Rundzie {selectedRound}
-            </span>
-          </div>
-        )}
-
-        {/* Shots Grid */}
+        {/* Shots List: Spacious Split Card (Render + Markup Toolbar on Left | Side Comments Panel on Right) */}
         {visibleShots.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-[#2e231c] bg-[#110d0a]/60 p-14 text-center space-y-2">
             <p className="text-base text-[#f5ede4] font-light">Ujęcia dla Rundy {selectedRound} są w przygotowaniu</p>
             <p className="text-xs text-[#8a7c70]">Gdy JC Studio doda wizualizacje, pojawią się tutaj automatycznie.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {visibleShots.map((shot) => {
+          <div className="space-y-8">
+            {visibleShots.map((shot, idx) => {
+              const imgSrc = fullImageUrls[shot.id] || shot.imageUrl || shot.thumbDataUrl || '';
               const openShotComments = shot.comments.filter((c) => c.author === 'client' && !c.resolved);
-              const pinnedComments = shot.comments.filter(
-                (c) => typeof c.pinX === 'number' && typeof c.pinY === 'number'
-              );
-              const previewSrc = fullImageUrls[shot.id] || shot.thumbDataUrl || shot.imageUrl || '';
 
               return (
                 <article
                   key={shot.id}
-                  className={`group rounded-3xl border overflow-hidden bg-[#110d0a]/90 transition-all duration-300 shadow-2xl flex flex-col ${
+                  className={`rounded-3xl border overflow-hidden bg-[#110d0a]/92 shadow-2xl transition-colors ${
                     shot.status === 'approved'
                       ? 'border-[#7ec29a]/40'
                       : openShotComments.length > 0
                       ? 'border-[#e07a68]/40'
-                      : 'border-[#29201a] hover:border-[#44352a]'
+                      : 'border-[#29201a]'
                   }`}
                 >
-                  {/* Preview image with pins */}
-                  <div
-                    onClick={() => {
-                      setActiveShotId(shot.id);
-                      setDraftPin(null);
-                      setIsZoomed(false);
-                    }}
-                    className="relative aspect-[16/10] bg-[#0a0807] overflow-hidden cursor-pointer"
-                  >
-                    {previewSrc ? (
-                      <img
-                        src={previewSrc}
-                        alt={shot.title}
-                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-xs text-[#7a6b5e]">
-                        Brak podglądu
-                      </div>
-                    )}
-
-                    {/* Subtle gradient vignette */}
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/25 opacity-80 group-hover:opacity-90 transition-opacity" />
-
-                    {/* Existing pins preview */}
-                    {pinnedComments.map((c, idx) => (
-                      <div
-                        key={c.id}
-                        style={{ left: `${c.pinX}%`, top: `${c.pinY}%` }}
-                        className={`absolute -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full text-[10px] font-mono font-bold flex items-center justify-center shadow-lg border-2 ${
-                          c.resolved
-                            ? 'bg-[#7ec29a] text-[#09120c] border-white/80'
-                            : 'bg-[#d99b5a] text-[#120d0a] border-white'
-                        }`}
-                      >
-                        {c.resolved ? '✓' : idx + 1}
-                      </div>
-                    ))}
-
-                    {/* Top status pill */}
-                    <div className="absolute top-3.5 left-3.5 flex items-center gap-2">
-                      {shot.status === 'approved' ? (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-mono uppercase tracking-wider bg-[#0f1f15]/90 border border-[#7ec29a]/50 text-[#9ee2b9] backdrop-blur-md">
-                          <Check className="w-3 h-3" />
-                          Zaakceptowane
-                        </span>
-                      ) : openShotComments.length > 0 ? (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-mono uppercase tracking-wider bg-[#24100d]/90 border border-[#e07a68]/50 text-[#f5b4a8] backdrop-blur-md">
-                          <MapPin className="w-3 h-3" />
-                          Uwagi ({openShotComments.length})
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-mono uppercase tracking-wider bg-[#15100c]/85 border border-[#3a2d24] text-[#d9c8b8] backdrop-blur-md">
-                          Do akceptacji
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Fullscreen hover indicator */}
-                    <div className="absolute top-3.5 right-3.5 p-2 rounded-full bg-black/60 border border-white/15 text-[#f5ede4] opacity-80 group-hover:opacity-100 transition-all backdrop-blur-md">
-                      <Maximize2 className="w-3.5 h-3.5" />
-                    </div>
-
-                    {/* Shot title over bottom edge */}
-                    <div className="absolute bottom-3.5 left-4 right-4 flex items-end justify-between gap-3">
-                      <h3 className="text-base sm:text-lg font-medium text-[#f8f3ed] drop-shadow">
-                        {shot.title}
-                      </h3>
-                      <span className="text-[10px] font-mono uppercase text-[#d8cabd] bg-black/50 px-2.5 py-1 rounded-full backdrop-blur-sm shrink-0">
-                        Kliknij, aby ocenić
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Card Footer Actions */}
-                  <div className="p-4 flex flex-wrap items-center justify-between gap-2.5 bg-[#120e0b]">
-                    <button
-                      onClick={() => {
-                        setActiveShotId(shot.id);
-                        setDraftPin(null);
-                        setIsZoomed(false);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1c1611] hover:bg-[#261e17] border border-[#322720] text-xs font-medium text-[#e9dfd4] transition-all"
-                    >
-                      <MessageSquarePlus className="w-3.5 h-3.5 text-[#d99b5a]" />
-                      <span>
-                        {shot.comments.length > 0 ? `Uwagi (${shot.comments.length})` : 'Dodaj uwagę'}
-                      </span>
-                    </button>
-
-                    <button
-                      onClick={() => handleToggleShotApprove(shot)}
-                      className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95 ${
-                        shot.status === 'approved'
-                          ? 'bg-[#7ec29a]/20 border border-[#7ec29a]/50 text-[#9ee2b9] hover:bg-[#7ec29a]/30'
-                          : 'bg-[#f5ede4] hover:bg-white text-[#120d0a]'
-                      }`}
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>{shot.status === 'approved' ? 'Zaakceptowane' : 'Akceptuję ujęcie'}</span>
-                    </button>
-                  </div>
-
-                  {/* Compact preview of latest comments right below card */}
-                  {shot.comments.length > 0 && (
-                    <div className="px-4 pb-4 pt-1 space-y-1.5 border-t border-[#1e1712] bg-[#0e0b09]">
-                      {shot.comments.slice(0, 3).map((c, idx) => (
-                        <div
-                          key={c.id}
-                          className="flex items-start gap-2 text-xs text-[#b8aa9d]"
-                        >
-                          <span
-                            className={`mt-0.5 shrink-0 px-1.5 py-0.2 rounded text-[10px] font-mono font-semibold ${
-                              c.author === 'studio'
-                                ? 'bg-[#d99b5a]/20 text-[#f1c38e]'
-                                : c.resolved
-                                ? 'bg-[#7ec29a]/20 text-[#9ee2b9]'
-                                : 'bg-[#2a2019] text-[#d99b5a]'
-                            }`}
-                          >
-                            {c.author === 'studio' ? 'JC' : c.resolved ? '✓' : `#${idx + 1}`}
+                  <div className="grid grid-cols-1 lg:grid-cols-[1fr_370px]">
+                    {/* LEFT: Shot Header + Interactive Drawing/Box Stage */}
+                    <div className="p-4 sm:p-5 space-y-3 min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="px-2 py-0.5 rounded-lg bg-[#1c1510] border border-[#2e231c] text-[10px] font-mono text-[#a6988b] shrink-0">
+                            {String(idx + 1).padStart(2, '0')}
                           </span>
-                          <span className={`line-clamp-1 ${c.resolved ? 'line-through text-[#6e6258]' : ''}`}>
-                            {c.text}
-                          </span>
+                          <h2 className="text-base sm:text-lg font-medium text-[#f8f3ed] truncate">
+                            {shot.title}
+                          </h2>
                         </div>
-                      ))}
-                      {shot.comments.length > 3 && (
-                        <button
-                          onClick={() => setActiveShotId(shot.id)}
-                          className="text-[11px] font-mono text-[#d99b5a] hover:underline"
-                        >
-                          + pokaż wszystkie ({shot.comments.length})
-                        </button>
-                      )}
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {shot.status === 'approved' ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-mono uppercase bg-[#7ec29a]/15 border border-[#7ec29a]/40 text-[#9ee2b9]">
+                              <Check className="w-3 h-3" /> Zaakceptowane
+                            </span>
+                          ) : openShotComments.length > 0 ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-mono uppercase bg-[#e07a68]/15 border border-[#e07a68]/40 text-[#f5b4a8]">
+                              Poprawki ({openShotComments.length})
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-1 rounded-full text-[10px] font-mono uppercase bg-[#1a1410] border border-[#2f251e] text-[#b5a79a]">
+                              Do oceny
+                            </span>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadShot(shot)}
+                            className="p-1.5 rounded-lg bg-[#1a1410] hover:bg-[#251d17] border border-[#2e231c] text-[#a6988b] hover:text-[#f5ede4] transition-colors"
+                            title="Pobierz podgląd"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <RenderAnnotationStage
+                        imageSrc={imgSrc}
+                        imageAlt={shot.title}
+                        comments={shot.comments}
+                        draft={draftsByShot[shot.id] || EMPTY_DRAFT_ANNOTATION}
+                        draftText={draftTextByShot[shot.id] || ''}
+                        onDraftChange={(next) =>
+                          setDraftsByShot((prev) => ({ ...prev, [shot.id]: next }))
+                        }
+                        onDraftTextChange={(text) =>
+                          setDraftTextByShot((prev) => ({ ...prev, [shot.id]: text }))
+                        }
+                        onSubmitDraft={() => handleAddCommentForShot(shot.id)}
+                        hoveredCommentId={hoveredCommentId}
+                        onSelectComment={(cid) => setHoveredCommentId(cid)}
+                        onOpenFullscreen={() => setFullscreenShotId(shot.id)}
+                        isLoadingFull={Boolean(loadingFullShotIds[shot.id])}
+                        isSaving={isSaving}
+                      />
                     </div>
-                  )}
+
+                    {/* RIGHT: Always-Visible Comments & Direct Note Input right next to the Render */}
+                    {renderShotCommentsColumn(shot)}
+                  </div>
                 </article>
               );
             })}
@@ -892,7 +994,6 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
           </section>
         )}
 
-        {/* Studio footer */}
         <footer className="pt-4 pb-6 text-center text-[11px] font-mono text-[#6e6156]">
           JC Studio • Jakub Cieślik • Architectural CGI & Visual Identity
         </footer>
@@ -991,67 +1092,55 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
         </div>
       )}
 
-      {/* FULL-SCREEN INTERACTIVE REVIEW LIGHTBOX */}
-      {activeShot && (
-        <div className="fixed inset-0 z-[70] bg-[#060504]/97 backdrop-blur-xl flex flex-col lg:flex-row">
-          {/* Left: Render Canvas + Interactive Pins */}
-          <div className="flex-1 flex flex-col min-h-0 relative">
-            {/* Lightbox Top Bar */}
-            <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-[#221a15] bg-[#0b0907]/90">
+      {/* FULL-SCREEN INTERACTIVE ANNOTATION LIGHTBOX */}
+      {fullscreenShot && (
+        <div className="fixed inset-0 z-[70] bg-[#060504]/98 backdrop-blur-xl flex flex-col lg:flex-row">
+          <div className="flex-1 flex flex-col min-h-0">
+            <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-b border-[#221a15] bg-[#0b0907]">
               <div className="flex items-center gap-3 min-w-0">
                 <button
-                  onClick={() => {
-                    setActiveShotId(null);
-                    setDraftPin(null);
-                    setIsZoomed(false);
-                  }}
-                  className="p-2 rounded-full bg-[#1a1410] hover:bg-[#261d17] border border-[#2f251e] text-[#f5ede4] transition-colors"
-                  title="Zamknij (Esc)"
+                  onClick={() => setFullscreenShotId(null)}
+                  className="p-2 rounded-full bg-[#1a1410] hover:bg-[#261d17] border border-[#2f251e] text-[#f5ede4]"
+                  title="Zamknij pełny ekran (Esc)"
                 >
                   <X className="w-4 h-4" />
                 </button>
                 <div className="min-w-0">
-                  <div className="text-sm font-medium text-[#f5ede4] truncate">{activeShot.title}</div>
+                  <div className="text-sm font-medium text-[#f5ede4] truncate">{fullscreenShot.title}</div>
                   <div className="text-[11px] font-mono text-[#8a7c70]">
-                    Ujęcie {activeShotIndex + 1} z {visibleShots.length} • Runda {activeShot.round}
+                    Ujęcie {fullscreenShotIndex + 1} z {visibleShots.length} • Runda {fullscreenShot.round}
                   </div>
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
+                {visibleShots.length > 1 && (
+                  <>
+                    <button
+                      onClick={() => {
+                        const prevIdx = (fullscreenShotIndex - 1 + visibleShots.length) % visibleShots.length;
+                        setFullscreenShotId(visibleShots[prevIdx].id);
+                      }}
+                      className="p-2 rounded-full bg-[#17120e] border border-[#2d231c] text-[#c4b5a5] hover:text-[#f5ede4]"
+                      title="Poprzednie ujęcie (←)"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => {
+                        const nextIdx = (fullscreenShotIndex + 1) % visibleShots.length;
+                        setFullscreenShotId(visibleShots[nextIdx].id);
+                      }}
+                      className="p-2 rounded-full bg-[#17120e] border border-[#2d231c] text-[#c4b5a5] hover:text-[#f5ede4]"
+                      title="Następne ujęcie (→)"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </>
+                )}
                 <button
-                  onClick={() => {
-                    setIsPinMode((prev) => !prev);
-                    setIsZoomed(false);
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-all ${
-                    isPinMode && !isZoomed
-                      ? 'bg-[#d99b5a]/20 border-[#d99b5a]/60 text-[#f3c998]'
-                      : 'bg-[#17120e] border-[#2d231c] text-[#a6988b] hover:text-[#f5ede4]'
-                  }`}
-                >
-                  <MapPin className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Tryb pinezki</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    setIsZoomed((prev) => !prev);
-                    setDraftPin(null);
-                  }}
-                  className={`p-2 rounded-full border transition-all ${
-                    isZoomed
-                      ? 'bg-[#f5ede4] text-[#0c0907] border-[#f5ede4]'
-                      : 'bg-[#17120e] border-[#2d231c] text-[#a6988b] hover:text-[#f5ede4]'
-                  }`}
-                  title={isZoomed ? 'Oddal (1×)' : 'Powiększ (2×)'}
-                >
-                  {isZoomed ? <ZoomOut className="w-4 h-4" /> : <ZoomIn className="w-4 h-4" />}
-                </button>
-
-                <button
-                  onClick={() => handleDownloadShot(activeShot)}
-                  className="p-2 rounded-full bg-[#17120e] border border-[#2d231c] text-[#a6988b] hover:text-[#f5ede4] transition-colors"
+                  onClick={() => handleDownloadShot(fullscreenShot)}
+                  className="p-2 rounded-full bg-[#17120e] border border-[#2d231c] text-[#c4b5a5] hover:text-[#f5ede4]"
                   title="Pobierz podgląd"
                 >
                   <Download className="w-4 h-4" />
@@ -1059,240 +1148,38 @@ export const ClientReviewPublicView: React.FC<ClientReviewPublicViewProps> = ({ 
               </div>
             </div>
 
-            {/* Image viewport */}
-            <div className="flex-1 relative overflow-auto flex items-center justify-center p-4 sm:p-8 select-none">
-              {visibleShots.length > 1 && !isZoomed && (
-                <>
-                  <button
-                    onClick={() => {
-                      const prevIdx = (activeShotIndex - 1 + visibleShots.length) % visibleShots.length;
-                      setActiveShotId(visibleShots[prevIdx].id);
-                      setDraftPin(null);
-                    }}
-                    className="hidden sm:flex absolute left-4 z-20 p-2.5 rounded-full bg-black/65 hover:bg-black/90 border border-white/15 text-[#f5ede4] transition-all"
-                    title="Poprzednie ujęcie"
-                  >
-                    <ChevronLeft className="w-5 h-5" />
-                  </button>
-                  <button
-                    onClick={() => {
-                      const nextIdx = (activeShotIndex + 1) % visibleShots.length;
-                      setActiveShotId(visibleShots[nextIdx].id);
-                      setDraftPin(null);
-                    }}
-                    className="hidden sm:flex absolute right-4 z-20 p-2.5 rounded-full bg-black/65 hover:bg-black/90 border border-white/15 text-[#f5ede4] transition-all"
-                    title="Następne ujęcie"
-                  >
-                    <ChevronRight className="w-5 h-5" />
-                  </button>
-                </>
-              )}
-
-              <div
-                ref={imageContainerRef}
-                onClick={handleImageClick}
-                className={`relative inline-block transition-transform duration-300 ${
-                  isZoomed ? 'scale-150 cursor-zoom-out origin-center' : isPinMode ? 'cursor-crosshair' : 'cursor-default'
-                }`}
-              >
-                <img
-                  src={activeShotImageSrc}
-                  alt={activeShot.title}
-                  className="max-h-[60vh] lg:max-h-[82vh] max-w-full rounded-xl shadow-2xl border border-[#261e18] block"
-                  draggable={false}
+            <div className="flex-1 overflow-auto p-4 sm:p-6 flex items-center justify-center">
+              <div className="w-full max-w-5xl">
+                <RenderAnnotationStage
+                  imageSrc={
+                    fullImageUrls[fullscreenShot.id] ||
+                    fullscreenShot.imageUrl ||
+                    fullscreenShot.thumbDataUrl ||
+                    ''
+                  }
+                  imageAlt={fullscreenShot.title}
+                  comments={fullscreenShot.comments}
+                  draft={draftsByShot[fullscreenShot.id] || EMPTY_DRAFT_ANNOTATION}
+                  draftText={draftTextByShot[fullscreenShot.id] || ''}
+                  onDraftChange={(next) =>
+                    setDraftsByShot((prev) => ({ ...prev, [fullscreenShot.id]: next }))
+                  }
+                  onDraftTextChange={(text) =>
+                    setDraftTextByShot((prev) => ({ ...prev, [fullscreenShot.id]: text }))
+                  }
+                  onSubmitDraft={() => handleAddCommentForShot(fullscreenShot.id)}
+                  hoveredCommentId={hoveredCommentId}
+                  onSelectComment={(cid) => setHoveredCommentId(cid)}
+                  isFullscreen
+                  isLoadingFull={Boolean(loadingFullShotIds[fullscreenShot.id])}
+                  isSaving={isSaving}
                 />
-
-                {loadingFullShotId === activeShot.id && (
-                  <div className="absolute bottom-3 right-3 px-3 py-1.5 rounded-full bg-black/75 border border-white/10 text-[11px] font-mono text-[#d99b5a] flex items-center gap-1.5 backdrop-blur-md">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    Wczytywanie pełnej jakości...
-                  </div>
-                )}
-
-                {/* Existing Comment Pins */}
-                {activeShot.comments.map((c, idx) => {
-                  if (typeof c.pinX !== 'number' || typeof c.pinY !== 'number') return null;
-                  const isHighlighted = hoveredCommentId === c.id;
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        setHoveredCommentId(c.id);
-                      }}
-                      style={{ left: `${c.pinX}%`, top: `${c.pinY}%` }}
-                      className={`absolute -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full text-xs font-mono font-bold flex items-center justify-center shadow-xl border-2 transition-transform ${
-                        isHighlighted ? 'scale-125 ring-4 ring-[#d99b5a]/40 z-30' : 'hover:scale-110 z-20'
-                      } ${
-                        c.resolved
-                          ? 'bg-[#7ec29a] text-[#09120c] border-white'
-                          : 'bg-[#d99b5a] text-[#120d0a] border-white'
-                      }`}
-                      title={c.text}
-                    >
-                      {c.resolved ? '✓' : idx + 1}
-                    </button>
-                  );
-                })}
-
-                {/* Draft new pin */}
-                {draftPin && (
-                  <div
-                    style={{ left: `${draftPin.x}%`, top: `${draftPin.y}%` }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-[#e07a68] text-white border-2 border-white shadow-2xl flex items-center justify-center animate-bounce z-30"
-                  >
-                    <MapPin className="w-4 h-4" />
-                  </div>
-                )}
               </div>
             </div>
-
-            {isPinMode && !isZoomed && (
-              <div className="px-4 py-2 text-center text-[11px] font-mono text-[#9e8f82] border-t border-[#1d1612] bg-[#0b0907]/80">
-                Kliknij dowolny punkt na wizualizacji, aby przypiąć uwagę w dokładnym miejscu
-              </div>
-            )}
           </div>
 
-          {/* Right Panel: Comments & Approval for Active Shot */}
-          <aside className="w-full lg:w-[390px] border-t lg:border-t-0 lg:border-l border-[#241c17] bg-[#0f0b09] flex flex-col max-h-[42vh] lg:max-h-none">
-            {/* Shot Decision Header */}
-            <div className="p-4 border-b border-[#221a15] flex items-center justify-between gap-2">
-              <div className="text-xs font-mono uppercase tracking-wider text-[#9e8f82]">
-                Uwagi ({activeShot.comments.length})
-              </div>
-              <button
-                onClick={() => handleToggleShotApprove(activeShot)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all active:scale-95 ${
-                  activeShot.status === 'approved'
-                    ? 'bg-[#7ec29a]/20 border border-[#7ec29a]/50 text-[#9ee2b9]'
-                    : 'bg-[#f5ede4] hover:bg-white text-[#120d0a]'
-                }`}
-              >
-                <Check className="w-3.5 h-3.5" />
-                <span>{activeShot.status === 'approved' ? 'Zaakceptowane' : 'Akceptuję ujęcie'}</span>
-              </button>
-            </div>
-
-            {/* Comments List */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-2.5 sidebar-scroll">
-              {activeShot.comments.length === 0 ? (
-                <div className="py-8 text-center space-y-1.5">
-                  <MapPin className="w-6 h-6 text-[#5d5046] mx-auto" />
-                  <p className="text-xs text-[#9e8f82]">Brak uwag dla tego ujęcia.</p>
-                  <p className="text-[11px] text-[#6d6056]">
-                    Kliknij miejsce na renderze lub wpisz komentarz poniżej.
-                  </p>
-                </div>
-              ) : (
-                activeShot.comments.map((c, idx) => (
-                  <div
-                    key={c.id}
-                    onMouseEnter={() => setHoveredCommentId(c.id)}
-                    onMouseLeave={() => setHoveredCommentId(null)}
-                    className={`rounded-2xl p-3 border transition-all text-xs space-y-1.5 ${
-                      hoveredCommentId === c.id
-                        ? 'bg-[#1f1712] border-[#d99b5a]/50'
-                        : c.author === 'studio'
-                        ? 'bg-[#1a1510] border-[#d99b5a]/25'
-                        : 'bg-[#16110d] border-[#29201a]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold ${
-                            c.author === 'studio'
-                              ? 'bg-[#d99b5a]/20 text-[#f1c38e]'
-                              : c.resolved
-                              ? 'bg-[#7ec29a]/20 text-[#9ee2b9]'
-                              : 'bg-[#d99b5a] text-[#120d0a]'
-                          }`}
-                        >
-                          {c.author === 'studio' ? 'JC STUDIO' : c.resolved ? '✓' : `#${idx + 1}`}
-                        </span>
-                        <span className="font-medium text-[#e9dfd4] truncate">
-                          {c.author === 'studio' ? 'Jakub Cieślik' : c.authorName || 'Klient'}
-                        </span>
-                        {typeof c.pinX === 'number' && (
-                          <span className="text-[10px] font-mono text-[#8a7c70]">• pinezka</span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {c.resolved && (
-                          <span className="text-[10px] font-mono text-[#7ec29a]">Poprawione</span>
-                        )}
-                        {c.author === 'client' && !c.resolved && (
-                          <button
-                            onClick={() => handleDeleteOwnComment(activeShot.id, c.id)}
-                            className="p-1 rounded text-[#6e6055] hover:text-[#e07a68] transition-colors"
-                            title="Usuń uwagę"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <p className={`leading-relaxed whitespace-pre-wrap ${c.resolved ? 'line-through text-[#786b60]' : 'text-[#ddd1c5]'}`}>
-                      {c.text}
-                    </p>
-                  </div>
-                ))
-              )}
-            </div>
-
-            {/* New Comment Form */}
-            <form onSubmit={handleAddComment} className="p-4 border-t border-[#221a15] bg-[#120d0a] space-y-2.5">
-              {draftPin && (
-                <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-[#e07a68]/15 border border-[#e07a68]/35 text-[11px] text-[#f5b4a8]">
-                  <span className="flex items-center gap-1.5">
-                    <MapPin className="w-3.5 h-3.5" />
-                    Przypięto punkt na wizualizacji
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setDraftPin(null)}
-                    className="text-[#f5b4a8] hover:text-white"
-                  >
-                    Usuń
-                  </button>
-                </div>
-              )}
-
-              <textarea
-                ref={commentInputRef}
-                rows={2}
-                value={commentText}
-                onChange={(e) => setCommentText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleAddComment();
-                  }
-                }}
-                placeholder={
-                  draftPin
-                    ? 'Opisz poprawkę dla zaznaczonego punktu...'
-                    : 'Wpisz uwagę do tego ujęcia (lub kliknij punkt na obrazku)...'
-                }
-                className="w-full rounded-2xl bg-[#1a1410] border border-[#322720] px-3.5 py-2.5 text-xs text-[#f5ede4] placeholder-[#6e6055] focus:outline-none focus:border-[#d99b5a]/60 resize-none"
-              />
-
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-mono text-[#6e6055]">Enter = dodaj uwagę</span>
-                <button
-                  type="submit"
-                  disabled={!commentText.trim() || isSaving}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#d99b5a] hover:bg-[#e5ab6d] text-[#120d0a] text-xs font-bold transition-all active:scale-95 disabled:opacity-40"
-                >
-                  <Send className="w-3 h-3" />
-                  <span>Dodaj uwagę</span>
-                </button>
-              </div>
-            </form>
+          <aside className="w-full lg:w-[390px] border-t lg:border-t-0 lg:border-l border-[#241c17] bg-[#0f0b09] max-h-[42vh] lg:max-h-none flex flex-col">
+            {renderShotCommentsColumn(fullscreenShot, true)}
           </aside>
         </div>
       )}
