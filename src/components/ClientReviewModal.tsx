@@ -8,8 +8,10 @@ import type {
 } from '../types';
 import {
   CLIENT_REVIEW_KEY_PREFIX,
+  REVIEW_LINK_PLACEHOLDER,
   buildClientEmailTemplates,
   compressRenderForReview,
+  copyRichEmailToClipboard,
   createClientReviewForTask,
   deleteClientReview,
   deleteShotImage,
@@ -18,6 +20,7 @@ import {
   loadClientReview,
   loadShotImage,
   mutateClientReviewInCloud,
+  renderClientEmailFormats,
   saveShotImage,
   type ClientEmailTemplate,
 } from '../lib/clientReview';
@@ -92,6 +95,8 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
   const [emailTemplateId, setEmailTemplateId] = useState<ClientEmailTemplate['id']>('standard');
   const [emailSubjectDraft, setEmailSubjectDraft] = useState('');
   const [emailBodyDraft, setEmailBodyDraft] = useState('');
+  const [emailLinkLabel, setEmailLinkLabel] = useState('Panel korekt wizualizacji');
+  const [emailEditMode, setEmailEditMode] = useState(false);
   const [importedNotice, setImportedNotice] = useState(false);
 
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
@@ -438,11 +443,16 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
     setShowEmailGenerator((prev) => !prev);
   };
 
-  const handleCopyEmailBody = () => {
-    if (!emailBodyDraft.trim()) return;
-    navigator.clipboard.writeText(emailBodyDraft);
+  const handleCopyEmailBody = async () => {
+    if (!emailBodyDraft.trim() || !review) return;
+    const { html, plain } = renderClientEmailFormats(
+      emailBodyDraft,
+      getClientReviewPublicUrl(review.token),
+      emailLinkLabel.trim() || 'Panel korekt wizualizacji'
+    );
+    await copyRichEmailToClipboard(html, plain);
     setCopiedMessage(true);
-    setTimeout(() => setCopiedMessage(false), 2500);
+    setTimeout(() => setCopiedMessage(false), 3000);
   };
 
   const handleCopyEmailSubject = () => {
@@ -452,10 +462,21 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
     setTimeout(() => setCopiedSubject(false), 2000);
   };
 
-  const handleOpenInGmail = () => {
+  const handleOpenInGmail = async () => {
+    if (!review) return;
+    // Copy rich HTML version with hidden clickable hyperlink to clipboard so user can immediately press Ctrl+V in Gmail!
+    const { html, plain } = renderClientEmailFormats(
+      emailBodyDraft,
+      getClientReviewPublicUrl(review.token),
+      emailLinkLabel.trim() || 'Panel korekt wizualizacji'
+    );
+    await copyRichEmailToClipboard(html, plain);
+    setCopiedMessage(true);
+    setTimeout(() => setCopiedMessage(false), 4000);
+
     const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&su=${encodeURIComponent(
       emailSubjectDraft
-    )}&body=${encodeURIComponent(emailBodyDraft)}`;
+    )}`;
     window.open(gmailUrl, '_blank', 'noopener,noreferrer');
   };
 
@@ -652,62 +673,115 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Subject line */}
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1">
+                    {/* Subject line + Link Text label */}
+                    <div className="grid grid-cols-1 sm:grid-cols-[1fr_210px] gap-2">
+                      <div className="flex items-end gap-1.5">
+                        <div className="flex-1">
+                          <label className="block text-[10px] font-mono uppercase text-[#8a7c70] mb-1">
+                            Temat maila
+                          </label>
+                          <input
+                            type="text"
+                            value={emailSubjectDraft}
+                            onChange={(e) => setEmailSubjectDraft(e.target.value)}
+                            className="w-full rounded-xl bg-[#0c0907] border border-[#2f251e] px-3 py-1.5 text-xs text-[#f5ede4] focus:outline-none focus:border-[#d99b5a]/60"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleCopyEmailSubject}
+                          className="px-2.5 py-1.5 rounded-xl bg-[#1a1410] hover:bg-[#251d17] border border-[#2f251e] text-[11px] text-[#c4b5a5] hover:text-[#f5ede4] flex items-center gap-1 shrink-0"
+                          title="Kopiuj temat"
+                        >
+                          {copiedSubject ? <Check className="w-3 h-3 text-[#7ec29a]" /> : <Copy className="w-3 h-3" />}
+                          <span>{copiedSubject ? 'OK' : 'Temat'}</span>
+                        </button>
+                      </div>
+
+                      <div>
                         <label className="block text-[10px] font-mono uppercase text-[#8a7c70] mb-1">
-                          Temat maila
+                          Napis ukrytego linku
                         </label>
                         <input
                           type="text"
-                          value={emailSubjectDraft}
-                          onChange={(e) => setEmailSubjectDraft(e.target.value)}
-                          className="w-full rounded-xl bg-[#0c0907] border border-[#2f251e] px-3 py-1.5 text-xs text-[#f5ede4] focus:outline-none focus:border-[#d99b5a]/60"
+                          value={emailLinkLabel}
+                          onChange={(e) => setEmailLinkLabel(e.target.value)}
+                          placeholder="Panel korekt wizualizacji"
+                          className="w-full rounded-xl bg-[#0c0907] border border-[#2f251e] px-3 py-1.5 text-xs text-[#9ee2b9] focus:outline-none focus:border-[#7ec29a]/60"
                         />
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleCopyEmailSubject}
-                        className="mt-4 px-3 py-1.5 rounded-xl bg-[#1a1410] hover:bg-[#251d17] border border-[#2f251e] text-[11px] text-[#c4b5a5] hover:text-[#f5ede4] flex items-center gap-1 shrink-0"
-                        title="Kopiuj temat"
-                      >
-                        {copiedSubject ? <Check className="w-3 h-3 text-[#7ec29a]" /> : <Copy className="w-3 h-3" />}
-                        <span>{copiedSubject ? 'OK' : 'Temat'}</span>
-                      </button>
                     </div>
 
-                    {/* Body textarea */}
+                    {/* Preview with real clickable hidden link OR editable textarea */}
                     <div>
-                      <label className="block text-[10px] font-mono uppercase text-[#8a7c70] mb-1">
-                        Treść wiadomości (możesz dowolnie poprawić przed wysłaniem)
-                      </label>
-                      <textarea
-                        rows={7}
-                        value={emailBodyDraft}
-                        onChange={(e) => setEmailBodyDraft(e.target.value)}
-                        className="w-full rounded-xl bg-[#0c0907] border border-[#2f251e] px-3.5 py-2.5 text-xs text-[#f5ede4] leading-relaxed focus:outline-none focus:border-[#d99b5a]/60 resize-y"
-                      />
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[10px] font-mono uppercase text-[#8a7c70]">
+                          {emailEditMode
+                            ? `Edycja treści (znacznik ${REVIEW_LINK_PLACEHOLDER} zamieni się w ukryty link)`
+                            : 'Podgląd wiadomości (z klikalnym ukrytym linkiem)'}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setEmailEditMode((prev) => !prev)}
+                          className="text-[10px] font-mono text-[#d99b5a] hover:underline"
+                        >
+                          {emailEditMode ? 'Pokaż podgląd z linkiem' : 'Edytuj tekst'}
+                        </button>
+                      </div>
+
+                      {emailEditMode ? (
+                        <textarea
+                          rows={7}
+                          value={emailBodyDraft}
+                          onChange={(e) => setEmailBodyDraft(e.target.value)}
+                          className="w-full rounded-xl bg-[#0c0907] border border-[#2f251e] px-3.5 py-2.5 text-xs text-[#f5ede4] leading-relaxed focus:outline-none focus:border-[#d99b5a]/60 resize-y"
+                        />
+                      ) : (
+                        <div className="rounded-xl bg-[#0c0907] border border-[#2f251e] px-4 py-3 text-xs text-[#e8ddd2] leading-relaxed whitespace-pre-wrap">
+                          {emailBodyDraft.split(REVIEW_LINK_PLACEHOLDER).map((part, idx, arr) => (
+                            <React.Fragment key={idx}>
+                              {part}
+                              {idx < arr.length - 1 && (
+                                <a
+                                  href={publicUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[#7ec29a] font-semibold underline decoration-[#7ec29a]/70 underline-offset-2 hover:text-[#a8e8c1]"
+                                  title={publicUrl}
+                                >
+                                  {emailLinkLabel.trim() || 'Panel korekt wizualizacji'}
+                                </a>
+                              )}
+                            </React.Fragment>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     {/* Action buttons */}
-                    <div className="flex flex-wrap items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={handleCopyEmailBody}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#f5ede4] hover:bg-white text-[#120e0a] text-xs font-semibold transition-all active:scale-95"
-                      >
-                        {copiedMessage ? <Check className="w-3.5 h-3.5 text-[#1f6a40]" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copiedMessage ? 'Skopiowano treść!' : 'Kopiuj treść maila'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleOpenInGmail}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#7ec29a] hover:bg-[#8fd1aa] text-[#09120c] text-xs font-bold transition-all active:scale-95"
-                        title="Otwiera gotowy szkic w Gmailu z Twoją stopką firmową"
-                      >
-                        <Mail className="w-3.5 h-3.5" />
-                        <span>Otwórz w Gmailu →</span>
-                      </button>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] text-[#8a7c70]">
+                        Wklej <strong className="text-[#d9c8b8]">Ctrl+V</strong> w Gmailu — napis „{emailLinkLabel.trim() || 'Panel korekt wizualizacji'}” będzie klikalnym linkiem.
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleCopyEmailBody}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#f5ede4] hover:bg-white text-[#120e0a] text-xs font-semibold transition-all active:scale-95"
+                        >
+                          {copiedMessage ? <Check className="w-3.5 h-3.5 text-[#1f6a40]" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{copiedMessage ? 'Skopiowano (wklej Ctrl+V)!' : 'Kopiuj maila z ukrytym linkiem'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleOpenInGmail}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#7ec29a] hover:bg-[#8fd1aa] text-[#09120c] text-xs font-bold transition-all active:scale-95"
+                          title="Kopiuje maila z ukrytym linkiem do schowka i otwiera nowy szkic w Gmailu — wystarczy nacisnąć Ctrl+V"
+                        >
+                          <Mail className="w-3.5 h-3.5" />
+                          <span>Otwórz Gmail (wklej Ctrl+V) →</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}

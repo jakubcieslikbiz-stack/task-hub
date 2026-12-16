@@ -544,6 +544,8 @@ export async function compressRenderForReview(file: File): Promise<{
   };
 }
 
+export const REVIEW_LINK_PLACEHOLDER = '[Panel korekt wizualizacji]';
+
 export interface ClientEmailTemplate {
   id: 'standard' | 'short' | 'next_round' | 'final_approval';
   label: string;
@@ -552,10 +554,10 @@ export interface ClientEmailTemplate {
 }
 
 /**
- * Generates ready-to-use Polish email templates with the working private Client Review link
+ * Generates ready-to-use Polish email templates using the clean [Panel korekt wizualizacji]
+ * hyperlink token (rendered as a hidden clickable link when copied into Gmail/Mail).
  */
 export function buildClientEmailTemplates(review: ClientReview): ClientEmailTemplate[] {
-  const url = getClientReviewPublicUrl(review.token);
   const name = review.clientName?.trim();
   const politeGreeting = name ? `Dzień dobry ${name},` : 'Dzień dobry,';
   const casualGreeting = name ? `Cześć ${name},` : 'Witam,';
@@ -569,8 +571,8 @@ export function buildClientEmailTemplates(review: ClientReview): ClientEmailTemp
       subject: `Panel korekt ujęć – ${project} (Runda ${round})`,
       body: `${politeGreeting}
 
-załączam link do prywatnego panelu korekt ujęć dla projektu „${project}” (Runda ${round}):
-${url}
+załączam link do prywatnego podglądu ujęć dla projektu „${project}” (Runda ${round}):
+👉 ${REVIEW_LINK_PLACEHOLDER}
 
 Na stronie można wygodnie obejrzeć wizualizacje, zaznaczyć wybrane miejsca bezpośrednio na ujęciach (lub narysować / wpisać uwagi obok każdego kadru), a na końcu przesłać je do mnie przyciskiem „Wyślij uwagi do studia” lub zaakceptować gotowe ujęcia.
 
@@ -585,8 +587,8 @@ Jakub Cieślik`,
       subject: `Podgląd ujęć – ${project} (Runda ${round})`,
       body: `${casualGreeting}
 
-załączam link do panelu korekt ujęć dla projektu „${project}”:
-${url}
+załączam link do podglądu ujęć dla projektu „${project}”:
+👉 ${REVIEW_LINK_PLACEHOLDER}
 
 Proszę zaznaczyć uwagi bezpośrednio na wizualizacjach (albo wpisać obok ujęć) i wysłać je do mnie przyciskiem „Wyślij uwagi do studia” na końcu strony. Jeśli wszystko jest OK, wystarczy kliknąć „Akceptuję cały projekt”.
 
@@ -599,8 +601,8 @@ Jakub`,
       subject: `Poprawione ujęcia (Runda ${round}) – ${project}`,
       body: `${politeGreeting}
 
-wprowadziłem zgłoszone poprawki i wrzuciłem zaktualizowane ujęcia (Runda ${round}) do naszego panelu korekt dla projektu „${project}”:
-${url}
+wprowadziłem zgłoszone poprawki i wrzuciłem zaktualizowane ujęcia (Runda ${round}) dla projektu „${project}”:
+👉 ${REVIEW_LINK_PLACEHOLDER}
 
 Proszę o zerknięcie na nową wersję — jeśli jeszcze coś wymaga dopracowania, proszę zaznaczyć uwagi na ujęciach i przesłać je przyciskiem na końcu strony, a jeśli wszystko wygląda dobrze, kliknąć „Akceptuję cały projekt”.
 
@@ -613,8 +615,8 @@ Jakub Cieślik`,
       subject: `Ostateczna akceptacja wizualizacji – ${project}`,
       body: `${politeGreeting}
 
-załączam link do panelu podglądu ujęć przed przygotowaniem finalnych plików w wysokiej rozdzielczości dla projektu „${project}”:
-${url}
+załączam link do podglądu ujęć przed przygotowaniem finalnych plików w wysokiej rozdzielczości dla projektu „${project}”:
+👉 ${REVIEW_LINK_PLACEHOLDER}
 
 Proszę o końcowy rzut oka i kliknięcie „Akceptuję cały projekt” na dole strony (lub zgłoszenie ostatnich drobnych uwag). Po akceptacji od razu przejdę do finalnego renderu.
 
@@ -625,10 +627,99 @@ Jakub Cieślik`,
 }
 
 /**
+ * Converts editable template text containing [Panel korekt wizualizacji] (or raw URL)
+ * into clean rich HTML (for Gmail paste) and plain text (for WhatsApp / SMS).
+ */
+export function renderClientEmailFormats(
+  bodyText: string,
+  url: string,
+  linkLabel = 'Panel korekt wizualizacji'
+): { html: string; plain: string } {
+  const escapeHtml = (s: string) =>
+    s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const hasPlaceholder = bodyText.includes(REVIEW_LINK_PLACEHOLDER);
+
+  const plain = hasPlaceholder
+    ? bodyText.split(REVIEW_LINK_PLACEHOLDER).join(`${linkLabel}: ${url}`)
+    : bodyText.includes(url)
+    ? bodyText
+    : `${bodyText}\n\n${linkLabel}: ${url}`;
+
+  const anchorHtml = `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" style="color:#1a73e8;font-weight:600;text-decoration:underline;">${escapeHtml(linkLabel)}</a>`;
+
+  let escaped = escapeHtml(bodyText);
+  if (hasPlaceholder) {
+    escaped = escaped.split(escapeHtml(REVIEW_LINK_PLACEHOLDER)).join(anchorHtml);
+  } else if (bodyText.includes(url)) {
+    escaped = escaped.split(escapeHtml(url)).join(anchorHtml);
+  } else {
+    escaped = `${escaped}\n\n${anchorHtml}`;
+  }
+
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55;color:#222222;">${escaped.replace(/\n/g, '<br/>')}</div>`;
+
+  return { html, plain };
+}
+
+/**
+ * Copies rich HTML + plain text fallback to clipboard so pasting in Gmail produces a real clickable hyperlink
+ */
+export async function copyRichEmailToClipboard(html: string, plain: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof ClipboardItem !== 'undefined') {
+      const item = new ClipboardItem({
+        'text/html': new Blob([html], { type: 'text/html' }),
+        'text/plain': new Blob([plain], { type: 'text/plain' }),
+      });
+      await navigator.clipboard.write([item]);
+      return true;
+    }
+  } catch {}
+
+  // Fallback: hidden contenteditable selection copy (preserves rich HTML in Gmail!)
+  try {
+    const container = document.createElement('div');
+    container.innerHTML = html;
+    container.style.position = 'fixed';
+    container.style.left = '-9999px';
+    container.style.top = '0';
+    container.style.background = '#ffffff';
+    document.body.appendChild(container);
+
+    const range = document.createRange();
+    range.selectNodeContents(container);
+    const selection = window.getSelection();
+    if (selection) {
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const ok = document.execCommand('copy');
+      selection.removeAllRanges();
+      document.body.removeChild(container);
+      if (ok) return true;
+    } else {
+      document.body.removeChild(container);
+    }
+  } catch {}
+
+  try {
+    await navigator.clipboard.writeText(plain);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Generates a ready-to-paste polite message for email / WhatsApp
  */
 export function buildClientShareMessage(review: ClientReview): string {
-  return buildClientEmailTemplates(review)[0].body;
+  const tpl = buildClientEmailTemplates(review)[0];
+  return renderClientEmailFormats(tpl.body, getClientReviewPublicUrl(review.token)).plain;
 }
 
 /**
