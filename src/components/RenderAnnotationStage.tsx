@@ -403,16 +403,12 @@ export const RenderAnnotationStage: React.FC<RenderAnnotationStageProps> = ({
     if (!vp) return;
 
     const handleWheel = (e: WheelEvent) => {
+      // Whenever cursor is over the render, lock wheel strictly to zoom (never scroll the page)
+      e.preventDefault();
+      e.stopPropagation();
+
       const currentZoom = zoomRef.current;
       const scrollingUp = e.deltaY < 0;
-      const scrollingDown = e.deltaY > 0;
-
-      // At 1.0x and scrolling down -> let the page scroll down naturally
-      if (scrollingDown && currentZoom <= 1.01) {
-        return;
-      }
-
-      e.preventDefault();
       const rect = vp.getBoundingClientRect();
       const cx = e.clientX - rect.left;
       const cy = e.clientY - rect.top;
@@ -797,7 +793,7 @@ export const RenderAnnotationStage: React.FC<RenderAnnotationStageProps> = ({
         onContextMenu={(e) => {
           if (zoom > 1.01) e.preventDefault();
         }}
-        className="relative flex items-center justify-center rounded-2xl bg-[#080605] border border-[#261e18] overflow-hidden select-none"
+        className="relative flex items-center justify-center rounded-2xl bg-[#080605] border border-[#261e18] overflow-hidden overscroll-contain select-none"
       >
         <div
           ref={stageRef}
