@@ -885,7 +885,7 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
           </div>
 
           {(breakdownTab === 'history'
-            ? installmentBreakdown.historyRows
+            ? [...installmentBreakdown.historyRows].reverse()
             : installmentBreakdown.forecastRows
           ).map((row) => (
             <div
