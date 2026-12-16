@@ -392,11 +392,11 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                                     e.stopPropagation();
                                     onOpenClientReview(task);
                                   }}
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-mono font-semibold border transition-colors ${cls}`}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-mono font-semibold border whitespace-nowrap shrink-0 transition-colors ${cls}`}
                                   title="Otwórz Podgląd Klienta (Client Review)"
                                 >
-                                  <Eye className="w-2.5 h-2.5" />
-                                  {label}
+                                  <Eye className="w-2.5 h-2.5 shrink-0" />
+                                  <span>{label}</span>
                                 </button>
                               );
                             })()}
