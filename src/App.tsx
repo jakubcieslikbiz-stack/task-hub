@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import type { Task, Note, ViewMode, Status, MonthlyCosts, PortfolioProject, MonthlyReport, TaskRecurrence } from './types';
+import type { Task, Note, ViewMode, Status, MonthlyCosts, PortfolioProject, MonthlyReport, TaskRecurrence, ClientReviewIndexItem } from './types';
 import confetti from 'canvas-confetti';
 import { isTaskPaid } from './types';
 import { INITIAL_TASKS, INITIAL_NOTES } from './data/initialData';
@@ -20,6 +20,12 @@ import { PomodoroView } from './components/PomodoroView';
 import { PomodoroFloatingWidget } from './components/PomodoroFloatingWidget';
 import { RecentActivityAndGoals } from './components/RecentActivityAndGoals';
 import { TaskModal } from './components/TaskModal';
+import { ClientReviewModal } from './components/ClientReviewModal';
+import {
+  CLIENT_REVIEWS_INDEX_KEY,
+  getLocalReviewsIndex,
+  saveLocalReviewsIndex,
+} from './lib/clientReview';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AiAssistantBar } from './components/AiAssistantBar';
 import { AiTaskModal } from './components/AiTaskModal';
@@ -328,6 +334,10 @@ export function App() {
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [clientReviewsIndex, setClientReviewsIndex] = useState<ClientReviewIndexItem[]>(() =>
+    getLocalReviewsIndex()
+  );
+  const [reviewModalTask, setReviewModalTask] = useState<Task | null>(null);
   const [isPhoneModalOpen, setIsPhoneModalOpen] = useState(false);
   const [defaultStatusForNewTask, setDefaultStatusForNewTask] = useState<Status>('in_progress');
   const [defaultCategoryForNewTask, setDefaultCategoryForNewTask] = useState<string>('work');
@@ -752,7 +762,9 @@ export function App() {
       try {
         const { data, error } = await supabase!
           .from('taskhub_state')
-          .select('key, data');
+          .select('key, data')
+          .not('key', 'like', 'client_review_img:%')
+          .not('key', 'like', 'client_review:%');
 
         if (!error && data && data.length > 0) {
           const tasksRow = data.find((r) => r.key === 'tasks');
@@ -765,6 +777,12 @@ export function App() {
           const goals2027Row = data.find((r) => r.key === 'goals_2027');
           const goals2027TrackerRow = data.find((r) => r.key === 'goals_2027_tracker');
           const monthlyReportsRow = data.find((r) => r.key === 'monthly_reports');
+          const clientReviewsRow = data.find((r) => r.key === CLIENT_REVIEWS_INDEX_KEY);
+
+          if (clientReviewsRow && Array.isArray(clientReviewsRow.data)) {
+            setClientReviewsIndex(clientReviewsRow.data);
+            saveLocalReviewsIndex(clientReviewsRow.data);
+          }
 
           if (tasksRow && Array.isArray(tasksRow.data)) {
             const sanitized = sanitizeTasks(tasksRow.data);
@@ -925,6 +943,10 @@ export function App() {
           if (payload.new && payload.new.key === 'monthly_reports' && Array.isArray(payload.new.data)) {
             saveAllMonthlyReportsLocal(payload.new.data);
             setMonthlyReportsState(payload.new.data);
+          }
+          if (payload.new && payload.new.key === CLIENT_REVIEWS_INDEX_KEY && Array.isArray(payload.new.data)) {
+            setClientReviewsIndex(payload.new.data);
+            saveLocalReviewsIndex(payload.new.data);
           }
           if (payload.new && payload.new.key === 'auth' && payload.new.data?.hash) {
             setAuthCredentials(payload.new.data);
@@ -2298,6 +2320,36 @@ export function App() {
     })
   );
 
+  const clientReviewsByTaskId = React.useMemo(() => {
+    const map: Record<string, ClientReviewIndexItem> = {};
+    for (const item of clientReviewsIndex) {
+      map[item.taskId] = item;
+    }
+    return map;
+  }, [clientReviewsIndex]);
+
+  const handleImportReviewCommentsToSubtasks = (taskId: string, comments: string[]) => {
+    if (!comments.length) return;
+    setTasks((prev) => {
+      const next = prev.map((t) => {
+        if (t.id !== taskId) return t;
+        const existingTitles = new Set(t.subtasks.map((s) => s.title.trim().toLowerCase()));
+        const additions = comments
+          .map((c) => c.trim())
+          .filter((c) => c && !existingTitles.has(c.toLowerCase()))
+          .map((c, idx) => ({
+            id: `rev-st-${Date.now()}-${idx}`,
+            title: c,
+            completed: false,
+          }));
+        if (!additions.length) return t;
+        return { ...t, subtasks: [...t.subtasks, ...additions] };
+      });
+      syncTasksToCloud(next);
+      return next;
+    });
+  };
+
   // Client public portfolio check: when visiting /portfolio or ?portfolio, only show public portfolio view
   const isPublicPortfolio =
     typeof window !== 'undefined' &&
@@ -2755,6 +2807,8 @@ export function App() {
                       onDelete={handleDeleteTask}
                       onOpenNew={() => handleOpenNew('in_progress', 'work')}
                       onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
+                      clientReviewsByTaskId={clientReviewsByTaskId}
+                      onOpenClientReview={(t) => setReviewModalTask(t)}
                     />
                   </div>
                   {/* Mobile: Always Cards */}
@@ -2770,6 +2824,8 @@ export function App() {
                         onEdit={handleOpenEdit}
                         onDelete={handleDeleteTask}
                         onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
+                        clientReview={clientReviewsByTaskId[task.id]}
+                        onOpenClientReview={(t) => setReviewModalTask(t)}
                       />
                     ))}
                   </div>
@@ -2840,8 +2896,20 @@ export function App() {
           onSave={handleSaveTask}
           initialTask={editingTask}
           defaultCategory={defaultCategoryForNewTask}
+          clientReview={editingTask ? clientReviewsByTaskId[editingTask.id] : undefined}
+          onOpenClientReview={(t) => setReviewModalTask(t)}
         />
       </ErrorBoundary>
+
+      <ClientReviewModal
+        isOpen={Boolean(reviewModalTask)}
+        task={reviewModalTask ? tasks.find((t) => t.id === reviewModalTask.id) || reviewModalTask : null}
+        existingToken={reviewModalTask ? clientReviewsByTaskId[reviewModalTask.id]?.token || null : null}
+        onClose={() => setReviewModalTask(null)}
+        onIndexUpdated={(nextIndex) => setClientReviewsIndex(nextIndex)}
+        onImportCommentsToSubtasks={handleImportReviewCommentsToSubtasks}
+        onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
+      />
 
       <AiTaskModal
         isOpen={isAiModalOpen}

@@ -205,3 +205,68 @@ export interface Goals2027Tracker {
   ikeLastUpdatedAt?: string; // ISO timestamp ostatniej aktualizacji kursu
   ikeMonthPrices?: Record<string, number>; // zapamiętany kurs zakupu dla odhaczonego miesiąca
 }
+
+export type ClientReviewStatus = 'draft' | 'waiting_client' | 'changes_requested' | 'approved';
+
+export type ClientReviewShotStatus = 'pending' | 'approved' | 'changes_requested';
+
+export interface ClientReviewComment {
+  id: string;
+  author: 'client' | 'studio';
+  authorName?: string;
+  text: string;
+  createdAt: string;
+  resolved?: boolean;
+  /** Optional click-to-pin coordinates on the render (0..100%) */
+  pinX?: number;
+  pinY?: number;
+}
+
+export interface ClientReviewShot {
+  id: string;
+  title: string;
+  round: number;
+  /** External image URL (optional if stored in Supabase via imageKey) */
+  imageUrl?: string;
+  /** Supabase taskhub_state key (`client_review_img:<shotId>`) for uploaded renders */
+  imageKey?: string;
+  /** Lightweight compressed thumbnail data URL for instant gallery rendering */
+  thumbDataUrl?: string;
+  width?: number;
+  height?: number;
+  status: ClientReviewShotStatus;
+  comments: ClientReviewComment[];
+  createdAt: string;
+}
+
+export interface ClientReview {
+  token: string;
+  taskId: string;
+  projectTitle: string;
+  clientName?: string;
+  studioIntro?: string;
+  currentRound: number;
+  status: ClientReviewStatus;
+  shots: ClientReviewShot[];
+  generalNote?: string;
+  approvedAt?: string;
+  approvedBy?: string;
+  notifyEmail?: string;
+  createdAt: string;
+  updatedAt: string;
+  lastClientActivityAt?: string;
+}
+
+export interface ClientReviewIndexItem {
+  token: string;
+  taskId: string;
+  projectTitle: string;
+  clientName?: string;
+  currentRound: number;
+  status: ClientReviewStatus;
+  shotsCount: number;
+  approvedShotsCount: number;
+  openCommentsCount: number;
+  updatedAt: string;
+  lastClientActivityAt?: string;
+}

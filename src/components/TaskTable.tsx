@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { Task, Priority, Status } from '../types';
+import type { Task, Priority, Status, ClientReviewIndexItem } from '../types';
 import { CATEGORIES } from '../data/initialData';
 import { getInitialPreviewsInfo } from '../utils/initialPreviews';
 import { sendTaskReminderEmail, formatScheduledReminder } from '../lib/email';
@@ -15,6 +15,7 @@ import {
   Clock,
   MessageSquare,
   RotateCcw,
+  Eye,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { getTaskRolloverInfo } from '../utils/taskRollover';
@@ -29,6 +30,8 @@ interface TaskTableProps {
   onDelete: (id: string) => void;
   onOpenNew?: () => void;
   onToggleWaitingForFeedback?: (id: string) => void;
+  clientReviewsByTaskId?: Record<string, ClientReviewIndexItem>;
+  onOpenClientReview?: (task: Task) => void;
 }
 
 const PRIORITY_BADGES: Record<Priority, { label: string; className: string }> = {
@@ -127,6 +130,8 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   onDelete,
   onOpenNew,
   onToggleWaitingForFeedback,
+  clientReviewsByTaskId,
+  onOpenClientReview,
 }) => {
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [sendingEmailId, setSendingEmailId] = useState<string | null>(null);
@@ -366,6 +371,35 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                                 • {completedSubtasks}/{task.subtasks.length} podzadań
                               </span>
                             )}
+                            {!isPersonal && clientReviewsByTaskId?.[task.id] && onOpenClientReview && (() => {
+                              const rev = clientReviewsByTaskId[task.id];
+                              const cls =
+                                rev.status === 'approved'
+                                  ? 'bg-[#7ec29a]/15 text-[#9ee2b9] border-[#7ec29a]/40 hover:bg-[#7ec29a]/25'
+                                  : rev.status === 'changes_requested'
+                                  ? 'bg-[#e07a68]/20 text-[#f5b4a8] border-[#e07a68]/45 hover:bg-[#e07a68]/30'
+                                  : 'bg-[#d99b5a]/15 text-[#f1c38e] border-[#d99b5a]/35 hover:bg-[#d99b5a]/25';
+                              const label =
+                                rev.status === 'approved'
+                                  ? 'Klient ✓'
+                                  : rev.status === 'changes_requested'
+                                  ? `Poprawki (${rev.openCommentsCount})`
+                                  : `Podgląd R${rev.currentRound}`;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenClientReview(task);
+                                  }}
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-mono font-semibold border transition-colors ${cls}`}
+                                  title="Otwórz Podgląd Klienta (Client Review)"
+                                >
+                                  <Eye className="w-2.5 h-2.5" />
+                                  {label}
+                                </button>
+                              );
+                            })()}
                           </div>
                         </div>
                       </div>
@@ -512,6 +546,32 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                     {/* AKCJE */}
                     <td className="py-3.5 pl-4 pr-6 text-right whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
+                        {/* Podgląd dla klienta (Client Review) */}
+                        {!isPersonal && onOpenClientReview && (() => {
+                          const rev = clientReviewsByTaskId?.[task.id];
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => onOpenClientReview(task)}
+                              title={
+                                rev
+                                  ? `Podgląd klienta (Runda ${rev.currentRound}) — kliknij, aby zarządzać ujęciami i uwagami`
+                                  : 'Utwórz prywatną stronę podglądu dla klienta (Client Review)'
+                              }
+                              className={`p-1.5 rounded-lg transition-all active:scale-90 ${
+                                rev?.status === 'approved'
+                                  ? 'bg-[#7ec29a]/15 text-[#7ec29a] hover:bg-[#7ec29a]/25'
+                                  : rev?.status === 'changes_requested'
+                                  ? 'bg-[#e07a68]/20 text-[#f19b8c] hover:bg-[#e07a68]/30'
+                                  : rev
+                                  ? 'bg-[#d99b5a]/15 text-[#d99b5a] hover:bg-[#d99b5a]/25'
+                                  : 'text-[#9e8f82] hover:text-[#d99b5a] hover:bg-[#251b14]'
+                              }`}
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
+                          );
+                        })()}
                         {/* Ikona koperty / zaplanowanego powiadomienia */}
                         {(() => {
                           const isScheduled = Boolean(

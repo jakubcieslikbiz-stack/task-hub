@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import type { Task, Priority, Status, Subtask } from '../types';
+import type { Task, Priority, Status, Subtask, ClientReviewIndexItem } from '../types';
 import { CATEGORIES } from '../data/initialData';
 import {
   getStoredRecipientEmail,
@@ -10,7 +10,7 @@ import {
 } from '../lib/email';
 import { MiniCalendarPicker } from './MiniCalendarPicker';
 import { getInitialPreviewsInfo } from '../utils/initialPreviews';
-import { X, Plus, Trash, DollarSign, Mail, MessageSquare } from 'lucide-react';
+import { X, Plus, Trash, DollarSign, Mail, MessageSquare, Eye } from 'lucide-react';
 
 interface TaskModalProps {
   isOpen: boolean;
@@ -18,6 +18,8 @@ interface TaskModalProps {
   onSave: (task: Omit<Task, 'id' | 'createdAt'> & { id?: string }) => void;
   initialTask?: Task | null;
   defaultCategory?: string;
+  clientReview?: ClientReviewIndexItem;
+  onOpenClientReview?: (task: Task) => void;
 }
 
 export const TaskModal: React.FC<TaskModalProps> = ({
@@ -26,6 +28,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   onSave,
   initialTask,
   defaultCategory,
+  clientReview,
+  onOpenClientReview,
 }) => {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -219,6 +223,36 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
+          {/* Quick jump to Client Review for existing studio orders */}
+          {initialTask && initialTask.category !== 'personal' && onOpenClientReview && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenClientReview(initialTask);
+              }}
+              className={`w-full flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl border text-xs transition-all active:scale-[0.99] ${
+                clientReview?.status === 'approved'
+                  ? 'bg-[#7ec29a]/12 border-[#7ec29a]/40 text-[#9ee2b9] hover:bg-[#7ec29a]/20'
+                  : clientReview?.status === 'changes_requested'
+                  ? 'bg-[#e07a68]/15 border-[#e07a68]/40 text-[#f5b4a8] hover:bg-[#e07a68]/22'
+                  : 'bg-[#1a1410] border-[#36291f] text-[#f1c38e] hover:border-[#d99b5a]/50'
+              }`}
+            >
+              <span className="flex items-center gap-2 font-medium">
+                <Eye className="w-4 h-4 shrink-0" />
+                {clientReview
+                  ? clientReview.status === 'approved'
+                    ? `Podgląd klienta: Zaakceptowany ✓ (Runda ${clientReview.currentRound})`
+                    : clientReview.status === 'changes_requested'
+                    ? `Podgląd klienta: ${clientReview.openCommentsCount} uwag do poprawy (Runda ${clientReview.currentRound})`
+                    : `Podgląd klienta aktywny (Runda ${clientReview.currentRound}, ${clientReview.shotsCount} ujęć)`
+                  : 'Utwórz prywatny podgląd projektu dla klienta (Client Review)'}
+              </span>
+              <span className="text-[10px] font-mono uppercase opacity-80 shrink-0">Otwórz →</span>
+            </button>
+          )}
+
           {/* Title */}
           <div>
             <label className="block text-xs font-mono uppercase text-[#9e8f82] mb-1.5">

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import type { Task, Priority, Status } from '../types';
+import type { Task, Priority, Status, ClientReviewIndexItem } from '../types';
 import { CATEGORIES } from '../data/initialData';
 import { getInitialPreviewsInfo } from '../utils/initialPreviews';
 import { sendTaskReminderEmail, formatScheduledReminder } from '../lib/email';
@@ -19,6 +19,7 @@ import {
   Clock,
   MessageSquare,
   RotateCcw,
+  Eye,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { getTaskRolloverInfo } from '../utils/taskRollover';
@@ -32,6 +33,8 @@ interface TaskCardProps {
   onEdit: (task: Task) => void;
   onDelete: (id: string) => void;
   onToggleWaitingForFeedback?: (id: string) => void;
+  clientReview?: ClientReviewIndexItem;
+  onOpenClientReview?: (task: Task) => void;
 }
 
 const PRIORITY_CONFIG: Record<Priority, { label: string; color: string; badge: string }> = {
@@ -50,6 +53,8 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   onEdit,
   onDelete,
   onToggleWaitingForFeedback,
+  clientReview,
+  onOpenClientReview,
 }) => {
   const [showSubtasks, setShowSubtasks] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
@@ -233,6 +238,23 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                   <span>Edytuj zlecenie</span>
                 </button>
 
+                {task.category !== 'personal' && onOpenClientReview && (
+                  <button
+                    onClick={() => {
+                      setShowMenu(false);
+                      onOpenClientReview(task);
+                    }}
+                    className="flex items-center gap-2.5 w-full px-3.5 py-2 hover:bg-[#251b14] text-left transition-colors text-[#9ee2b9]"
+                  >
+                    <Eye className="w-4 h-4 text-[#7ec29a]" />
+                    <span>
+                      {clientReview
+                        ? `Podgląd klienta (R${clientReview.currentRound})`
+                        : 'Podgląd dla klienta'}
+                    </span>
+                  </button>
+                )}
+
                 <button
                   onClick={() => {
                     setShowMenu(false);
@@ -412,6 +434,42 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               }`}
             >
               <MessageSquare className={`w-3.5 h-3.5 ${task.isWaitingForFeedback ? 'text-[#c084fc]' : ''}`} />
+            </button>
+          )}
+
+          {task.category !== 'personal' && onOpenClientReview && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenClientReview(task);
+              }}
+              aria-label="Podgląd dla klienta"
+              title={
+                clientReview
+                  ? `Podgląd klienta (Runda ${clientReview.currentRound})`
+                  : 'Utwórz prywatny podgląd dla klienta'
+              }
+              className={`h-8 px-2.5 rounded-xl border flex items-center justify-center gap-1 text-[11px] font-mono transition-all active:scale-95 ${
+                clientReview?.status === 'approved'
+                  ? 'bg-[#7ec29a]/20 text-[#9ee2b9] border-[#7ec29a]/50'
+                  : clientReview?.status === 'changes_requested'
+                  ? 'bg-[#e07a68]/20 text-[#f5b4a8] border-[#e07a68]/50'
+                  : clientReview
+                  ? 'bg-[#d99b5a]/20 text-[#f1c38e] border-[#d99b5a]/50'
+                  : 'bg-[#18120e] text-[#9e8f82] border-[#2e231c] hover:border-[#d99b5a]/40 hover:text-[#f1c38e]'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5 shrink-0" />
+              {clientReview && (
+                <span>
+                  {clientReview.status === 'approved'
+                    ? '✓'
+                    : clientReview.status === 'changes_requested'
+                    ? clientReview.openCommentsCount
+                    : `R${clientReview.currentRound}`}
+                </span>
+              )}
             </button>
           )}
         </div>

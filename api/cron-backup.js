@@ -48,10 +48,14 @@ export default async function handler(req, res) {
     const curMonth = now.getMonth() + 1;
     const currentYm = `${curYear}-${String(curMonth).padStart(2, '0')}`;
 
-    // Try fetching live state from Supabase
+    // Try fetching live state from Supabase (skip heavy client review image rows)
     if (supabaseUrl && supabaseAnonKey) {
       supabaseClient = createClient(supabaseUrl, supabaseAnonKey);
-      const { data, error } = await supabaseClient.from('taskhub_state').select('*');
+      const { data, error } = await supabaseClient
+        .from('taskhub_state')
+        .select('*')
+        .not('key', 'like', 'client_review_img:%')
+        .not('key', 'like', 'client_review:%');
 
       if (!error && Array.isArray(data)) {
         for (const item of data) {
