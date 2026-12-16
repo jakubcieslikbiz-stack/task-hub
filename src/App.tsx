@@ -796,10 +796,8 @@ export function App() {
           const emailSettingsRow = data.find((r) => r.key === 'email_settings');
 
           if (emailSettingsRow?.data?.resendApiKey) {
-            if (!localStorage.getItem('resend_api_key')) {
-              localStorage.setItem('resend_api_key', String(emailSettingsRow.data.resendApiKey));
-            }
-            if (emailSettingsRow.data.recipientEmail && !localStorage.getItem('resend_recipient_email')) {
+            localStorage.setItem('resend_api_key', String(emailSettingsRow.data.resendApiKey));
+            if (emailSettingsRow.data.recipientEmail) {
               localStorage.setItem('resend_recipient_email', String(emailSettingsRow.data.recipientEmail));
             }
           } else if (localStorage.getItem('resend_api_key')) {

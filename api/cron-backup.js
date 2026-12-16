@@ -41,6 +41,7 @@ export default async function handler(req, res) {
     let monthlyBills = {};
     let portfolio = [];
     let lastBackupMonth = null;
+    let cloudEmailSettings = null;
     let supabaseClient = null;
 
     const now = new Date();
@@ -66,6 +67,7 @@ export default async function handler(req, res) {
           if (item.key === 'monthly_bills' && item.data) monthlyBills = item.data;
           if (item.key === 'portfolio' && Array.isArray(item.data)) portfolio = item.data;
           if (item.key === 'last_backup_email_month') lastBackupMonth = item.data;
+          if (item.key === 'email_settings' && item.data) cloudEmailSettings = item.data;
         }
       }
     }
@@ -102,11 +104,13 @@ export default async function handler(req, res) {
     const resendApiKey =
       process.env.RESEND_API_KEY ||
       process.env.VITE_RESEND_API_KEY ||
+      cloudEmailSettings?.resendApiKey ||
       DEFAULT_RESEND_KEY;
 
     const recipient =
       process.env.BACKUP_RECIPIENT_EMAIL ||
       process.env.RESEND_RECIPIENT_EMAIL ||
+      cloudEmailSettings?.recipientEmail ||
       DEFAULT_RECIPIENT_EMAIL;
 
     const formattedDate = now.toLocaleDateString('pl-PL', {
