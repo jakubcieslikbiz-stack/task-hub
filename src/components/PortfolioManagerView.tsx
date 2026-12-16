@@ -1,5 +1,9 @@
-import React, { useState } from 'react';
-import type { PortfolioProject } from '../types';
+import React, { useState, useMemo } from 'react';
+import type { PortfolioProject, Task, ClientReviewIndexItem } from '../types';
+import {
+  getClientReviewLocalUrl,
+  getClientReviewPublicUrl,
+} from '../lib/clientReview';
 import {
   Copy,
   Check,
@@ -12,6 +16,13 @@ import {
   X,
   Settings,
   ExternalLink,
+  Sparkles,
+  CheckCircle2,
+  MessageSquare,
+  Clock,
+  Search,
+  Layers,
+  Loader2,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -19,16 +30,100 @@ interface PortfolioManagerViewProps {
   projects: PortfolioProject[];
   onSaveProjects: (projects: PortfolioProject[]) => void;
   onOpenClientPreview: () => void;
+  tasks?: Task[];
+  clientReviews?: ClientReviewIndexItem[];
+  onOpenClientReview?: (review: ClientReviewIndexItem) => void;
+  onCreateReviewForTask?: (task: Task) => Promise<void> | void;
+  onCreateStandaloneReview?: (projectTitle: string, clientName?: string) => Promise<void> | void;
 }
 
 export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
   projects,
   onSaveProjects,
   onOpenClientPreview,
+  tasks = [],
+  clientReviews = [],
+  onOpenClientReview,
+  onCreateReviewForTask,
+  onCreateStandaloneReview,
 }) => {
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedReviewToken, setCopiedReviewToken] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<PortfolioProject | null>(null);
+
+  // New Client Review Picker Modal
+  const [isNewReviewModalOpen, setIsNewReviewModalOpen] = useState(false);
+  const [newReviewMode, setNewReviewMode] = useState<'order' | 'custom'>('order');
+  const [orderSearch, setOrderSearch] = useState('');
+  const [selectedOrderId, setSelectedOrderId] = useState<string>('');
+  const [customReviewTitle, setCustomReviewTitle] = useState('');
+  const [customReviewClient, setCustomReviewClient] = useState('');
+  const [isCreatingReview, setIsCreatingReview] = useState(false);
+
+  const reviewByTaskId = useMemo(() => {
+    const map: Record<string, ClientReviewIndexItem> = {};
+    for (const r of clientReviews) map[r.taskId] = r;
+    return map;
+  }, [clientReviews]);
+
+  const studioOrders = useMemo(() => {
+    const q = orderSearch.trim().toLowerCase();
+    return tasks
+      .filter((t) => t.category !== 'personal')
+      .filter((t) => !q || t.title.toLowerCase().includes(q) || (t.notes || '').toLowerCase().includes(q))
+      .sort((a, b) => {
+        const score = (s: Task['status']) => (s === 'in_progress' ? 0 : s === 'todo' ? 1 : 2);
+        return score(a.status) - score(b.status);
+      });
+  }, [tasks, orderSearch]);
+
+  const handleCopyReviewLink = (token: string) => {
+    navigator.clipboard.writeText(getClientReviewPublicUrl(token));
+    setCopiedReviewToken(token);
+    confetti({
+      particleCount: 40,
+      spread: 55,
+      origin: { y: 0.75 },
+      colors: ['#d99b5a', '#7ec29a', '#f5ede4'],
+    });
+    setTimeout(() => setCopiedReviewToken((curr) => (curr === token ? null : curr)), 2500);
+  };
+
+  const handleOpenNewReviewModal = () => {
+    setNewReviewMode(studioOrders.length > 0 ? 'order' : 'custom');
+    setOrderSearch('');
+    setSelectedOrderId('');
+    setCustomReviewTitle('');
+    setCustomReviewClient('');
+    setIsNewReviewModalOpen(true);
+  };
+
+  const handleConfirmCreateReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsCreatingReview(true);
+    try {
+      if (newReviewMode === 'order') {
+        const chosen = tasks.find((t) => t.id === selectedOrderId);
+        if (!chosen) return;
+        const existing = reviewByTaskId[chosen.id];
+        setIsNewReviewModalOpen(false);
+        if (existing && onOpenClientReview) {
+          onOpenClientReview(existing);
+        } else if (onCreateReviewForTask) {
+          await onCreateReviewForTask(chosen);
+        }
+      } else {
+        if (!customReviewTitle.trim()) return;
+        setIsNewReviewModalOpen(false);
+        if (onCreateStandaloneReview) {
+          await onCreateStandaloneReview(customReviewTitle.trim(), customReviewClient.trim() || undefined);
+        }
+      }
+    } finally {
+      setIsCreatingReview(false);
+    }
+  };
 
   // Form fields
   const [title, setTitle] = useState('');
@@ -289,6 +384,155 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
         )}
       </div>
 
+      {/* Client Review Pages Section (Strony korekt dla klientów) */}
+      <section className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h3 className="text-lg font-light text-[#f5ede4] flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-[#7ec29a]" />
+              <span>Strony korekt dla klientów ({clientReviews.length})</span>
+            </h3>
+            <p className="text-xs text-[#9e8f82]">
+              Prywatne strony z wizualizacjami, zaznaczaniem uwag (box / rysowanie / skreślenia) i akceptacją dla konkretnych zleceń.
+            </p>
+          </div>
+
+          <button
+            onClick={handleOpenNewReviewModal}
+            className="px-5 py-2.5 rounded-full bg-[#f5ede4] hover:bg-white text-[#120e0a] text-xs font-semibold shadow-md flex items-center gap-1.5 transition-all active:scale-95 self-start sm:self-auto"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Nowa strona korekt</span>
+          </button>
+        </div>
+
+        {clientReviews.length === 0 ? (
+          <div className="rounded-3xl border border-dashed border-[#2e231c] bg-[#140f0c]/60 p-8 text-center space-y-3">
+            <p className="text-sm font-light text-[#f5ede4]">
+              Nie masz jeszcze żadnej strony korekt dla klienta
+            </p>
+            <p className="text-xs text-[#8a7c70] max-w-md mx-auto">
+              Kliknij „Nowa strona korekt”, wybierz zlecenie z listy i wrzuć wizualizacje — od razu dostaniesz prywatny link do wysłania klientowi.
+            </p>
+            <button
+              onClick={handleOpenNewReviewModal}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#1f1712] hover:bg-[#2a2019] border border-[#3d2f24] text-xs font-medium text-[#f1c38e] transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Dodaj pierwszą stronę korekt</span>
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {clientReviews.map((rev) => {
+              const progressPct =
+                rev.shotsCount > 0 ? Math.round((rev.approvedShotsCount / rev.shotsCount) * 100) : 0;
+              const isCopied = copiedReviewToken === rev.token;
+
+              return (
+                <div
+                  key={rev.token}
+                  className={`rounded-3xl glass-panel border p-4 shadow-xl flex flex-col justify-between gap-4 transition-all hover:border-[#44352a] ${
+                    rev.status === 'changes_requested'
+                      ? 'border-[#e07a68]/45'
+                      : rev.status === 'approved'
+                      ? 'border-[#7ec29a]/45'
+                      : 'border-[#2b211a]'
+                  }`}
+                >
+                  <div className="space-y-3">
+                    {/* Top pills */}
+                    <div className="flex items-center justify-between gap-2">
+                      {rev.status === 'approved' ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-[#7ec29a]/15 border border-[#7ec29a]/40 text-[#9ee2b9]">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Zaakceptowany
+                        </span>
+                      ) : rev.status === 'changes_requested' ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-[#e07a68]/20 border border-[#e07a68]/45 text-[#f5b4a8]">
+                          <MessageSquare className="w-3 h-3" />
+                          Poprawki ({rev.openCommentsCount})
+                        </span>
+                      ) : rev.status === 'draft' ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono bg-[#221a14] border border-[#342820] text-[#9e8f82]">
+                          Szkic
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono bg-[#d99b5a]/15 border border-[#d99b5a]/35 text-[#f1c38e]">
+                          <Clock className="w-3 h-3" />
+                          Oczekuje
+                        </span>
+                      )}
+
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#18120e] border border-[#2c221b] text-[#a6988b]">
+                        <Layers className="w-2.5 h-2.5 text-[#d99b5a]" />
+                        Runda {rev.currentRound}
+                      </span>
+                    </div>
+
+                    {/* Title & client */}
+                    <div>
+                      <h4 className="text-sm font-medium text-[#f5ede4] leading-snug line-clamp-2">
+                        {rev.projectTitle}
+                      </h4>
+                      {rev.clientName && (
+                        <p className="text-[11px] text-[#9e8f82] mt-0.5 truncate">{rev.clientName}</p>
+                      )}
+                    </div>
+
+                    {/* Shots acceptance progress */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-mono text-[#9e8f82]">
+                        <span>Ujęcia zaakceptowane</span>
+                        <span className="text-[#f5ede4]">
+                          {rev.approvedShotsCount} / {rev.shotsCount}
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-[#1e1713] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-[#d99b5a] to-[#7ec29a] transition-all"
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card Actions */}
+                  <div className="pt-3 border-t border-[#251c16] flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenClientReview && onOpenClientReview(rev)}
+                      className="flex-1 px-3 py-1.5 rounded-xl bg-[#241b14] hover:bg-[#31241b] border border-[#3a2c22] text-xs font-medium text-[#f5ede4] transition-colors"
+                    >
+                      Otwórz / Ujęcia
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyReviewLink(rev.token)}
+                      className="px-2.5 py-1.5 rounded-xl bg-[#16110d] hover:bg-[#221913] border border-[#2e231c] text-xs text-[#f1c38e] flex items-center gap-1 transition-colors"
+                      title="Kopiuj link dla klienta"
+                    >
+                      {isCopied ? <Check className="w-3.5 h-3.5 text-[#7ec29a]" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                    <a
+                      href={getClientReviewLocalUrl(rev.token)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1.5 rounded-xl bg-[#16110d] hover:bg-[#221913] border border-[#2e231c] text-xs text-[#a6988b] hover:text-[#f5ede4] flex items-center transition-colors"
+                      title="Otwórz podgląd jako klient"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <div className="border-t border-[#261d17]" />
+
       {/* Projects Management Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -513,6 +757,171 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
                   className="px-5 py-2 rounded-xl bg-[#f5ede4] hover:bg-white text-[#120e0a] text-xs font-medium shadow-md transition-all active:scale-95"
                 >
                   {editingProject ? 'Zapisz zmiany' : 'Dodaj do portfolio'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Nowa strona korekt (wybór zlecenia lub własny projekt) */}
+      {isNewReviewModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="w-full max-w-lg rounded-3xl glass-panel border border-[#3d2f24] shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
+            <div className="px-5 py-4 border-b border-[#2e231c] flex items-center justify-between">
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#7ec29a]">
+                  Client Review
+                </div>
+                <h4 className="text-base font-medium text-[#f5ede4]">Nowa strona korekt dla klienta</h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsNewReviewModalOpen(false)}
+                className="p-1.5 rounded-full text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmCreateReview} className="p-5 space-y-4 overflow-y-auto flex-1 sidebar-scroll">
+              {/* Mode switcher */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#120d0a] border border-[#2a211b]">
+                <button
+                  type="button"
+                  onClick={() => setNewReviewMode('order')}
+                  className={`py-2 rounded-xl text-xs font-medium transition-all ${
+                    newReviewMode === 'order'
+                      ? 'bg-[#2a1f18] text-[#f5ede4] border border-[#3d2f24]'
+                      : 'text-[#8a7c70] hover:text-[#f5ede4]'
+                  }`}
+                >
+                  Wybierz ze zleceń ({studioOrders.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewReviewMode('custom')}
+                  className={`py-2 rounded-xl text-xs font-medium transition-all ${
+                    newReviewMode === 'custom'
+                      ? 'bg-[#2a1f18] text-[#f5ede4] border border-[#3d2f24]'
+                      : 'text-[#8a7c70] hover:text-[#f5ede4]'
+                  }`}
+                >
+                  Własny projekt
+                </button>
+              </div>
+
+              {newReviewMode === 'order' ? (
+                <div className="space-y-3">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[#7a6b5e] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={orderSearch}
+                      onChange={(e) => setOrderSearch(e.target.value)}
+                      placeholder="Szukaj zlecenia..."
+                      className="w-full pl-9 pr-3.5 py-2 rounded-xl bg-[#140f0c] border border-[#2e231c] text-xs text-[#f5ede4] placeholder-[#6e6156] focus:outline-none focus:border-[#d99b5a]/60"
+                    />
+                  </div>
+
+                  {studioOrders.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-[#8a7c70]">
+                      Brak pasujących zleceń. Możesz przełączyć się na zakładkę „Własny projekt”.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 max-h-[280px] overflow-y-auto sidebar-scroll pr-1">
+                      {studioOrders.map((order) => {
+                        const existing = reviewByTaskId[order.id];
+                        const isSelected = selectedOrderId === order.id;
+                        const statusLabel =
+                          order.status === 'in_progress'
+                            ? 'W toku'
+                            : order.status === 'todo'
+                            ? 'Do decyzji'
+                            : 'Gotowe';
+                        return (
+                          <button
+                            key={order.id}
+                            type="button"
+                            onClick={() => setSelectedOrderId(order.id)}
+                            className={`w-full text-left px-3.5 py-2.5 rounded-2xl border transition-all flex items-center justify-between gap-3 ${
+                              isSelected
+                                ? 'bg-[#251b14] border-[#d99b5a] text-[#f5ede4]'
+                                : 'bg-[#140f0c] border-[#29201a] text-[#d8cabd] hover:border-[#3d2f24]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium truncate">{order.title}</div>
+                              <div className="text-[10px] font-mono text-[#8a7c70] mt-0.5 flex items-center gap-2">
+                                <span>{statusLabel}</span>
+                                {order.dueDate && <span>• termin: {order.dueDate}</span>}
+                              </div>
+                            </div>
+                            {existing ? (
+                              <span className="px-2 py-0.5 rounded-full text-[9px] font-mono bg-[#7ec29a]/15 border border-[#7ec29a]/35 text-[#9ee2b9] shrink-0">
+                                Ma stronę (R{existing.currentRound})
+                              </span>
+                            ) : isSelected ? (
+                              <Check className="w-4 h-4 text-[#d99b5a] shrink-0" />
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#c4b5a5] mb-1">
+                      Nazwa projektu *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={customReviewTitle}
+                      onChange={(e) => setCustomReviewTitle(e.target.value)}
+                      placeholder="np. Osiedle Parkowe — Wizualizacje elewacji"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#140f0c] border border-[#2e231c] text-xs text-[#f5ede4] focus:outline-none focus:border-[#d99b5a]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#c4b5a5] mb-1">
+                      Klient / Firma (opcjonalnie)
+                    </label>
+                    <input
+                      type="text"
+                      value={customReviewClient}
+                      onChange={(e) => setCustomReviewClient(e.target.value)}
+                      placeholder="np. Deweloper XYZ Sp. z o.o."
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#140f0c] border border-[#2e231c] text-xs text-[#f5ede4] focus:outline-none focus:border-[#d99b5a]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-3 border-t border-[#2e231c] flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsNewReviewModalOpen(false)}
+                  className="px-4 py-2 rounded-xl text-[#9e8f82] hover:text-[#f5ede4] text-xs font-medium"
+                >
+                  Anuluj
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    isCreatingReview ||
+                    (newReviewMode === 'order' ? !selectedOrderId : !customReviewTitle.trim())
+                  }
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-[#f5ede4] hover:bg-white text-[#120e0a] text-xs font-semibold shadow-md transition-all active:scale-95 disabled:opacity-40"
+                >
+                  {isCreatingReview && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>
+                    {newReviewMode === 'order' && selectedOrderId && reviewByTaskId[selectedOrderId]
+                      ? 'Otwórz istniejącą stronę →'
+                      : 'Utwórz i dodaj wizki →'}
+                  </span>
                 </button>
               </div>
             </form>

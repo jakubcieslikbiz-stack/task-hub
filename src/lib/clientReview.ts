@@ -282,6 +282,35 @@ export async function createClientReviewForTask(task: Task): Promise<{
   return { review: saved, index };
 }
 
+export async function createStandaloneClientReview(params: {
+  projectTitle: string;
+  clientName?: string;
+}): Promise<{
+  review: ClientReview;
+  index: ClientReviewIndexItem[];
+}> {
+  const token = generateReviewToken();
+  const nowIso = new Date().toISOString();
+
+  const review: ClientReview = {
+    token,
+    taskId: `standalone-${token}`,
+    projectTitle: params.projectTitle.trim(),
+    clientName: params.clientName?.trim() || undefined,
+    studioIntro:
+      'Poniżej prezentuję aktualną rundę wizualizacji do wglądu. Możesz zaznaczyć prostokąt na wybranym elemencie (jak na Dysku Google), rysować lub skreślać bezpośrednio na wizualizacji, wpisać uwagi obok ujęcia albo kliknąć „Akceptuję”.',
+    currentRound: 1,
+    status: 'draft',
+    shots: [],
+    notifyEmail: getStoredRecipientEmail() || DEFAULT_RECIPIENT_EMAIL,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  const { review: saved, index } = await saveClientReview(review);
+  return { review: saved, index };
+}
+
 export async function deleteClientReview(review: ClientReview): Promise<ClientReviewIndexItem[]> {
   // Delete individual shot image blobs in cloud
   if (supabase) {

@@ -23,6 +23,8 @@ import { TaskModal } from './components/TaskModal';
 import { ClientReviewModal } from './components/ClientReviewModal';
 import {
   CLIENT_REVIEWS_INDEX_KEY,
+  createClientReviewForTask,
+  createStandaloneClientReview,
   getLocalReviewsIndex,
   saveLocalReviewsIndex,
 } from './lib/clientReview';
@@ -337,7 +339,10 @@ export function App() {
   const [clientReviewsIndex, setClientReviewsIndex] = useState<ClientReviewIndexItem[]>(() =>
     getLocalReviewsIndex()
   );
-  const [reviewModalTask, setReviewModalTask] = useState<Task | null>(null);
+  const [reviewModalState, setReviewModalState] = useState<{
+    task: Task;
+    token?: string | null;
+  } | null>(null);
   const [isPhoneModalOpen, setIsPhoneModalOpen] = useState(false);
   const [defaultStatusForNewTask, setDefaultStatusForNewTask] = useState<Status>('in_progress');
   const [defaultCategoryForNewTask, setDefaultCategoryForNewTask] = useState<string>('work');
@@ -2660,6 +2665,43 @@ export function App() {
               onOpenClientPreview={() => {
                 window.open(`${window.location.origin}/portfolio`, '_blank');
               }}
+              tasks={tasks}
+              clientReviews={clientReviewsIndex}
+              onOpenClientReview={(rev) => {
+                const matchedTask =
+                  tasks.find((t) => t.id === rev.taskId) || {
+                    id: rev.taskId,
+                    title: rev.projectTitle,
+                    category: 'work',
+                    priority: 'medium',
+                    status: 'in_progress',
+                    subtasks: [],
+                    createdAt: rev.updatedAt,
+                  };
+                setReviewModalState({ task: matchedTask, token: rev.token });
+              }}
+              onCreateReviewForTask={async (chosenTask) => {
+                const { review: created, index } = await createClientReviewForTask(chosenTask);
+                setClientReviewsIndex(index);
+                setReviewModalState({ task: chosenTask, token: created.token });
+              }}
+              onCreateStandaloneReview={async (projectTitle, clientName) => {
+                const { review: created, index } = await createStandaloneClientReview({
+                  projectTitle,
+                  clientName,
+                });
+                setClientReviewsIndex(index);
+                const placeholderTask: Task = {
+                  id: created.taskId,
+                  title: created.projectTitle,
+                  category: 'work',
+                  priority: 'medium',
+                  status: 'in_progress',
+                  subtasks: [],
+                  createdAt: created.createdAt,
+                };
+                setReviewModalState({ task: placeholderTask, token: created.token });
+              }}
             />
           ) : currentView === 'offers' ? (
             <EmailOfferDrafterView apiKey={apiKey} onAddTask={handleAiAddTask} />
@@ -2808,7 +2850,9 @@ export function App() {
                       onOpenNew={() => handleOpenNew('in_progress', 'work')}
                       onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
                       clientReviewsByTaskId={clientReviewsByTaskId}
-                      onOpenClientReview={(t) => setReviewModalTask(t)}
+                      onOpenClientReview={(t) =>
+                        setReviewModalState({ task: t, token: clientReviewsByTaskId[t.id]?.token || null })
+                      }
                     />
                   </div>
                   {/* Mobile: Always Cards */}
@@ -2825,7 +2869,9 @@ export function App() {
                         onDelete={handleDeleteTask}
                         onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
                         clientReview={clientReviewsByTaskId[task.id]}
-                        onOpenClientReview={(t) => setReviewModalTask(t)}
+                        onOpenClientReview={(t) =>
+                          setReviewModalState({ task: t, token: clientReviewsByTaskId[t.id]?.token || null })
+                        }
                       />
                     ))}
                   </div>
@@ -2897,18 +2943,36 @@ export function App() {
           initialTask={editingTask}
           defaultCategory={defaultCategoryForNewTask}
           clientReview={editingTask ? clientReviewsByTaskId[editingTask.id] : undefined}
-          onOpenClientReview={(t) => setReviewModalTask(t)}
+          onOpenClientReview={(t) =>
+            setReviewModalState({ task: t, token: clientReviewsByTaskId[t.id]?.token || null })
+          }
         />
       </ErrorBoundary>
 
       <ClientReviewModal
-        isOpen={Boolean(reviewModalTask)}
-        task={reviewModalTask ? tasks.find((t) => t.id === reviewModalTask.id) || reviewModalTask : null}
-        existingToken={reviewModalTask ? clientReviewsByTaskId[reviewModalTask.id]?.token || null : null}
-        onClose={() => setReviewModalTask(null)}
+        isOpen={Boolean(reviewModalState)}
+        task={
+          reviewModalState
+            ? tasks.find((t) => t.id === reviewModalState.task.id) || reviewModalState.task
+            : null
+        }
+        existingToken={
+          reviewModalState
+            ? reviewModalState.token || clientReviewsByTaskId[reviewModalState.task.id]?.token || null
+            : null
+        }
+        onClose={() => setReviewModalState(null)}
         onIndexUpdated={(nextIndex) => setClientReviewsIndex(nextIndex)}
-        onImportCommentsToSubtasks={handleImportReviewCommentsToSubtasks}
-        onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
+        onImportCommentsToSubtasks={
+          reviewModalState && tasks.some((t) => t.id === reviewModalState.task.id)
+            ? handleImportReviewCommentsToSubtasks
+            : undefined
+        }
+        onToggleWaitingForFeedback={
+          reviewModalState && tasks.some((t) => t.id === reviewModalState.task.id)
+            ? handleToggleWaitingForFeedback
+            : undefined
+        }
       />
 
       <AiTaskModal
