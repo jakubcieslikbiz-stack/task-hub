@@ -8,7 +8,7 @@ import type {
 } from '../types';
 import {
   CLIENT_REVIEW_KEY_PREFIX,
-  buildClientShareMessage,
+  buildClientEmailTemplates,
   compressRenderForReview,
   createClientReviewForTask,
   deleteClientReview,
@@ -19,6 +19,7 @@ import {
   loadShotImage,
   mutateClientReviewInCloud,
   saveShotImage,
+  type ClientEmailTemplate,
 } from '../lib/clientReview';
 import { supabase } from '../lib/supabase';
 import { RenderAnnotationOverlay } from './RenderAnnotationStage';
@@ -33,7 +34,6 @@ import {
   Trash2,
   MapPin,
   CheckCircle2,
-  MessageSquare,
   Send,
   Loader2,
   Layers,
@@ -45,6 +45,7 @@ import {
   Clock,
   Maximize2,
   RefreshCw,
+  Mail,
 } from 'lucide-react';
 
 interface ClientReviewModalProps {
@@ -86,6 +87,11 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
 
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedMessage, setCopiedMessage] = useState(false);
+  const [copiedSubject, setCopiedSubject] = useState(false);
+  const [showEmailGenerator, setShowEmailGenerator] = useState(false);
+  const [emailTemplateId, setEmailTemplateId] = useState<ClientEmailTemplate['id']>('standard');
+  const [emailSubjectDraft, setEmailSubjectDraft] = useState('');
+  const [emailBodyDraft, setEmailBodyDraft] = useState('');
   const [importedNotice, setImportedNotice] = useState(false);
 
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
@@ -106,9 +112,11 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
 
     let mounted = true;
     setShowMetaSettings(false);
+    setShowEmailGenerator(false);
     setShowUrlInput(false);
     setCopiedLink(false);
     setCopiedMessage(false);
+    setCopiedSubject(false);
     setImportedNotice(false);
 
     if (!existingToken) {
@@ -183,6 +191,11 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
     if (!review) return [];
     return review.shots.filter((s) => (s.round || 1) === selectedRound);
   }, [review, selectedRound]);
+
+  const emailTemplates = useMemo(() => {
+    if (!review) return [];
+    return buildClientEmailTemplates(review);
+  }, [review]);
 
   if (!isOpen || !task) return null;
 
@@ -403,11 +416,47 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
     setTimeout(() => setCopiedLink(false), 2500);
   };
 
-  const handleCopyClientMessage = () => {
-    if (!review) return;
-    navigator.clipboard.writeText(buildClientShareMessage(review));
+  const applyEmailTemplate = (templateId: ClientEmailTemplate['id']) => {
+    setEmailTemplateId(templateId);
+    const tpl = emailTemplates.find((t) => t.id === templateId) || emailTemplates[0];
+    if (tpl) {
+      setEmailSubjectDraft(tpl.subject);
+      setEmailBodyDraft(tpl.body);
+    }
+  };
+
+  const handleToggleEmailGenerator = () => {
+    if (!showEmailGenerator && review) {
+      const preferredId: ClientEmailTemplate['id'] =
+        (review.currentRound || 1) > 1 ? 'next_round' : 'standard';
+      const templates = buildClientEmailTemplates(review);
+      const tpl = templates.find((t) => t.id === preferredId) || templates[0];
+      setEmailTemplateId(tpl.id);
+      setEmailSubjectDraft(tpl.subject);
+      setEmailBodyDraft(tpl.body);
+    }
+    setShowEmailGenerator((prev) => !prev);
+  };
+
+  const handleCopyEmailBody = () => {
+    if (!emailBodyDraft.trim()) return;
+    navigator.clipboard.writeText(emailBodyDraft);
     setCopiedMessage(true);
     setTimeout(() => setCopiedMessage(false), 2500);
+  };
+
+  const handleCopyEmailSubject = () => {
+    if (!emailSubjectDraft.trim()) return;
+    navigator.clipboard.writeText(emailSubjectDraft);
+    setCopiedSubject(true);
+    setTimeout(() => setCopiedSubject(false), 2000);
+  };
+
+  const handleOpenInGmail = () => {
+    const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&su=${encodeURIComponent(
+      emailSubjectDraft
+    )}&body=${encodeURIComponent(emailBodyDraft)}`;
+    window.open(gmailUrl, '_blank', 'noopener,noreferrer');
   };
 
   const openClientComments = review
@@ -563,15 +612,105 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
                       <span>{copiedLink ? 'Skopiowano!' : 'Kopiuj link'}</span>
                     </button>
                     <button
-                      onClick={handleCopyClientMessage}
-                      className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#221a14] hover:bg-[#2c221a] border border-[#3d2f24] text-xs font-medium text-[#f1c38e] transition-all active:scale-95"
-                      title="Kopiuje gotową wiadomość e-mail / WhatsApp z linkiem"
+                      type="button"
+                      onClick={handleToggleEmailGenerator}
+                      className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium transition-all active:scale-95 ${
+                        showEmailGenerator
+                          ? 'bg-[#d99b5a] border-[#d99b5a] text-[#120d0a] font-semibold'
+                          : 'bg-[#221a14] hover:bg-[#2c221a] border-[#3d2f24] text-[#f1c38e]'
+                      }`}
+                      title="Otwórz generator gotowego maila z linkiem dla klienta"
                     >
-                      {copiedMessage ? <Check className="w-3.5 h-3.5 text-[#7ec29a]" /> : <MessageSquare className="w-3.5 h-3.5" />}
-                      <span>{copiedMessage ? 'Skopiowano tekst!' : 'Kopiuj wiadomość'}</span>
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>Generator maila</span>
                     </button>
                   </div>
                 </div>
+
+                {/* Collapsible Universal Client Email Generator */}
+                {showEmailGenerator && (
+                  <div className="pt-3 mt-1 border-t border-[#2a211b] space-y-3 animate-in fade-in duration-150">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-[#d99b5a]">
+                        Gotowy mail dla klienta (link podstawiony automatycznie)
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {emailTemplates.map((tpl) => (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            onClick={() => applyEmailTemplate(tpl.id)}
+                            className={`px-2.5 py-1 rounded-full text-[10px] font-mono transition-all ${
+                              emailTemplateId === tpl.id
+                                ? 'bg-[#f5ede4] text-[#120e0a] font-semibold'
+                                : 'bg-[#1a1410] border border-[#2e231c] text-[#9e8f82] hover:text-[#f5ede4]'
+                            }`}
+                          >
+                            {tpl.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Subject line */}
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1">
+                        <label className="block text-[10px] font-mono uppercase text-[#8a7c70] mb-1">
+                          Temat maila
+                        </label>
+                        <input
+                          type="text"
+                          value={emailSubjectDraft}
+                          onChange={(e) => setEmailSubjectDraft(e.target.value)}
+                          className="w-full rounded-xl bg-[#0c0907] border border-[#2f251e] px-3 py-1.5 text-xs text-[#f5ede4] focus:outline-none focus:border-[#d99b5a]/60"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCopyEmailSubject}
+                        className="mt-4 px-3 py-1.5 rounded-xl bg-[#1a1410] hover:bg-[#251d17] border border-[#2f251e] text-[11px] text-[#c4b5a5] hover:text-[#f5ede4] flex items-center gap-1 shrink-0"
+                        title="Kopiuj temat"
+                      >
+                        {copiedSubject ? <Check className="w-3 h-3 text-[#7ec29a]" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedSubject ? 'OK' : 'Temat'}</span>
+                      </button>
+                    </div>
+
+                    {/* Body textarea */}
+                    <div>
+                      <label className="block text-[10px] font-mono uppercase text-[#8a7c70] mb-1">
+                        Treść wiadomości (możesz dowolnie poprawić przed wysłaniem)
+                      </label>
+                      <textarea
+                        rows={7}
+                        value={emailBodyDraft}
+                        onChange={(e) => setEmailBodyDraft(e.target.value)}
+                        className="w-full rounded-xl bg-[#0c0907] border border-[#2f251e] px-3.5 py-2.5 text-xs text-[#f5ede4] leading-relaxed focus:outline-none focus:border-[#d99b5a]/60 resize-y"
+                      />
+                    </div>
+
+                    {/* Action buttons */}
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCopyEmailBody}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#f5ede4] hover:bg-white text-[#120e0a] text-xs font-semibold transition-all active:scale-95"
+                      >
+                        {copiedMessage ? <Check className="w-3.5 h-3.5 text-[#1f6a40]" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedMessage ? 'Skopiowano treść!' : 'Kopiuj treść maila'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleOpenInGmail}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#7ec29a] hover:bg-[#8fd1aa] text-[#09120c] text-xs font-bold transition-all active:scale-95"
+                        title="Otwiera gotowy szkic w Gmailu z Twoją stopką firmową"
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>Otwórz w Gmailu →</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Quick toggle Waiting For Feedback on parent Task */}
                 {onToggleWaitingForFeedback && (

@@ -544,23 +544,91 @@ export async function compressRenderForReview(file: File): Promise<{
   };
 }
 
+export interface ClientEmailTemplate {
+  id: 'standard' | 'short' | 'next_round' | 'final_approval';
+  label: string;
+  subject: string;
+  body: string;
+}
+
+/**
+ * Generates ready-to-use Polish email templates with the working private Client Review link
+ */
+export function buildClientEmailTemplates(review: ClientReview): ClientEmailTemplate[] {
+  const url = getClientReviewPublicUrl(review.token);
+  const name = review.clientName?.trim();
+  const politeGreeting = name ? `Dzień dobry ${name},` : 'Dzień dobry,';
+  const casualGreeting = name ? `Cześć ${name},` : 'Witam,';
+  const round = review.currentRound || 1;
+  const project = review.projectTitle;
+
+  return [
+    {
+      id: 'standard',
+      label: 'Uniwersalny',
+      subject: `Panel korekt ujęć – ${project} (Runda ${round})`,
+      body: `${politeGreeting}
+
+załączam link do prywatnego panelu korekt ujęć dla projektu „${project}” (Runda ${round}):
+${url}
+
+Na stronie można wygodnie obejrzeć wizualizacje, zaznaczyć wybrane miejsca bezpośrednio na ujęciach (lub narysować / wpisać uwagi obok każdego kadru), a na końcu przesłać je do mnie przyciskiem „Wyślij uwagi do studia” lub zaakceptować gotowe ujęcia.
+
+W razie pytań jestem do dyspozycji.
+
+Pozdrawiam,
+Jakub Cieślik`,
+    },
+    {
+      id: 'short',
+      label: 'Krótki / Luźny',
+      subject: `Podgląd ujęć – ${project} (Runda ${round})`,
+      body: `${casualGreeting}
+
+załączam link do panelu korekt ujęć dla projektu „${project}”:
+${url}
+
+Proszę zaznaczyć uwagi bezpośrednio na wizualizacjach (albo wpisać obok ujęć) i wysłać je do mnie przyciskiem „Wyślij uwagi do studia” na końcu strony. Jeśli wszystko jest OK, wystarczy kliknąć „Akceptuję cały projekt”.
+
+Pozdrawiam,
+Jakub`,
+    },
+    {
+      id: 'next_round',
+      label: 'Po poprawkach',
+      subject: `Poprawione ujęcia (Runda ${round}) – ${project}`,
+      body: `${politeGreeting}
+
+wprowadziłem zgłoszone poprawki i wrzuciłem zaktualizowane ujęcia (Runda ${round}) do naszego panelu korekt dla projektu „${project}”:
+${url}
+
+Proszę o zerknięcie na nową wersję — jeśli jeszcze coś wymaga dopracowania, proszę zaznaczyć uwagi na ujęciach i przesłać je przyciskiem na końcu strony, a jeśli wszystko wygląda dobrze, kliknąć „Akceptuję cały projekt”.
+
+Pozdrawiam,
+Jakub Cieślik`,
+    },
+    {
+      id: 'final_approval',
+      label: 'Do akceptacji finalnej',
+      subject: `Ostateczna akceptacja wizualizacji – ${project}`,
+      body: `${politeGreeting}
+
+załączam link do panelu podglądu ujęć przed przygotowaniem finalnych plików w wysokiej rozdzielczości dla projektu „${project}”:
+${url}
+
+Proszę o końcowy rzut oka i kliknięcie „Akceptuję cały projekt” na dole strony (lub zgłoszenie ostatnich drobnych uwag). Po akceptacji od razu przejdę do finalnego renderu.
+
+Pozdrawiam,
+Jakub Cieślik`,
+    },
+  ];
+}
+
 /**
  * Generates a ready-to-paste polite message for email / WhatsApp
  */
 export function buildClientShareMessage(review: ClientReview): string {
-  const url = getClientReviewPublicUrl(review.token);
-  const greeting = review.clientName?.trim() ? `Dzień dobry ${review.clientName.trim()},` : 'Dzień dobry,';
-
-  return `${greeting}
-
-przesyłam link do prywatnego podglądu wizualizacji (Runda ${review.currentRound}) dla projektu „${review.projectTitle}”:
-${url}
-
-Na stronie mogą Państwo obejrzeć ujęcia w pełnej jakości, kliknąć bezpośrednio w wybrane miejsce na wizualizacji, aby dodać konkretną uwagę, lub kliknąć „Akceptuję” przy gotowych kadrach.
-
-Pozdrawiam serdecznie,
-Jakub Cieślik
-JC Studio • Architectural CGI`;
+  return buildClientEmailTemplates(review)[0].body;
 }
 
 /**
