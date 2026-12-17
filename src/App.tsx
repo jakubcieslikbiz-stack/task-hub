@@ -769,9 +769,40 @@ export function App() {
     }
   }, [apiKey]);
 
-  // Load from Supabase on mount
+  // Step 1: When locked, fetch ONLY `auth` credentials from Supabase (never fetch private panel data before login!)
   useEffect(() => {
-    if (!supabase) return;
+    if (!supabase) {
+      setIsInitialAuthChecked(true);
+      return;
+    }
+    if (isAuthenticated) {
+      setIsInitialAuthChecked(true);
+      return;
+    }
+
+    let mounted = true;
+    supabase
+      .from('taskhub_state')
+      .select('data')
+      .eq('key', 'auth')
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (!mounted) return;
+        if (!error && data?.data?.hash && data?.data?.salt) {
+          setAuthCredentials(data.data);
+          saveStoredCredentials(data.data);
+        }
+        setIsInitialAuthChecked(true);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [isAuthenticated]);
+
+  // Step 2: Load private TaskHub data & subscribe to Realtime ONLY after user is authenticated
+  useEffect(() => {
+    if (!supabase || !isAuthenticated) return;
 
     async function loadRemoteData() {
       setIsSyncing(true);
@@ -987,7 +1018,7 @@ export function App() {
         supabase.removeChannel(channel);
       }
     };
-  }, []);
+  }, [isAuthenticated]);
 
   // Sync helpers
   const syncFixedBillsToCloud = useCallback(async (updatedBills: FixedBillItem[]) => {
@@ -2389,9 +2420,9 @@ export function App() {
     setReviewModalState({ task: matchedTask, token: rev.token });
   };
 
-  // Refresh client reviews index whenever the tab regains focus or when entering Portfolio Manager
+  // Refresh client reviews index whenever the tab regains focus or when entering Portfolio Manager (only when logged in)
   useEffect(() => {
-    if (!supabase) return;
+    if (!supabase || !isAuthenticated) return;
     const refreshReviews = () => {
       fetchReviewsIndexFromCloud().then((list) => {
         setClientReviewsIndex(list);
@@ -2406,13 +2437,13 @@ export function App() {
       window.removeEventListener('focus', refreshReviews);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, []);
+  }, [isAuthenticated]);
 
   useEffect(() => {
-    if (currentView === 'portfolio_manager' && supabase) {
+    if (currentView === 'portfolio_manager' && supabase && isAuthenticated) {
       fetchReviewsIndexFromCloud().then((list) => setClientReviewsIndex(list));
     }
-  }, [currentView]);
+  }, [currentView, isAuthenticated]);
 
   const handleImportReviewCommentsToSubtasks = (taskId: string, comments: string[]) => {
     if (!comments.length) return;
