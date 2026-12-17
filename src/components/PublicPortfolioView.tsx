@@ -284,7 +284,7 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
               </span>
               <span className="flex items-center gap-2">
                 <span className="w-1.5 h-1.5 rounded-full bg-neutral-600" />
-                Warszawa & Remote
+                Wrocław & Remote
               </span>
             </div>
           </div>
@@ -598,7 +598,7 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
               {myEmail}
             </a>
             <span>•</span>
-            <span>WARSZAWA / REMOTE</span>
+            <span>WROCŁAW & REMOTE</span>
           </div>
         </div>
       </footer>
