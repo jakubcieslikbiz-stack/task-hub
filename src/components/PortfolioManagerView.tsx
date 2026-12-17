@@ -35,6 +35,7 @@ interface PortfolioManagerViewProps {
   onOpenClientReview?: (review: ClientReviewIndexItem) => void;
   onCreateReviewForTask?: (task: Task) => Promise<void> | void;
   onCreateStandaloneReview?: (projectTitle: string, clientName?: string) => Promise<void> | void;
+  onDeleteClientReview?: (review: ClientReviewIndexItem) => Promise<void> | void;
 }
 
 export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
@@ -46,9 +47,11 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
   onOpenClientReview,
   onCreateReviewForTask,
   onCreateStandaloneReview,
+  onDeleteClientReview,
 }) => {
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedReviewToken, setCopiedReviewToken] = useState<string | null>(null);
+  const [deletingReviewToken, setDeletingReviewToken] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<PortfolioProject | null>(null);
 
@@ -523,6 +526,35 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
+                    {onDeleteClientReview && (
+                      <button
+                        type="button"
+                        disabled={deletingReviewToken === rev.token}
+                        onClick={async () => {
+                          if (
+                            !confirm(
+                              `Czy na pewno usunąć stronę korekt „${rev.projectTitle}” wraz ze wszystkimi wgranymi ujęciami i uwagami?`
+                            )
+                          ) {
+                            return;
+                          }
+                          setDeletingReviewToken(rev.token);
+                          try {
+                            await onDeleteClientReview(rev);
+                          } finally {
+                            setDeletingReviewToken((curr) => (curr === rev.token ? null : curr));
+                          }
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-[#16110d] hover:bg-[#2a1412] border border-[#2e231c] hover:border-[#e07a68]/45 text-xs text-[#8a7c70] hover:text-[#e07a68] flex items-center transition-colors disabled:opacity-50"
+                        title="Usuń stronę korekt"
+                      >
+                        {deletingReviewToken === rev.token ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#e07a68]" />
+                        ) : (
+                          <Trash2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
                   </div>
                 </div>
               );

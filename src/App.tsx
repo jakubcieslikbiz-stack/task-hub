@@ -25,6 +25,7 @@ import {
   CLIENT_REVIEWS_INDEX_KEY,
   createClientReviewForTask,
   createStandaloneClientReview,
+  deleteClientReviewByToken,
   fetchReviewsIndexFromCloud,
   getLocalReviewsIndex,
   saveLocalReviewsIndex,
@@ -2842,6 +2843,13 @@ export function App() {
                   createdAt: created.createdAt,
                 };
                 setReviewModalState({ task: placeholderTask, token: created.token });
+              }}
+              onDeleteClientReview={async (rev) => {
+                const updatedIndex = await deleteClientReviewByToken(rev.token);
+                setClientReviewsIndex(updatedIndex);
+                if (reviewModalState?.token === rev.token) {
+                  setReviewModalState(null);
+                }
               }}
             />
           ) : currentView === 'offers' ? (

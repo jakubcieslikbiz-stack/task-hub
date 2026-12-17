@@ -410,6 +410,47 @@ export async function deleteClientReview(review: ClientReview): Promise<ClientRe
   return next;
 }
 
+export async function deleteClientReviewByToken(token: string): Promise<ClientReviewIndexItem[]> {
+  const loaded = await loadClientReview(token);
+  if (loaded) {
+    return deleteClientReview(loaded);
+  }
+
+  if (supabase) {
+    try {
+      await supabase
+        .from('taskhub_state')
+        .delete()
+        .eq('key', `${CLIENT_REVIEW_KEY_PREFIX}${token}`);
+    } catch {}
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.removeItem(`${LOCAL_REVIEW_PREFIX}${token}`);
+    } catch {}
+  }
+
+  const current = await fetchReviewsIndexFromCloud();
+  const next = current.filter((item) => item.token !== token);
+  saveLocalReviewsIndex(next);
+
+  if (supabase) {
+    try {
+      await supabase.from('taskhub_state').upsert(
+        {
+          key: CLIENT_REVIEWS_INDEX_KEY,
+          data: next,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'key' }
+      );
+    } catch {}
+  }
+
+  return next;
+}
+
 /**
  * Uploads full compressed render data URL into its own isolated taskhub_state row
  */
