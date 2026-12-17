@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import type { PortfolioProject } from '../types';
 import { JCStudioLogo } from './brand/JCStudioLogo';
 import {
@@ -8,6 +8,8 @@ import {
   Check,
   X,
   Maximize2,
+  ChevronLeft,
+  ChevronRight,
   Compass,
   FileText,
   Plane,
@@ -21,25 +23,33 @@ interface PublicPortfolioViewProps {
 }
 
 export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projects }) => {
-  const [activeCategory, setActiveCategory] = useState<string>('all');
-  const [lightboxProject, setLightboxProject] = useState<PortfolioProject | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState(false);
+
+  const lightboxProject =
+    lightboxIndex !== null && lightboxIndex >= 0 && lightboxIndex < projects.length
+      ? projects[lightboxIndex]
+      : null;
+
+  useEffect(() => {
+    if (lightboxIndex === null || projects.length === 0) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLightboxIndex(null);
+      } else if (e.key === 'ArrowRight' && projects.length > 1) {
+        setLightboxIndex((prev) => (prev === null ? null : (prev + 1) % projects.length));
+      } else if (e.key === 'ArrowLeft' && projects.length > 1) {
+        setLightboxIndex((prev) => (prev === null ? null : (prev - 1 + projects.length) % projects.length));
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [lightboxIndex, projects.length]);
 
   const myEmail = 'jc.visualization.studio@gmail.com';
   const myPhone = '+48 600 113 078';
   const myPhoneRaw = '+48600113078';
-
-  const categories = [
-    { id: 'all', label: 'Wszystkie' },
-    { id: 'interiors', label: 'Wnętrza' },
-    { id: 'architecture', label: 'Architektura' },
-    { id: 'floorplans', label: 'Rzuty 3D & Karty' },
-    { id: 'aerial', label: 'Lot ptaka (Dron)' },
-    { id: 'branding', label: 'Banery & Loga' },
-    { id: 'commercial', label: 'Komercyjne' },
-    { id: 'animations', label: 'Animacje 3D' },
-  ];
 
   const services = [
     {
@@ -85,11 +95,6 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
       tag: 'Logo & Księga Znaku',
     },
   ];
-
-  const filteredProjects =
-    activeCategory === 'all'
-      ? projects
-      : projects.filter((p) => p.category === activeCategory);
 
   const handleCopyEmail = () => {
     navigator.clipboard.writeText(myEmail);
@@ -344,102 +349,75 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
         </div>
       </section>
 
-      {/* Main Showcase Section */}
-      <main id="projekty" className="relative z-10 max-w-7xl mx-auto px-6 sm:px-12 py-16 sm:py-24 space-y-12">
-        {/* Category Filters */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6 border-b border-neutral-900 pb-6">
-          <div className="flex items-center flex-wrap gap-x-6 gap-y-3">
-            {categories.map((cat) => {
-              const isActive = activeCategory === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  onClick={() => setActiveCategory(cat.id)}
-                  className={`text-xs tracking-[0.15em] uppercase transition-colors relative pb-1.5 ${
-                    isActive
-                      ? 'text-white font-medium after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[1px] after:bg-white'
-                      : 'text-neutral-500 hover:text-neutral-300 font-normal'
-                  }`}
-                >
-                  {cat.label}
-                </button>
-              );
-            })}
+      {/* Main Showcase Section — Unified Mixed Editorial Gallery */}
+      <main id="projekty" className="relative z-10 max-w-7xl mx-auto px-6 sm:px-12 py-16 sm:py-24 space-y-10">
+        {/* Clean Gallery Header (no category tabs) */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-neutral-900 pb-6">
+          <div className="space-y-2">
+            <span className="text-[10px] font-mono tracking-[0.25em] uppercase text-neutral-500 block">
+              Wybrane realizacje
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-light text-white tracking-tight">
+              Galeria wizualizacji
+            </h2>
           </div>
 
-          <div className="text-[11px] font-mono text-neutral-600 tracking-wider">
-            {filteredProjects.length}{' '}
-            {filteredProjects.length === 1 ? 'PROJEKT' : 'PROJEKTY'}
-          </div>
+          {projects.length > 0 && (
+            <div className="text-[11px] font-mono text-neutral-500 tracking-wider uppercase">
+              {projects.length}{' '}
+              {projects.length === 1 ? 'ujęcie' : projects.length < 5 ? 'ujęcia' : 'ujęć'}
+            </div>
+          )}
         </div>
 
-        {/* Cinematic Architectural Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 lg:gap-10">
-          {filteredProjects.map((project) => (
-            <article
-              key={project.id}
-              onClick={() => setLightboxProject(project)}
-              className="group cursor-pointer flex flex-col space-y-4"
-            >
-              {/* Image Frame */}
-              <div className="relative aspect-[16/10] overflow-hidden rounded-lg bg-neutral-950 border border-neutral-900 group-hover:border-neutral-700 transition-colors duration-500">
-                <img
-                  src={project.imageUrl}
-                  alt={project.title}
-                  loading="lazy"
-                  className="w-full h-full object-cover object-center grayscale-[15%] group-hover:grayscale-0 group-hover:scale-105 transition-all duration-700 ease-out"
-                />
+        {/* Unified Large Visual Gallery Grid */}
+        {projects.length === 0 ? (
+          <div className="py-20 text-center border border-dashed border-neutral-900 rounded-xl bg-neutral-950/40">
+            <p className="text-sm font-light text-neutral-400">
+              Galeria realizacji jest w trakcie aktualizacji.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8">
+            {projects.map((project, index) => (
+              <article
+                key={project.id}
+                onClick={() => setLightboxIndex(index)}
+                className="group cursor-pointer flex flex-col space-y-3"
+              >
+                {/* Large Full-Color Image Frame */}
+                <div className="relative aspect-[16/10] overflow-hidden rounded-lg bg-neutral-950 border border-neutral-900 group-hover:border-neutral-700 transition-colors duration-500">
+                  <img
+                    src={project.imageUrl}
+                    alt={project.title}
+                    loading="lazy"
+                    className="w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-700 ease-out"
+                  />
 
-                {/* Dark Vignette Overlay */}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent opacity-60 group-hover:opacity-40 transition-opacity duration-500" />
+                  {/* Subtle Bottom Vignette */}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent opacity-50 group-hover:opacity-70 transition-opacity duration-500" />
 
-                {/* Category Pill Top-Left */}
-                <div className="absolute top-4 left-4">
-                  <span className="px-2.5 py-1 rounded-sm text-[10px] font-mono uppercase tracking-widest bg-black/80 backdrop-blur-md text-neutral-300 border border-neutral-800">
-                    {project.categoryLabel}
-                  </span>
-                </div>
+                  {/* Corner Expand Indicator */}
+                  <div className="absolute bottom-4 right-4 w-9 h-9 rounded-full bg-black/80 border border-neutral-800 text-neutral-200 flex items-center justify-center opacity-0 group-hover:opacity-100 group-hover:translate-x-0 translate-x-2 transition-all duration-300">
+                    <Maximize2 className="w-4 h-4" />
+                  </div>
 
-                {/* Corner Expand Indicator */}
-                <div className="absolute bottom-4 right-4 w-9 h-9 rounded-full bg-black/80 border border-neutral-800 text-neutral-300 flex items-center justify-center opacity-0 group-hover:opacity-100 group-hover:translate-x-0 translate-x-2 transition-all duration-300">
-                  <Maximize2 className="w-4 h-4" />
-                </div>
-              </div>
-
-              {/* Text Info */}
-              <div className="space-y-1.5 pt-1">
-                <div className="flex items-center justify-between gap-4">
-                  <h3 className="text-base sm:text-lg font-light text-neutral-100 group-hover:text-white transition-colors tracking-tight">
-                    {project.title}
-                  </h3>
-                  {project.year && (
-                    <span className="text-[11px] font-mono text-neutral-500 tracking-wider">
-                      {project.year}
-                    </span>
-                  )}
-                </div>
-
-                <p className="text-xs text-neutral-400 line-clamp-2 font-light leading-relaxed">
-                  {project.description}
-                </p>
-
-                <div className="pt-2 flex items-center justify-between gap-2 text-[11px] text-neutral-500">
-                  <span className="tracking-wide">{project.client || 'JC Studio'}</span>
-                  <div className="flex items-center gap-1.5">
-                    {project.tags.slice(0, 2).map((t, idx) => (
-                      <span
-                        key={idx}
-                        className="px-2 py-0.5 rounded-sm bg-neutral-950 border border-neutral-900 text-neutral-400 text-[10px] font-mono"
-                      >
-                        {t}
-                      </span>
-                    ))}
+                  {/* Minimal Title Overlay */}
+                  <div className="absolute bottom-4 left-4 right-16">
+                    <h3 className="text-sm sm:text-base font-light text-neutral-100 group-hover:text-white transition-colors tracking-tight truncate">
+                      {project.title}
+                    </h3>
+                    {project.description && (
+                      <p className="text-[11px] text-neutral-400 line-clamp-1 font-light mt-0.5">
+                        {project.description}
+                      </p>
+                    )}
                   </div>
                 </div>
-              </div>
-            </article>
-          ))}
-        </div>
+              </article>
+            ))}
+          </div>
+        )}
       </main>
 
       {/* Collaboration Workflow — Architectural Process */}
@@ -599,10 +577,10 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
         </div>
       </footer>
 
-      {/* Fullscreen Minimalist Lightbox Modal */}
-      {lightboxProject && (
+      {/* Fullscreen Minimalist Lightbox Modal with Prev/Next Gallery Navigation */}
+      {lightboxProject && lightboxIndex !== null && (
         <div
-          onClick={() => setLightboxProject(null)}
+          onClick={() => setLightboxIndex(null)}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-8 bg-black/95 backdrop-blur-2xl animate-in fade-in duration-200"
         >
           <div
@@ -613,27 +591,55 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
             <div className="px-6 py-4 border-b border-neutral-900 flex items-center justify-between bg-black">
               <div>
                 <span className="text-[10px] font-mono tracking-[0.2em] text-neutral-500 uppercase block">
-                  {lightboxProject.categoryLabel} {lightboxProject.year && `• ${lightboxProject.year}`}
+                  {lightboxIndex + 1} / {projects.length} {lightboxProject.year && `• ${lightboxProject.year}`}
                 </span>
                 <h3 className="text-base sm:text-lg font-normal text-white mt-0.5">
                   {lightboxProject.title}
                 </h3>
               </div>
-              <button
-                onClick={() => setLightboxProject(null)}
-                className="p-2 rounded-full text-neutral-400 hover:text-white hover:bg-neutral-900 transition-colors"
-                title="Zamknij podgląd (Esc)"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                {projects.length > 1 && (
+                  <>
+                    <button
+                      onClick={() =>
+                        setLightboxIndex((prev) =>
+                          prev === null ? null : (prev - 1 + projects.length) % projects.length
+                        )
+                      }
+                      className="p-2 rounded-full text-neutral-400 hover:text-white hover:bg-neutral-900 transition-colors"
+                      title="Poprzednie (←)"
+                    >
+                      <ChevronLeft className="w-5 h-5" />
+                    </button>
+                    <button
+                      onClick={() =>
+                        setLightboxIndex((prev) =>
+                          prev === null ? null : (prev + 1) % projects.length
+                        )
+                      }
+                      className="p-2 rounded-full text-neutral-400 hover:text-white hover:bg-neutral-900 transition-colors"
+                      title="Następne (→)"
+                    >
+                      <ChevronRight className="w-5 h-5" />
+                    </button>
+                  </>
+                )}
+                <button
+                  onClick={() => setLightboxIndex(null)}
+                  className="p-2 rounded-full text-neutral-400 hover:text-white hover:bg-neutral-900 transition-colors"
+                  title="Zamknij podgląd (Esc)"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {/* Modal Image Frame */}
-            <div className="flex-1 bg-black overflow-auto flex items-center justify-center p-2 min-h-[350px]">
+            <div className="relative flex-1 bg-black overflow-auto flex items-center justify-center p-2 min-h-[350px]">
               <img
                 src={lightboxProject.imageUrl}
                 alt={lightboxProject.title}
-                className="max-w-full max-h-[68vh] object-contain rounded-sm"
+                className="max-w-full max-h-[72vh] object-contain rounded-sm"
               />
             </div>
 
