@@ -2,99 +2,731 @@ import type { PortfolioProject } from '../types';
 
 export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
   {
-    id: 'port-1',
-    title: 'Minimalistyczny Penthouse z Panoramą',
-    category: 'interiors',
-    categoryLabel: 'Wnętrza',
-    description: 'Kompleksowa wizualizacja strefy dziennej z kuchnią i jadalnią. Oświetlenie popołudniowe z akcentem na naturalne drewno dębowe, spiek kwarcowy i autorskie oświetlenie.',
-    imageUrl: 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1600&q=85',
-    year: '2026',
-    client: 'Prywatny inwestor • Warszawa',
-    tags: ['4K Render', 'Wnętrza', 'Archicad + 3ds Max + Corona'],
-    featured: true,
+    "id": "jc-port-01",
+    "title": "Elewacja frontowa",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-01.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": true
   },
   {
-    id: 'port-2',
-    title: 'Willa Modern Barn – Dom w Sosnowym Lesie',
-    category: 'architecture',
-    categoryLabel: 'Architektura',
-    description: 'Wizualizacja zewnętrzna nowoczesnej stodoły z wielkoformatowymi przeszkleniami i elewacją ze spalanego drewna Shou Sugi Ban. Integracja z leśnym otoczeniem.',
-    imageUrl: 'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1600&q=85',
-    year: '2026',
-    client: 'Biuro Architektoniczne • Trójmiasto',
-    tags: ['Zewnętrzne', 'Otoczenie 3D', 'Corona Renderer'],
-    featured: true,
+    "id": "jc-port-02",
+    "title": "Wnętrze – Kuchnia",
+    "category": "interiors",
+    "categoryLabel": "Wnętrza",
+    "description": "",
+    "imageUrl": "/portfolio/jc-02.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": true
   },
   {
-    id: 'port-7',
-    title: 'Rzut 3D Apartamentu & Karta Lokalu M3',
-    category: 'floorplans',
-    categoryLabel: 'Rzuty 3D & Karty',
-    description: 'Aksonometryczny rzut 3D apartamentu 68 m² z pełnym umeblowaniem, materiałami i oświetleniem. Przygotowanie gotowej karty lokalu dla dewelopera w standardzie sprzedażowym (PDF/Druk).',
-    imageUrl: 'https://images.unsplash.com/photo-1502005229762-ee1b2b8045f4?auto=format&fit=crop&w=1600&q=85',
-    year: '2026',
-    client: 'Grupa Deweloperska • Warszawa',
-    tags: ['Rzut 3D', 'Karty lokali', 'Biuro sprzedaży', 'Druk & PDF'],
-    featured: true,
+    "id": "jc-port-03",
+    "title": "Ujęcie z lotu ptaka",
+    "category": "aerial",
+    "categoryLabel": "Lot ptaka (Dron)",
+    "description": "",
+    "imageUrl": "/portfolio/jc-03.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": true
   },
   {
-    id: 'port-3',
-    title: 'Osiedle Zielona Przystań – Ujęcia z Drona',
-    category: 'aerial',
-    categoryLabel: 'Lot ptaka (Dron)',
-    description: 'Wielkoskalowe wizualizacje osiedla domów jednorodzinnych z lotu ptaka. Fotomontaż 3D w realne otoczenie, model terenu, mała architektura i zieleń krajobrazowa.',
-    imageUrl: 'https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=1600&q=85',
-    year: '2025',
-    client: 'Deweloper Horizon • Kraków',
-    tags: ['Ujęcia z drona', 'Lot ptaka', 'Materiały sprzedażowe', 'Otoczenie 3D'],
-    featured: true,
+    "id": "jc-port-04",
+    "title": "Wizualizacja 3D #04",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-04.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": true
   },
   {
-    id: 'port-8',
-    title: 'Branding & Banery Inwestycji Wille Parkowe',
-    category: 'branding',
-    categoryLabel: 'Banery & Loga',
-    description: 'Kompletna oprawa marketingowa nowej inwestycji: unikalne logo osiedla, identyfikacja wizualna oraz projekty wielkoformatowych banerów na ogrodzenie budowy i billboardy reklamowe.',
-    imageUrl: 'https://images.unsplash.com/photo-1600585154526-990dced4db0d?auto=format&fit=crop&w=1600&q=85',
-    year: '2026',
-    client: 'Inwestycje Premium • Wrocław',
-    tags: ['Logo inwestycji', 'Baner na budowę', 'Billboard', 'Identyfikacja'],
-    featured: true,
+    "id": "jc-port-05",
+    "title": "Rzut 3D – Parter",
+    "category": "floorplans",
+    "categoryLabel": "Rzuty 3D & Karty",
+    "description": "",
+    "imageUrl": "/portfolio/jc-05.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": true
   },
   {
-    id: 'port-4',
-    title: 'Apartament Loftowy w Starej Manufakturze',
-    category: 'interiors',
-    categoryLabel: 'Wnętrza',
-    description: 'Rewitalizacja poprzemysłowej przestrzeni: surowy beton, oryginalna cegła i kontrastujące meble w stylu mid-century modern. Oświetlenie wieczorne.',
-    imageUrl: 'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?auto=format&fit=crop&w=1600&q=85',
-    year: '2026',
-    client: 'Pracownia Projektowa • Łódź',
-    tags: ['Industrial', 'Oświetlenie wieczorne', '4K'],
-    featured: false,
+    "id": "jc-port-06",
+    "title": "Wizualizacja 3D #06",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-06.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": true
   },
   {
-    id: 'port-5',
-    title: 'Biurowiec Zenith Tower – Strefa Lobby',
-    category: 'commercial',
-    categoryLabel: 'Komercyjne',
-    description: 'Projekt i wizualizacja reprezentacyjnego lobby biurowca klasy A: zielona ściana wertykalna, recepcja z marmuru i dynamiczne linie świetlne LED.',
-    imageUrl: 'https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=1600&q=85',
-    year: '2025',
-    client: 'Studio Wnętrz Komercyjnych • Wrocław',
-    tags: ['Biura', 'Lobby', 'Realizm komercyjny'],
-    featured: false,
+    "id": "jc-port-07",
+    "title": "Wizualizacja architektury",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-07.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": true
   },
   {
-    id: 'port-6',
-    title: 'Animacja Przelotu Wnętrza Apartamentu',
-    category: 'animations',
-    categoryLabel: 'Animacje 3D',
-    description: 'Płynna animacja spaceru wideo (Cinematic Flythrough) w rozdzielczości 4K 60fps, prezentująca układ funkcjonalny i grę światła słonecznego w ciągu dnia.',
-    imageUrl: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=1600&q=85',
-    year: '2026',
-    client: 'Studio Inwestycyjne • Poznań',
-    tags: ['Wideo 4K', 'Płynny przelot kamery', '60 FPS'],
-    featured: false,
+    "id": "jc-port-08",
+    "title": "Wnętrze – Kuchnia",
+    "category": "interiors",
+    "categoryLabel": "Wnętrza",
+    "description": "",
+    "imageUrl": "/portfolio/jc-08.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": true
   },
+  {
+    "id": "jc-port-09",
+    "title": "Ujęcie z lotu ptaka",
+    "category": "aerial",
+    "categoryLabel": "Lot ptaka (Dron)",
+    "description": "",
+    "imageUrl": "/portfolio/jc-09.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-10",
+    "title": "Wizualizacja 3D #10",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-10.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-11",
+    "title": "Rzut 3D – Parter",
+    "category": "floorplans",
+    "categoryLabel": "Rzuty 3D & Karty",
+    "description": "",
+    "imageUrl": "/portfolio/jc-11.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-12",
+    "title": "Wizualizacja 3D #12",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-12.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-13",
+    "title": "Wizualizacja 3D #13",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-13.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-14",
+    "title": "Wnętrze – Salon",
+    "category": "interiors",
+    "categoryLabel": "Wnętrza",
+    "description": "",
+    "imageUrl": "/portfolio/jc-14.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-15",
+    "title": "Wizualizacja 3D #15",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-15.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-16",
+    "title": "Rzut 3D – Piętro",
+    "category": "floorplans",
+    "categoryLabel": "Rzuty 3D & Karty",
+    "description": "",
+    "imageUrl": "/portfolio/jc-16.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-17",
+    "title": "Wizualizacja 3D #17",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-17.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-18",
+    "title": "Wizualizacja świąteczna",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-18.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-19",
+    "title": "Wnętrze – Sypialnia",
+    "category": "interiors",
+    "categoryLabel": "Wnętrza",
+    "description": "",
+    "imageUrl": "/portfolio/jc-19.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-20",
+    "title": "Wizualizacja 3D #20",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-20.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-21",
+    "title": "Rzut 3D – Piętro",
+    "category": "floorplans",
+    "categoryLabel": "Rzuty 3D & Karty",
+    "description": "",
+    "imageUrl": "/portfolio/jc-21.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-22",
+    "title": "Wizualizacja 3D #22",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-22.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-23",
+    "title": "Elewacja ogrodowa",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-23.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-24",
+    "title": "Wnętrze – Łazienka",
+    "category": "interiors",
+    "categoryLabel": "Wnętrza",
+    "description": "",
+    "imageUrl": "/portfolio/jc-24.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-25",
+    "title": "Wizualizacja 3D #25",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-25.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-26",
+    "title": "Rzut 3D – Piętro",
+    "category": "floorplans",
+    "categoryLabel": "Rzuty 3D & Karty",
+    "description": "",
+    "imageUrl": "/portfolio/jc-26.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-27",
+    "title": "Wizualizacja 3D #27",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-27.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-28",
+    "title": "Ujęcie ogrodu",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-28.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-29",
+    "title": "Wizualizacja 3D #29",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-29.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-30",
+    "title": "Wizualizacja 3D #30",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-30.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-31",
+    "title": "Wizualizacja zimowa",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-31.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-32",
+    "title": "Wizualizacja 3D #32",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-32.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-33",
+    "title": "Wizualizacja 3D #33",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-33.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-34",
+    "title": "Wizualizacja 3D #34",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-34.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-35",
+    "title": "Wizualizacja 3D #35",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-35.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-36",
+    "title": "Wizualizacja 3D #36",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-36.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-37",
+    "title": "Wizualizacja 3D #37",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-37.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-38",
+    "title": "Wizualizacja 3D #38",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-38.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-39",
+    "title": "Wizualizacja 3D #39",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-39.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-40",
+    "title": "Wizualizacja 3D #40",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-40.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-41",
+    "title": "Wizualizacja 3D #41",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-41.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-42",
+    "title": "Wizualizacja 3D #42",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-42.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-43",
+    "title": "Wizualizacja 3D #43",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-43.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-44",
+    "title": "Wizualizacja 3D #44",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-44.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-45",
+    "title": "Wizualizacja 3D #45",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-45.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-46",
+    "title": "Wizualizacja 3D #46",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-46.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-47",
+    "title": "Wizualizacja 3D #47",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-47.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-48",
+    "title": "Wizualizacja 3D #48",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-48.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-49",
+    "title": "Wizualizacja 3D #49",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-49.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-50",
+    "title": "Wizualizacja 3D #50",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-50.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-51",
+    "title": "Wizualizacja 3D #51",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-51.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  },
+  {
+    "id": "jc-port-52",
+    "title": "Wizualizacja 3D #52",
+    "category": "architecture",
+    "categoryLabel": "Architektura",
+    "description": "",
+    "imageUrl": "/portfolio/jc-52.webp",
+    "year": "2026",
+    "client": "JC Studio",
+    "tags": [
+      "4K CGI"
+    ],
+    "featured": false
+  }
 ];

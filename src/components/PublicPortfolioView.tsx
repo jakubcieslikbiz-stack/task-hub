@@ -370,7 +370,7 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
           )}
         </div>
 
-        {/* Unified Large Visual Gallery Grid */}
+        {/* Unified Large Full-Bleed Visual Gallery (natural aspect ratio, zero text clutter) */}
         {projects.length === 0 ? (
           <div className="py-20 text-center border border-dashed border-neutral-900 rounded-xl bg-neutral-950/40">
             <p className="text-sm font-light text-neutral-400">
@@ -378,40 +378,26 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8">
+          <div className="columns-1 md:columns-2 gap-6 lg:gap-8">
             {projects.map((project, index) => (
               <article
                 key={project.id}
                 onClick={() => setLightboxIndex(index)}
-                className="group cursor-pointer flex flex-col space-y-3"
+                className="group cursor-pointer break-inside-avoid mb-6 lg:mb-8"
               >
-                {/* Large Full-Color Image Frame */}
-                <div className="relative aspect-[16/10] overflow-hidden rounded-lg bg-neutral-950 border border-neutral-900 group-hover:border-neutral-700 transition-colors duration-500">
+                <div className="relative overflow-hidden rounded-lg bg-neutral-950 border border-neutral-900/90 group-hover:border-neutral-700 transition-colors duration-500">
                   <img
                     src={project.imageUrl}
                     alt={project.title}
                     loading="lazy"
-                    className="w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-700 ease-out"
+                    decoding="async"
+                    className="w-full h-auto block group-hover:scale-[1.025] transition-transform duration-700 ease-out"
                   />
 
-                  {/* Subtle Bottom Vignette */}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent opacity-50 group-hover:opacity-70 transition-opacity duration-500" />
-
-                  {/* Corner Expand Indicator */}
-                  <div className="absolute bottom-4 right-4 w-9 h-9 rounded-full bg-black/80 border border-neutral-800 text-neutral-200 flex items-center justify-center opacity-0 group-hover:opacity-100 group-hover:translate-x-0 translate-x-2 transition-all duration-300">
+                  {/* Subtle hover vignette + corner expand icon */}
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
+                  <div className="pointer-events-none absolute bottom-3.5 right-3.5 w-9 h-9 rounded-full bg-black/75 border border-white/15 text-neutral-200 flex items-center justify-center opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all duration-300 backdrop-blur-md">
                     <Maximize2 className="w-4 h-4" />
-                  </div>
-
-                  {/* Minimal Title Overlay */}
-                  <div className="absolute bottom-4 left-4 right-16">
-                    <h3 className="text-sm sm:text-base font-light text-neutral-100 group-hover:text-white transition-colors tracking-tight truncate">
-                      {project.title}
-                    </h3>
-                    {project.description && (
-                      <p className="text-[11px] text-neutral-400 line-clamp-1 font-light mt-0.5">
-                        {project.description}
-                      </p>
-                    )}
                   </div>
                 </div>
               </article>
