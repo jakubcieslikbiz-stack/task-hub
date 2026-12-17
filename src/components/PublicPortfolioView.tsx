@@ -233,7 +233,24 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
       </header>
 
       {/* Hero Section — Minimalist Editorial Typography with Atmospheric Brand Lighting */}
-      <section className="relative z-10 px-6 sm:px-12 pt-20 pb-20 sm:pt-28 sm:pb-28 border-b border-neutral-900/80">
+      <section className="relative z-10 overflow-hidden px-6 sm:px-12 pt-20 pb-20 sm:pt-28 sm:pb-28 border-b border-neutral-900/80">
+        {/* Mobile-only deeply darkened architectural render backdrop */}
+        <div className="pointer-events-none absolute inset-0 md:hidden z-0">
+          <img
+            src="/portfolio/jc-01.webp"
+            alt=""
+            aria-hidden="true"
+            className="w-full h-full object-cover object-[58%_45%] opacity-[0.26] brightness-[0.6] saturate-[0.75] scale-[1.03]"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(7,6,5,0.82) 0%, rgba(7,6,5,0.48) 38%, rgba(7,6,5,0.72) 74%, rgba(7,6,5,0.98) 100%)',
+            }}
+          />
+        </div>
+
         <div className="max-w-7xl mx-auto relative z-10 flex flex-col lg:flex-row lg:items-center gap-10 lg:gap-16">
           {/* Large frameless brand logo on the left */}
           <div className="shrink-0 flex items-center justify-start lg:justify-center">
