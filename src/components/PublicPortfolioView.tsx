@@ -248,7 +248,7 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
 
           {/* Right editorial copy */}
           <div className="flex-1 min-w-0 space-y-8">
-            <div className="flex items-center gap-3">
+            <div className="hidden md:flex items-center gap-3">
               <div className="inline-flex items-center gap-2.5 px-3 py-1 rounded-full border border-neutral-800 bg-neutral-950/80 text-neutral-300 text-[10px] tracking-[0.25em] uppercase font-mono shadow-sm">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#8CA168] animate-pulse" />
                 Wizualizacje 3D & Kompleksowy Marketing Deweloperski
