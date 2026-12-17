@@ -253,7 +253,7 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
               </span>
             </div>
 
-            <h1 className="text-3xl sm:text-5xl md:text-6xl font-light tracking-tight text-neutral-100 leading-[1.15]">
+            <h1 className="text-2xl sm:text-3xl md:text-[2.15rem] lg:text-[1.8rem] xl:text-[2.3rem] md:whitespace-nowrap font-light tracking-tight text-neutral-100 leading-[1.15]">
               Światło, materiał i forma{' '}
               <span className="font-serif italic font-normal text-neutral-400">
                 przeniesione w kadr.
