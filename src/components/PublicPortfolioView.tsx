@@ -396,29 +396,44 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
           </div>
         ) : (
           <div className="columns-1 md:columns-2 gap-6 lg:gap-8">
-            {projects.map((project, index) => (
-              <article
-                key={project.id}
-                onClick={() => setLightboxIndex(index)}
-                className="group cursor-pointer break-inside-avoid mb-6 lg:mb-8"
-              >
-                <div className="relative overflow-hidden rounded-lg bg-neutral-950 border border-neutral-900/90 group-hover:border-neutral-700 transition-colors duration-500">
-                  <img
-                    src={project.imageUrl}
-                    alt={project.title}
-                    loading="lazy"
-                    decoding="async"
-                    className="w-full h-auto block group-hover:scale-[1.025] transition-transform duration-700 ease-out"
-                  />
+            {projects.map((project, index) => {
+              const isTransparentCutout = Boolean(project.transparent || project.category === 'floorplans');
+              return (
+                <article
+                  key={project.id}
+                  onClick={() => setLightboxIndex(index)}
+                  className="group cursor-pointer break-inside-avoid mb-6 lg:mb-8"
+                >
+                  <div
+                    className={
+                      isTransparentCutout
+                        ? 'relative overflow-visible py-2 transition-transform duration-500'
+                        : 'relative overflow-hidden rounded-lg bg-neutral-950 border border-neutral-900/90 group-hover:border-neutral-700 transition-colors duration-500'
+                    }
+                  >
+                    <img
+                      src={project.imageUrl}
+                      alt={project.title}
+                      loading="lazy"
+                      decoding="async"
+                      className={
+                        isTransparentCutout
+                          ? 'w-full h-auto block drop-shadow-[0_22px_38px_rgba(0,0,0,0.55)] group-hover:scale-[1.03] transition-transform duration-700 ease-out'
+                          : 'w-full h-auto block group-hover:scale-[1.025] transition-transform duration-700 ease-out'
+                      }
+                    />
 
-                  {/* Subtle hover vignette + corner expand icon */}
-                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-                  <div className="pointer-events-none absolute bottom-3.5 right-3.5 w-9 h-9 rounded-full bg-black/75 border border-white/15 text-neutral-200 flex items-center justify-center opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all duration-300 backdrop-blur-md">
-                    <Maximize2 className="w-4 h-4" />
+                    {/* Subtle hover vignette (only for framed rectangular renders) */}
+                    {!isTransparentCutout && (
+                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
+                    )}
+                    <div className="pointer-events-none absolute bottom-3.5 right-3.5 w-9 h-9 rounded-full bg-black/75 border border-white/15 text-neutral-200 flex items-center justify-center opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all duration-300 backdrop-blur-md">
+                      <Maximize2 className="w-4 h-4" />
+                    </div>
                   </div>
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
         )}
       </main>

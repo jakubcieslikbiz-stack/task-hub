@@ -69,13 +69,14 @@ export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
     "tags": [
       "4K CGI"
     ],
-    "featured": true
+    "featured": true,
+    "transparent": true
   },
   {
     "id": "jc-port-06",
     "title": "Wizualizacja 3D #06",
-    "category": "architecture",
-    "categoryLabel": "Architektura",
+    "category": "floorplans",
+    "categoryLabel": "Rzuty 3D & Karty",
     "description": "",
     "imageUrl": "/portfolio/jc-06.webp",
     "year": "2026",
@@ -83,7 +84,8 @@ export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
     "tags": [
       "4K CGI"
     ],
-    "featured": true
+    "featured": true,
+    "transparent": true
   },
   {
     "id": "jc-port-07",
@@ -153,7 +155,8 @@ export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
     "tags": [
       "4K CGI"
     ],
-    "featured": false
+    "featured": false,
+    "transparent": true
   },
   {
     "id": "jc-port-12",
@@ -172,8 +175,8 @@ export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
   {
     "id": "jc-port-13",
     "title": "Wizualizacja 3D #13",
-    "category": "architecture",
-    "categoryLabel": "Architektura",
+    "category": "floorplans",
+    "categoryLabel": "Rzuty 3D & Karty",
     "description": "",
     "imageUrl": "/portfolio/jc-13.webp",
     "year": "2026",
@@ -181,7 +184,8 @@ export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
     "tags": [
       "4K CGI"
     ],
-    "featured": false
+    "featured": false,
+    "transparent": true
   },
   {
     "id": "jc-port-14",
@@ -223,7 +227,8 @@ export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
     "tags": [
       "4K CGI"
     ],
-    "featured": false
+    "featured": false,
+    "transparent": true
   },
   {
     "id": "jc-port-17",
@@ -293,7 +298,8 @@ export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
     "tags": [
       "4K CGI"
     ],
-    "featured": false
+    "featured": false,
+    "transparent": true
   },
   {
     "id": "jc-port-22",
@@ -363,13 +369,14 @@ export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
     "tags": [
       "4K CGI"
     ],
-    "featured": false
+    "featured": false,
+    "transparent": true
   },
   {
     "id": "jc-port-27",
     "title": "Wizualizacja 3D #27",
-    "category": "architecture",
-    "categoryLabel": "Architektura",
+    "category": "floorplans",
+    "categoryLabel": "Rzuty 3D & Karty",
     "description": "",
     "imageUrl": "/portfolio/jc-27.webp",
     "year": "2026",
@@ -377,7 +384,8 @@ export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
     "tags": [
       "4K CGI"
     ],
-    "featured": false
+    "featured": false,
+    "transparent": true
   },
   {
     "id": "jc-port-28",
@@ -508,8 +516,8 @@ export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
   {
     "id": "jc-port-37",
     "title": "Wizualizacja 3D #37",
-    "category": "architecture",
-    "categoryLabel": "Architektura",
+    "category": "floorplans",
+    "categoryLabel": "Rzuty 3D & Karty",
     "description": "",
     "imageUrl": "/portfolio/jc-37.webp",
     "year": "2026",
@@ -517,7 +525,8 @@ export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
     "tags": [
       "4K CGI"
     ],
-    "featured": false
+    "featured": false,
+    "transparent": true
   },
   {
     "id": "jc-port-38",
@@ -592,8 +601,8 @@ export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
   {
     "id": "jc-port-43",
     "title": "Wizualizacja 3D #43",
-    "category": "architecture",
-    "categoryLabel": "Architektura",
+    "category": "floorplans",
+    "categoryLabel": "Rzuty 3D & Karty",
     "description": "",
     "imageUrl": "/portfolio/jc-43.webp",
     "year": "2026",
@@ -601,13 +610,14 @@ export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
     "tags": [
       "4K CGI"
     ],
-    "featured": false
+    "featured": false,
+    "transparent": true
   },
   {
     "id": "jc-port-44",
     "title": "Wizualizacja 3D #44",
-    "category": "architecture",
-    "categoryLabel": "Architektura",
+    "category": "floorplans",
+    "categoryLabel": "Rzuty 3D & Karty",
     "description": "",
     "imageUrl": "/portfolio/jc-44.webp",
     "year": "2026",
@@ -615,7 +625,8 @@ export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
     "tags": [
       "4K CGI"
     ],
-    "featured": false
+    "featured": false,
+    "transparent": true
   },
   {
     "id": "jc-port-45",
@@ -718,8 +729,8 @@ export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
   {
     "id": "jc-port-52",
     "title": "Wizualizacja 3D #52",
-    "category": "architecture",
-    "categoryLabel": "Architektura",
+    "category": "floorplans",
+    "categoryLabel": "Rzuty 3D & Karty",
     "description": "",
     "imageUrl": "/portfolio/jc-52.webp",
     "year": "2026",
@@ -727,6 +738,7 @@ export const INITIAL_PORTFOLIO_PROJECTS: PortfolioProject[] = [
     "tags": [
       "4K CGI"
     ],
-    "featured": false
+    "featured": false,
+    "transparent": true
   }
 ];

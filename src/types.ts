@@ -119,6 +119,7 @@ export interface PortfolioProject {
   year?: string;
   tags: string[];
   featured?: boolean;
+  transparent?: boolean;
 }
 
 export interface Note {
