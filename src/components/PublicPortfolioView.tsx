@@ -260,10 +260,6 @@ export const PublicPortfolioView: React.FC<PublicPortfolioViewProps> = ({ projec
               </span>
             </h1>
 
-            <p className="text-sm sm:text-base text-neutral-400 max-w-3xl font-light leading-relaxed">
-              Tworzę fotorealistyczne wizualizacje architektury i wnętrz, precyzyjne rzuty 3D, karty lokali dla biur sprzedaży deweloperów, ujęcia z lotu ptaka (dron), a także wielkoformatowe banery na budowę oraz unikalne loga i branding nieruchomości.
-            </p>
-
             {/* Minimalist Specs & Services Strip */}
             <div className="flex flex-wrap items-center gap-y-3 gap-x-7 text-[11px] text-neutral-500 font-mono tracking-widest uppercase border-t border-neutral-900/80 pt-6">
               <span className="flex items-center gap-2">
