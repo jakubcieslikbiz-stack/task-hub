@@ -21,6 +21,7 @@ import {
 import confetti from 'canvas-confetti';
 import { getTaskRolloverInfo } from '../utils/taskRollover';
 import { VoiceTaskDetailsButton } from './VoiceTaskDetailsButton';
+import { TaskProjectDrawer } from './TaskProjectDrawer';
 
 interface TaskTableProps {
   tasks: Task[];
@@ -320,19 +321,25 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                       }`}
                     >
                       <div className="flex items-center gap-2">
-                        {hasSubtasks && (
-                          <button
-                            onClick={() => toggleRowExpanded(task.id)}
-                            className="p-1 rounded text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors -ml-2"
-                            title={isExpanded ? 'Zwiń podzadania' : 'Rozwiń podzadania'}
-                          >
-                            {isExpanded ? (
-                              <ChevronDown className="w-3.5 h-3.5 text-[#d99b5a]" />
-                            ) : (
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleRowExpanded(task.id);
+                          }}
+                          className={`p-1 rounded-lg transition-all -ml-2 shrink-0 ${
+                            isExpanded
+                              ? 'bg-[#2a1f18] text-[#d99b5a]'
+                              : 'text-[#8a7c70] hover:text-[#f5ede4] hover:bg-[#251b14]'
+                          }`}
+                          title={isExpanded ? 'Zwiń panel projektu i linki' : 'Rozwiń linki, Dysk Google, korekty i ustawienia projektu'}
+                        >
+                          {isExpanded ? (
+                            <ChevronDown className="w-3.5 h-3.5 text-[#d99b5a]" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          )}
+                        </button>
                         <div className="space-y-0.5">
                           <span
                             className={`text-sm font-medium tracking-tight block ${
@@ -671,8 +678,8 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                     </td>
                   </tr>
 
-                  {/* Expanded Subtasks Row */}
-                  {isExpanded && hasSubtasks && (
+                  {/* Expanded Project Links, Drive, Review, Notes & Subtasks Row */}
+                  {isExpanded && (
                     <tr
                       className={`border-b ${
                         isPersonal
@@ -682,45 +689,19 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                     >
                       <td
                         colSpan={8}
-                        className={`py-3 pl-12 pr-6 ${
+                        className={`py-3 pl-10 pr-6 ${
                           isPersonal ? 'border-l-4 border-l-[#7ec29a]' : ''
                         }`}
                       >
-                        <div
-                          className={`p-3.5 rounded-2xl border space-y-2 ${
-                            isPersonal
-                              ? 'bg-[#231a13] border-[#3d2f24]'
-                              : 'bg-[#17110d] border-[#2e231c]'
-                          }`}
-                        >
-                          <span className="text-[10px] font-mono uppercase tracking-wider text-[#9e8f82] block">
-                            Etapy i podzadania ({completedSubtasks}/{task.subtasks.length}):
-                          </span>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-                            {task.subtasks.map((st) => (
-                              <label
-                                key={st.id}
-                                className="flex items-center gap-2 p-2 rounded-xl bg-[#1c1510] border border-[#2e231c] hover:border-[#3d2f24] transition-colors cursor-pointer select-none"
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={st.completed}
-                                  onChange={() => onToggleSubtask(task.id, st.id)}
-                                  className="w-3.5 h-3.5 rounded border-[#3d2f24] bg-[#120e0a] text-[#7ec29a] focus:ring-0 focus:ring-offset-0 cursor-pointer"
-                                />
-                                <span
-                                  className={`text-xs ${
-                                    st.completed
-                                      ? 'line-through text-[#7a6b5e]'
-                                      : 'text-[#f5ede4]'
-                                  }`}
-                                >
-                                  {st.title}
-                                </span>
-                              </label>
-                            ))}
-                          </div>
-                        </div>
+                        <TaskProjectDrawer
+                          task={task}
+                          clientReview={clientReviewsByTaskId?.[task.id]}
+                          onOpenClientReview={onOpenClientReview}
+                          onEdit={onEdit}
+                          onToggleSubtask={onToggleSubtask}
+                          apiKey={apiKey}
+                          onQuickUpdateTask={onQuickUpdateTask}
+                        />
                       </td>
                     </tr>
                   )}

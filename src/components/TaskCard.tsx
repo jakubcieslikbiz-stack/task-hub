@@ -8,6 +8,7 @@ import {
   AlertCircle,
   MoreVertical,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Trash2,
   Edit2,
@@ -25,6 +26,7 @@ import {
 import confetti from 'canvas-confetti';
 import { getTaskRolloverInfo } from '../utils/taskRollover';
 import { VoiceTaskDetailsButton } from './VoiceTaskDetailsButton';
+import { TaskProjectDrawer } from './TaskProjectDrawer';
 
 interface TaskCardProps {
   task: Task;
@@ -66,6 +68,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   onQuickUpdateTask,
 }) => {
   const [showSubtasks, setShowSubtasks] = useState(false);
+  const [showProjectDrawer, setShowProjectDrawer] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const [isSendingEmail, setIsSendingEmail] = useState(false);
   const [emailSentStatus, setEmailSentStatus] = useState<string | null>(null);
@@ -162,17 +165,38 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           : 'border-[#2b211a]'
       } ${showMenu ? 'z-40' : 'z-0'}`}
     >
-      {/* Row 1: Clean Title + Action Icons (Mail & Menu) */}
+      {/* Row 1: Expand Arrow + Clean Title + Action Icons (Mail & Menu) */}
       <div className="flex items-start justify-between gap-2">
-        <h3
-          className={`text-base font-medium leading-snug break-words flex-1 min-w-0 pt-0.5 transition-all ${
-            isDone
-              ? 'line-through text-[#7a6b5e]'
-              : 'text-[#f5ede4]'
-          }`}
-        >
-          {task.title}
-        </h3>
+        <div className="flex items-start gap-2 flex-1 min-w-0">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowProjectDrawer((prev) => !prev);
+            }}
+            className={`mt-0.5 p-1 rounded-lg transition-all shrink-0 ${
+              showProjectDrawer
+                ? 'bg-[#2a1f18] text-[#d99b5a]'
+                : 'text-[#8a7c70] hover:text-[#f5ede4] hover:bg-[#251b14]'
+            }`}
+            title={showProjectDrawer ? 'Zwiń panel projektu' : 'Rozwiń linki, Dysk Google, korekty i ustawienia projektu'}
+          >
+            {showProjectDrawer ? (
+              <ChevronDown className="w-4 h-4 text-[#d99b5a]" />
+            ) : (
+              <ChevronRight className="w-4 h-4" />
+            )}
+          </button>
+          <h3
+            className={`text-base font-medium leading-snug break-words flex-1 min-w-0 pt-0.5 transition-all ${
+              isDone
+                ? 'line-through text-[#7a6b5e]'
+                : 'text-[#f5ede4]'
+            }`}
+          >
+            {task.title}
+          </h3>
+        </div>
 
         {/* Right action buttons: Quick Email & Menu */}
         <div className="flex items-center gap-0.5 relative shrink-0 -mr-1 -mt-1">
@@ -628,8 +652,23 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         </div>
       )}
 
-      {/* Subtasks expand list */}
-      {showSubtasks && totalSubtasks > 0 && (
+      {/* Expandable Project Links & Settings Drawer */}
+      {showProjectDrawer && (
+        <div className="mt-3">
+          <TaskProjectDrawer
+            task={task}
+            clientReview={clientReview}
+            onOpenClientReview={onOpenClientReview}
+            onEdit={onEdit}
+            onToggleSubtask={onToggleSubtask}
+            apiKey={apiKey}
+            onQuickUpdateTask={onQuickUpdateTask}
+          />
+        </div>
+      )}
+
+      {/* Subtasks expand list (when drawer is closed) */}
+      {!showProjectDrawer && showSubtasks && totalSubtasks > 0 && (
         <div className="mt-3 space-y-1.5 pl-2 border-l border-[#382b20]">
           {task.subtasks.map((st) => (
             <div
