@@ -470,6 +470,20 @@ export function buildGoogleAppsScriptCode(secret: string, rootFolderName?: strin
 const SECRET_TOKEN = '${safeSecret}';
 const DEFAULT_ROOT_FOLDER = '${safeRoot}';
 const TASKHUB_BRIDGE_URL = 'https://task-hub-pied-delta.vercel.app/api/drive-bridge';
+const CO_OWNER_EMAIL = 'jc.visualization.studio@gmail.com';
+
+function ensureCoOwnerAccess(folder) {
+  if (!folder || !CO_OWNER_EMAIL) return;
+  try {
+    var editors = folder.getEditors();
+    for (var i = 0; i < editors.length; i++) {
+      if (String(editors[i].getEmail() || '').toLowerCase() === CO_OWNER_EMAIL.toLowerCase()) {
+        return;
+      }
+    }
+    folder.addEditor(CO_OWNER_EMAIL);
+  } catch (e) {}
+}
 
 function jsonOut(obj) {
   return ContentService
@@ -571,13 +585,15 @@ function getOrCreateProjectStructure(rootName, folderName, existingFolderId) {
   }
   if (!projectFolder) {
     var root = getOrCreateFolder(DriveApp.getRootFolder(), rootName || DEFAULT_ROOT_FOLDER);
+    ensureCoOwnerAccess(root);
     projectFolder = getOrCreateFolder(root, folderName || ('projekt_' + new Date().toISOString().slice(0, 10)));
   }
 
-  // Folder główny projektu pozostaje PRYWATNY (tylko Ty), aby folder "Dokumentacja" NIE odziedziczył dostępu z linku
+  // Folder główny projektu pozostaje PRYWATNY (tylko Twoje konta), aby folder "Dokumentacja" NIE odziedziczył dostępu z linku
   try {
     projectFolder.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
   } catch (e) {}
+  ensureCoOwnerAccess(projectFolder);
 
   // 4 stałe podfoldery wewnątrz folderu klienta:
   var docsFolder = getOrCreateFolder(projectFolder, 'Dokumentacja');
@@ -586,12 +602,16 @@ function getOrCreateProjectStructure(rootName, folderName, existingFolderId) {
   var revisionsFolder = getOrCreateFolder(projectFolder, 'Korekty');
 
   // Uprawnienia:
-  // - Dokumentacja: TYLKO TY (prywatny)
-  // - Ujęcia wstępne, Ujęcia finalne, Korekty: Każda osoba z linkiem może wyświetlać
+  // - Dokumentacja: TYLKO TWOJE KONTA (prywatny dla linku)
+  // - Ujęcia wstępne, Ujęcia finalne, Korekty: Każda osoba z linkiem może wyświetlać + oba Twoje konta mają edycję
   try { docsFolder.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE); } catch (e) {}
+  ensureCoOwnerAccess(docsFolder);
   try { previewFolder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+  ensureCoOwnerAccess(previewFolder);
   try { finalFolder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+  ensureCoOwnerAccess(finalFolder);
   try { revisionsFolder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+  ensureCoOwnerAccess(revisionsFolder);
 
   return {
     projectFolder: projectFolder,
@@ -619,9 +639,15 @@ function doPost(e) {
 
     if (action === 'ping') {
       const root = getOrCreateFolder(DriveApp.getRootFolder(), rootName);
+      ensureCoOwnerAccess(root);
+      var existingSub = root.getFolders();
+      while (existingSub.hasNext()) {
+        var sf = existingSub.next();
+        if (!sf.isTrashed()) ensureCoOwnerAccess(sf);
+      }
       return jsonOut({
         ok: true,
-        message: 'Połączono! Folder główny: ' + root.getName(),
+        message: 'Połączono! Folder główny: ' + root.getName() + ' (udostępniono też dla ' + CO_OWNER_EMAIL + ')',
         rootFolderUrl: root.getUrl(),
       });
     }
