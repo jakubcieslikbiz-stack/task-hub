@@ -65,6 +65,10 @@ export interface Task {
   isCarriedOver?: boolean; // Czy zlecenie przeszło automatycznie z poprzedniego miesiąca
   carriedOverFromMonth?: string; // np. "2026-11" (miesiąc bazowy, z którego zlecenie przeszło)
   originalDueDate?: string; // Pierwotny deadline przed automatycznym przeniesieniem
+  needsDetails?: boolean; // Zadanie utworzone z materiałów klienta — wymaga uzupełnienia ceny/terminu (np. głosowo)
+  clientEmail?: string; // Adres e-mail klienta z formularza materiałów
+  driveFolderUrl?: string; // Link do folderu klienta na Dysku Google
+  driveSubfolders?: ClientUploadDriveSubfolders; // Linki do 4 podfolderów
 }
 
 export function isTaskPaid(task: Task): boolean {

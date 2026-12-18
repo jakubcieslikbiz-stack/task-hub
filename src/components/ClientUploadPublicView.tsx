@@ -3,6 +3,8 @@ import type { ClientUploadedFile, ClientUploadRequest } from '../types';
 import {
   fetchClientUploadByToken,
   formatFileSize,
+  generateUploadToken,
+  UNIVERSAL_UPLOAD_TOKEN,
 } from '../lib/clientUpload';
 import {
   UploadCloud,
@@ -104,13 +106,29 @@ function fileToBase64(file: File): Promise<string> {
 }
 
 export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ token }) => {
-  const [uploadReq, setUploadReq] = useState<ClientUploadRequest | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const isUniversal = token === UNIVERSAL_UPLOAD_TOKEN;
+  const [submissionId] = useState<string>(() => (isUniversal ? generateUploadToken() : token));
+  const [uploadReq, setUploadReq] = useState<ClientUploadRequest | null>(() =>
+    isUniversal
+      ? {
+          token: UNIVERSAL_UPLOAD_TOKEN,
+          projectTitle: 'Przekazanie materiałów do projektu',
+          studioInstructions:
+            'Proszę podać imię i nazwisko (lub nazwę firmy), adres e-mail oraz przeciągnąć pliki projektowe (rzuty DWG/PDF, wytyczne, zdjęcia działki lub inspiracje).',
+          status: 'waiting_client',
+          files: [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        }
+      : null
+  );
+  const [isLoading, setIsLoading] = useState(!isUniversal);
   const [notFound, setNotFound] = useState(false);
   const [driveConfigured, setDriveConfigured] = useState<boolean | null>(null);
 
   const [queue, setQueue] = useState<QueuedFileItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
+  const [projectTitleInput, setProjectTitleInput] = useState('');
   const [clientName, setClientName] = useState('');
   const [clientEmail, setClientEmail] = useState('');
   const [clientNotes, setClientNotes] = useState('');
@@ -126,10 +144,10 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
   useEffect(() => {
     let active = true;
     async function load() {
-      setIsLoading(true);
+      if (!isUniversal) setIsLoading(true);
       try {
         const [record, statusRes] = await Promise.all([
-          fetchClientUploadByToken(token),
+          isUniversal ? Promise.resolve(null) : fetchClientUploadByToken(token),
           fetch('/api/drive-bridge', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -141,14 +159,16 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
 
         if (!active) return;
 
-        if (!record) {
-          setNotFound(true);
-        } else {
-          setUploadReq(record);
-          setClientName(record.clientName || '');
-          setClientEmail(record.clientEmail || '');
-          setClientNotes(record.clientNotes || '');
-          setExternalLink(record.externalLink || '');
+        if (!isUniversal) {
+          if (!record) {
+            setNotFound(true);
+          } else {
+            setUploadReq(record);
+            setClientName(record.clientName || '');
+            setClientEmail(record.clientEmail || '');
+            setClientNotes(record.clientNotes || '');
+            setExternalLink(record.externalLink || '');
+          }
         }
         setDriveConfigured(Boolean(statusRes?.configured));
       } finally {
@@ -159,7 +179,7 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, isUniversal]);
 
   const addFilesToQueue = (fileList: FileList | File[]) => {
     const filesArr = Array.from(fileList || []);
@@ -209,6 +229,16 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
       clientNotes.trim().length > 0 ||
       externalLink.trim().length > 0;
 
+    if (isUniversal && !clientName.trim() && !clientEmail.trim()) {
+      setSubmitError('Podaj proszę swoje imię / nazwę firmy oraz adres e-mail, abyśmy mogli przypisać materiały do projektu.');
+      return;
+    }
+
+    if (isUniversal && !clientEmail.trim()) {
+      setSubmitError('Podaj proszę swój adres e-mail — na jego podstawie automatycznie utworzy się Twój folder projektowy.');
+      return;
+    }
+
     if (!hasAnything) {
       setSubmitError('Dodaj przynajmniej jeden plik, link lub wpisz krótkie wytyczne przed wysłaniem.');
       return;
@@ -248,7 +278,9 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               action: 'init_upload',
-              token: uploadReq.token,
+              token: isUniversal ? UNIVERSAL_UPLOAD_TOKEN : uploadReq.token,
+              submissionId,
+              projectTitle: isUniversal ? projectTitleInput.trim() || undefined : uploadReq.projectTitle,
               clientName: clientName.trim() || undefined,
               clientEmail: clientEmail.trim() || undefined,
               fileName: item.file.name,
@@ -290,7 +322,9 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                   action: 'upload_small',
-                  token: uploadReq.token,
+                  token: isUniversal ? UNIVERSAL_UPLOAD_TOKEN : uploadReq.token,
+                  submissionId,
+                  projectTitle: isUniversal ? projectTitleInput.trim() || undefined : uploadReq.projectTitle,
                   clientName: clientName.trim() || undefined,
                   clientEmail: clientEmail.trim() || undefined,
                   fileName: item.file.name,
@@ -353,13 +387,15 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
         return;
       }
 
-      // 3. Finalize: save WYTYCZNE-KLIENTA.txt on Drive, update Supabase, email Jakub
+      // 3. Finalize: save WYTYCZNE-KLIENTA.txt on Drive, update Supabase, auto-create TaskHub task, email Jakub
       const finRes = await fetch('/api/drive-bridge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'finalize',
-          token: uploadReq.token,
+          token: isUniversal ? UNIVERSAL_UPLOAD_TOKEN : uploadReq.token,
+          submissionId,
+          projectTitle: isUniversal ? projectTitleInput.trim() || undefined : uploadReq.projectTitle,
           clientName: clientName.trim() || undefined,
           clientEmail: clientEmail.trim() || undefined,
           clientNotes: clientNotes.trim(),
@@ -630,20 +666,36 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
             </div>
           )}
 
-          {/* Optional Notes & External Link */}
+          {/* Client Info & Notes */}
           <div className="rounded-3xl bg-[#15100c] border border-[#2a2019] p-5 sm:p-6 space-y-4">
             <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#9e8f82]">
               <Sparkles className="w-3.5 h-3.5 text-[#d99b5a]" />
-              <span>Dodatkowe informacje (opcjonalne)</span>
+              <span>{isUniversal ? 'Twoje dane i wytyczne do projektu' : 'Dodatkowe informacje (opcjonalne)'}</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-[11px] text-[#9e8f82] mb-1.5">
-                  Twój adres e-mail
+                  Imię i nazwisko / Firma {isUniversal ? <span className="text-[#d99b5a]">*</span> : ''}
+                </label>
+                <input
+                  type="text"
+                  required={isUniversal}
+                  value={clientName}
+                  onChange={(e) => setClientName(e.target.value)}
+                  disabled={isSubmitting}
+                  placeholder="np. Jan Kowalski / Nazwa firmy"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0f0b09] border border-[#2e231c] focus:border-[#d99b5a] text-sm text-[#f5ede4] placeholder-[#5e5248] outline-none transition-colors"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-[#9e8f82] mb-1.5">
+                  Twój adres e-mail {isUniversal ? <span className="text-[#d99b5a]">*</span> : ''}
                 </label>
                 <input
                   type="email"
+                  required={isUniversal}
                   value={clientEmail}
                   onChange={(e) => setClientEmail(e.target.value)}
                   disabled={isSubmitting}
@@ -651,21 +703,23 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#0f0b09] border border-[#2e231c] focus:border-[#7ec29a] text-sm text-[#f5ede4] placeholder-[#5e5248] outline-none transition-colors"
                 />
               </div>
+            </div>
 
+            {isUniversal && (
               <div>
                 <label className="block text-[11px] text-[#9e8f82] mb-1.5">
-                  Imię i nazwisko / Firma
+                  Nazwa inwestycji / projektu (opcjonalnie)
                 </label>
                 <input
                   type="text"
-                  value={clientName}
-                  onChange={(e) => setClientName(e.target.value)}
+                  value={projectTitleInput}
+                  onChange={(e) => setProjectTitleInput(e.target.value)}
                   disabled={isSubmitting}
-                  placeholder="np. Jan Kowalski"
+                  placeholder="np. Osiedle Parkowe – 4 ujęcia zewnętrzne"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#0f0b09] border border-[#2e231c] focus:border-[#d99b5a] text-sm text-[#f5ede4] placeholder-[#5e5248] outline-none transition-colors"
                 />
               </div>
-            </div>
+            )}
 
             <div>
               <label className="block text-[11px] text-[#9e8f82] mb-1.5 flex items-center gap-1">

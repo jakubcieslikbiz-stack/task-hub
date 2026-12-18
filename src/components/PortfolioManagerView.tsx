@@ -6,9 +6,12 @@ import {
   getClientReviewPublicUrl,
 } from '../lib/clientReview';
 import {
+  buildUniversalUploadEmailTemplates,
   formatFileSize,
   getClientUploadLocalUrl,
   getClientUploadPublicUrl,
+  getUniversalUploadLocalUrl,
+  getUniversalUploadPublicUrl,
 } from '../lib/clientUpload';
 import {
   Copy,
@@ -31,6 +34,7 @@ import {
   Loader2,
   UploadCloud,
   FolderOpen,
+  Mail,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -77,6 +81,8 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
   const [copiedReviewToken, setCopiedReviewToken] = useState<string | null>(null);
   const [deletingReviewToken, setDeletingReviewToken] = useState<string | null>(null);
   const [copiedUploadToken, setCopiedUploadToken] = useState<string | null>(null);
+  const [copiedUniversalUpload, setCopiedUniversalUpload] = useState(false);
+  const [copiedUniversalMail, setCopiedUniversalMail] = useState(false);
   const [deletingUploadToken, setDeletingUploadToken] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<PortfolioProject | null>(null);
@@ -153,6 +159,57 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
       colors: ['#7ec29a', '#d99b5a', '#f5ede4'],
     });
     setTimeout(() => setCopiedUploadToken((curr) => (curr === token ? null : curr)), 2500);
+  };
+
+  const universalUploadUrl = getUniversalUploadPublicUrl();
+  const universalUploadLocalUrl = getUniversalUploadLocalUrl();
+
+  const handleCopyUniversalUploadLink = () => {
+    navigator.clipboard.writeText(universalUploadUrl);
+    setCopiedUniversalUpload(true);
+    confetti({
+      particleCount: 40,
+      spread: 55,
+      origin: { y: 0.75 },
+      colors: ['#7ec29a', '#d99b5a', '#f5ede4'],
+    });
+    setTimeout(() => setCopiedUniversalUpload(false), 2400);
+  };
+
+  const handleOpenUniversalUploadGmail = async () => {
+    const tpl = buildUniversalUploadEmailTemplates()[0];
+    const esc = (s: string) =>
+      s
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\n/g, '<br>');
+    const html = `<div style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.6; color: #222222;">
+  <p style="margin: 0 0 12px;">${esc(tpl.bodyBefore)}</p>
+  <p style="margin: 0 0 14px;">👉 <a href="${universalUploadUrl}" style="color: #1f7a4c; font-weight: 600; text-decoration: underline;">${esc(tpl.linkLabel)}</a></p>
+  <p style="margin: 0;">${esc(tpl.bodyAfter)}</p>
+</div>`;
+    const plain = `${tpl.bodyBefore}\n\n👉 ${tpl.linkLabel}: ${universalUploadUrl}\n\n${tpl.bodyAfter}`;
+
+    try {
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        const item = new ClipboardItem({
+          'text/html': new Blob([html], { type: 'text/html' }),
+          'text/plain': new Blob([plain], { type: 'text/plain' }),
+        });
+        await navigator.clipboard.write([item]);
+      } else {
+        await navigator.clipboard.writeText(plain);
+      }
+    } catch {
+      await navigator.clipboard.writeText(plain).catch(() => {});
+    }
+
+    setCopiedUniversalMail(true);
+    setTimeout(() => setCopiedUniversalMail(false), 2800);
+
+    const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&su=${encodeURIComponent(tpl.subject)}`;
+    window.open(gmailUrl, '_blank', 'noopener,noreferrer');
   };
 
   const handleOpenNewUploadModal = () => {
@@ -673,10 +730,10 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
           <div>
             <h3 className="text-lg font-light text-[#f5ede4] flex items-center gap-2">
               <UploadCloud className="w-5 h-5 text-[#7ec29a]" />
-              <span>Strefy odbioru materiałów od klientów ({clientUploads.length})</span>
+              <span>Odbiór materiałów od klientów ({clientUploads.length})</span>
             </h3>
             <p className="text-xs text-[#9e8f82]">
-              Prywatne strony, na których klient wrzuca pliki (DWG, PDF, SKP, zdjęcia) i wytyczne — wszystko automatycznie trafia do nowego folderu na Twoim Dysku Google.
+              Jeden stały link dla każdego klienta po akceptacji oferty — pliki tworzą folder z jego maila na Dysku Google i automatycznie dodają zlecenie „Do uzupełnienia” z mikrofonem 🎤.
             </p>
           </div>
 
@@ -695,11 +752,61 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
             <button
               type="button"
               onClick={handleOpenNewUploadModal}
-              className="px-5 py-2.5 rounded-full bg-[#7ec29a] hover:bg-[#93d4ae] text-[#100c09] text-xs font-semibold shadow-md flex items-center gap-1.5 transition-all active:scale-95"
+              className="px-4 py-2.5 rounded-full bg-[#1f1712] hover:bg-[#2a1f18] border border-[#3a2b20] text-[#c4b5a5] hover:text-[#f5ede4] text-xs font-medium flex items-center gap-1.5 transition-all active:scale-95"
+              title="Opcjonalnie utwórz link przypisany do konkretnego istniejącego zlecenia"
             >
-              <Plus className="w-4 h-4" />
-              <span>Nowy link na materiały</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>Link dla konkretnego zlecenia</span>
             </button>
+          </div>
+        </div>
+
+        {/* Permanent Universal Client Upload Link Bar */}
+        <div className="p-4 rounded-2xl bg-[#121c16]/90 border border-[#7ec29a]/40 shadow-lg space-y-3">
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#7ec29a]">
+                <UploadCloud className="w-4 h-4" />
+                <span>Stały uniwersalny link dla wszystkich nowych klientów</span>
+              </div>
+              <p className="text-[11px] text-[#9ebaa8]">
+                Wysyłaj zawsze ten sam link — każdy klient dostaje pusty formularz, a po wysłaniu tworzy się jego folder na Dysku + zadanie „Do uzupełnienia”.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <input
+                type="text"
+                readOnly
+                value={universalUploadUrl}
+                className="w-full sm:w-72 px-3 py-1.5 bg-[#0e1511] rounded-xl border border-[#2a4033] text-[#f5ede4] text-xs font-mono select-all focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleCopyUniversalUploadLink}
+                className="px-3.5 py-1.5 rounded-xl bg-[#f5ede4] hover:bg-white text-[#120e0a] text-xs font-semibold shadow-md flex items-center gap-1.5 transition-all active:scale-95"
+              >
+                {copiedUniversalUpload ? <Check className="w-3.5 h-3.5 text-[#2d7a4f]" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedUniversalUpload ? 'Skopiowano' : 'Kopiuj link'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenUniversalUploadGmail}
+                className="px-3.5 py-1.5 rounded-xl bg-[#7ec29a] hover:bg-[#93d4ae] text-[#100c09] text-xs font-semibold shadow-md flex items-center gap-1.5 transition-all active:scale-95"
+                title="Kopiuje gotowy mail z ukrytym linkiem i otwiera Gmail — wklej Ctrl+V"
+              >
+                <Mail className="w-3.5 h-3.5" />
+                <span>{copiedUniversalMail ? 'Skopiowano (Ctrl+V w Gmailu)' : 'Wyślij w Gmailu'}</span>
+              </button>
+              <a
+                href={universalUploadLocalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 rounded-xl bg-[#140f0c] hover:bg-[#1e1713] text-[#d99b5a] border border-[#2e231c] text-xs font-medium flex items-center gap-1.5 transition-all"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>Podgląd</span>
+              </a>
+            </div>
           </div>
         </div>
 

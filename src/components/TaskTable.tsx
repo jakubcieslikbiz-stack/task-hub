@@ -16,9 +16,11 @@ import {
   MessageSquare,
   RotateCcw,
   Eye,
+  FolderOpen,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { getTaskRolloverInfo } from '../utils/taskRollover';
+import { VoiceTaskDetailsButton } from './VoiceTaskDetailsButton';
 
 interface TaskTableProps {
   tasks: Task[];
@@ -32,6 +34,11 @@ interface TaskTableProps {
   onToggleWaitingForFeedback?: (id: string) => void;
   clientReviewsByTaskId?: Record<string, ClientReviewIndexItem>;
   onOpenClientReview?: (task: Task) => void;
+  apiKey?: string;
+  onQuickUpdateTask?: (
+    taskId: string,
+    updates: { price?: number; startDate?: string; dueDate?: string; needsDetails?: boolean }
+  ) => void;
 }
 
 const PRIORITY_BADGES: Record<Priority, { label: string; className: string }> = {
@@ -132,6 +139,8 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   onToggleWaitingForFeedback,
   clientReviewsByTaskId,
   onOpenClientReview,
+  apiKey,
+  onQuickUpdateTask,
 }) => {
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [sendingEmailId, setSendingEmailId] = useState<string | null>(null);
@@ -350,6 +359,27 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                                 </span>
                               );
                             })()}
+                            {task.needsDetails && onQuickUpdateTask && (
+                              <VoiceTaskDetailsButton
+                                task={task}
+                                apiKey={apiKey}
+                                onApplyDetails={onQuickUpdateTask}
+                                compact
+                              />
+                            )}
+                            {task.driveFolderUrl && (
+                              <a
+                                href={task.driveFolderUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-mono font-semibold bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/35 hover:bg-[#7ec29a]/25 whitespace-nowrap shrink-0 transition-colors"
+                                title="Otwórz folder projektu na Dysku Google"
+                              >
+                                <FolderOpen className="w-2.5 h-2.5 shrink-0" />
+                                <span>Dysk</span>
+                              </a>
+                            )}
                             {task.status === 'todo' && (
                               <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#9333ea]/20 text-[#e9d5ff] border border-[#a855f7]/30">
                                 📋 Do decyzji

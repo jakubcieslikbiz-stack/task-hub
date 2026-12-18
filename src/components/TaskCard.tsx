@@ -20,9 +20,11 @@ import {
   MessageSquare,
   RotateCcw,
   Eye,
+  FolderOpen,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { getTaskRolloverInfo } from '../utils/taskRollover';
+import { VoiceTaskDetailsButton } from './VoiceTaskDetailsButton';
 
 interface TaskCardProps {
   task: Task;
@@ -35,6 +37,11 @@ interface TaskCardProps {
   onToggleWaitingForFeedback?: (id: string) => void;
   clientReview?: ClientReviewIndexItem;
   onOpenClientReview?: (task: Task) => void;
+  apiKey?: string;
+  onQuickUpdateTask?: (
+    taskId: string,
+    updates: { price?: number; startDate?: string; dueDate?: string; needsDetails?: boolean }
+  ) => void;
 }
 
 const PRIORITY_CONFIG: Record<Priority, { label: string; color: string; badge: string }> = {
@@ -55,6 +62,8 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   onToggleWaitingForFeedback,
   clientReview,
   onOpenClientReview,
+  apiKey,
+  onQuickUpdateTask,
 }) => {
   const [showSubtasks, setShowSubtasks] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
@@ -354,6 +363,30 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           </div>
         </div>
       </div>
+
+      {(task.needsDetails || task.driveFolderUrl) && (
+        <div className="mt-2 flex items-center gap-2 flex-wrap">
+          {task.needsDetails && onQuickUpdateTask && (
+            <VoiceTaskDetailsButton
+              task={task}
+              apiKey={apiKey}
+              onApplyDetails={onQuickUpdateTask}
+            />
+          )}
+          {task.driveFolderUrl && (
+            <a
+              href={task.driveFolderUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/35 hover:bg-[#7ec29a]/25 transition-colors"
+            >
+              <FolderOpen className="w-3 h-3" />
+              <span>Folder na Dysku Google</span>
+            </a>
+          )}
+        </div>
+      )}
 
       {task.description && (
         <p className="mt-1 text-sm text-[#9e8f82] line-clamp-2 leading-relaxed font-light">

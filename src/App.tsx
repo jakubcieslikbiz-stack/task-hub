@@ -2206,9 +2206,16 @@ export function App() {
           const isNewlyCompleted =
             taskData.status === 'done' && (!t.completedAt || t.status !== 'done');
           const isPaid = taskData.isPaid !== undefined ? taskData.isPaid : Boolean(t.isPaid || t.status === 'paid');
+          const resolvedPrice = taskData.price !== undefined ? taskData.price : t.price;
+          const resolvedDue = taskData.dueDate !== undefined ? taskData.dueDate : t.dueDate;
+          const stillNeedsDetails =
+            taskData.needsDetails !== undefined
+              ? taskData.needsDetails
+              : t.needsDetails && !resolvedPrice && !resolvedDue;
           return {
             ...t,
             ...taskData,
+            needsDetails: stillNeedsDetails ? true : undefined,
             isPaid,
             paidAt: isPaid ? (t.paidAt || new Date().toISOString()) : undefined,
             completedAt: isNewlyCompleted ? new Date().toISOString() : taskData.completedAt || t.completedAt,
@@ -2246,6 +2253,27 @@ export function App() {
     checkBusinessGoalCelebration(tasks, updated);
     setTasks(updated);
     syncTasksToCloud(updated);
+  };
+
+  const handleQuickUpdateTaskDetails = (
+    taskId: string,
+    updates: { price?: number; startDate?: string; dueDate?: string; needsDetails?: boolean }
+  ) => {
+    setTasks((prev) => {
+      const updated = prev.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              ...(updates.price !== undefined ? { price: updates.price } : {}),
+              ...(updates.startDate !== undefined ? { startDate: updates.startDate } : {}),
+              ...(updates.dueDate !== undefined ? { dueDate: updates.dueDate } : {}),
+              needsDetails: updates.needsDetails === false ? undefined : t.needsDetails,
+            }
+          : t
+      );
+      syncTasksToCloud(updated);
+      return updated;
+    });
   };
 
   const handleDeleteTask = (id: string) => {
@@ -3495,6 +3523,8 @@ export function App() {
                         if (existingRev) markClientReviewSeen(existingRev);
                         setReviewModalState({ task: t, token: existingRev?.token || null });
                       }}
+                      apiKey={apiKey}
+                      onQuickUpdateTask={handleQuickUpdateTaskDetails}
                     />
                   </div>
                   {/* Mobile: Always Cards */}
@@ -3516,6 +3546,8 @@ export function App() {
                           if (existingRev) markClientReviewSeen(existingRev);
                           setReviewModalState({ task: t, token: existingRev?.token || null });
                         }}
+                        apiKey={apiKey}
+                        onQuickUpdateTask={handleQuickUpdateTaskDetails}
                       />
                     ))}
                   </div>

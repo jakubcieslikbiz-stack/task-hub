@@ -329,15 +329,52 @@ export default async function handler(req, res) {
       return res.status(200).json(result);
     }
 
-    // All client-facing actions require a valid client_upload:<token> in Supabase
-    const token = typeof body.token === 'string' ? body.token.trim() : '';
-    if (!token || !/^[a-zA-Z0-9_-]{6,64}$/.test(token)) {
-      return res.status(400).json({ ok: false, error: 'Nieprawidłowy link projektu.' });
+    // All client-facing actions support either:
+    // - Universal permanent link: token === 'universal' + fresh submissionId (jcu-...)
+    // - Specific per-project token already stored in Supabase (client_upload:<token>)
+    const rawToken = typeof body.token === 'string' ? body.token.trim() : '';
+    const isUniversal = rawToken === 'universal';
+    const submissionId =
+      typeof body.submissionId === 'string' && /^[a-zA-Z0-9_-]{6,64}$/.test(body.submissionId.trim())
+        ? body.submissionId.trim()
+        : '';
+
+    const effectiveToken = isUniversal ? submissionId : rawToken;
+    if (!effectiveToken || !/^[a-zA-Z0-9_-]{6,64}$/.test(effectiveToken)) {
+      return res.status(400).json({ ok: false, error: 'Nieprawidłowy identyfikator sesji przesyłania.' });
     }
 
-    const uploadRecord = await readStateKey(`${CLIENT_UPLOAD_KEY_PREFIX}${token}`);
+    let uploadRecord = await readStateKey(`${CLIENT_UPLOAD_KEY_PREFIX}${effectiveToken}`);
     if (!uploadRecord || !uploadRecord.token) {
-      return res.status(404).json({ ok: false, error: 'Nie znaleziono strony odbioru materiałów.' });
+      if (isUniversal) {
+        const nowIso = new Date().toISOString();
+        const emailPrefix = extractEmailPrefix(body.clientEmail || '');
+        const cleanProj =
+          typeof body.projectTitle === 'string' && body.projectTitle.trim()
+            ? body.projectTitle.trim()
+            : '';
+        const cleanClient =
+          typeof body.clientName === 'string' && body.clientName.trim()
+            ? body.clientName.trim()
+            : '';
+        const derivedTitle =
+          cleanClient && cleanProj && !cleanProj.toLowerCase().includes(cleanClient.toLowerCase())
+            ? `${cleanClient} – ${cleanProj}`
+            : cleanProj || cleanClient || emailPrefix || 'Nowy projekt z materiałów';
+
+        uploadRecord = {
+          token: effectiveToken,
+          projectTitle: derivedTitle,
+          clientName: cleanClient || undefined,
+          clientEmail: typeof body.clientEmail === 'string' ? body.clientEmail.trim() || undefined : undefined,
+          status: 'waiting_client',
+          files: [],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+      } else {
+        return res.status(404).json({ ok: false, error: 'Nie znaleziono strony odbioru materiałów.' });
+      }
     }
 
     const driveSettings = await readStateKey(DRIVE_SETTINGS_KEY);
@@ -384,9 +421,11 @@ export default async function handler(req, res) {
       });
 
       // Persist folder ID/URL & subfolders immediately so subsequent files land in the exact same Drive folder
-      if (result.folderId && (result.folderId !== uploadRecord.driveFolderId || result.subfolders)) {
+      if (result.folderId && (result.folderId !== uploadRecord.driveFolderId || result.subfolders || isUniversal)) {
         const updatedRecord = {
           ...uploadRecord,
+          clientName:
+            (typeof body.clientName === 'string' && body.clientName.trim()) || uploadRecord.clientName,
           clientEmail: effectiveClientEmail || uploadRecord.clientEmail,
           driveFolderId: result.folderId,
           driveFolderUrl: result.folderUrl || uploadRecord.driveFolderUrl,
@@ -394,7 +433,7 @@ export default async function handler(req, res) {
           driveSubfolders: result.subfolders || uploadRecord.driveSubfolders,
           updatedAt: new Date().toISOString(),
         };
-        await upsertStateKey(`${CLIENT_UPLOAD_KEY_PREFIX}${token}`, updatedRecord);
+        await upsertStateKey(`${CLIENT_UPLOAD_KEY_PREFIX}${effectiveToken}`, updatedRecord);
       }
 
       return res.status(200).json({
@@ -435,9 +474,11 @@ export default async function handler(req, res) {
         contentBase64,
       });
 
-      if (result.folderId && (result.folderId !== uploadRecord.driveFolderId || result.subfolders)) {
+      if (result.folderId && (result.folderId !== uploadRecord.driveFolderId || result.subfolders || isUniversal)) {
         const updatedRecord = {
           ...uploadRecord,
+          clientName:
+            (typeof body.clientName === 'string' && body.clientName.trim()) || uploadRecord.clientName,
           clientEmail: effectiveClientEmail || uploadRecord.clientEmail,
           driveFolderId: result.folderId,
           driveFolderUrl: result.folderUrl || uploadRecord.driveFolderUrl,
@@ -445,7 +486,7 @@ export default async function handler(req, res) {
           driveSubfolders: result.subfolders || uploadRecord.driveSubfolders,
           updatedAt: new Date().toISOString(),
         };
-        await upsertStateKey(`${CLIENT_UPLOAD_KEY_PREFIX}${token}`, updatedRecord);
+        await upsertStateKey(`${CLIENT_UPLOAD_KEY_PREFIX}${effectiveToken}`, updatedRecord);
       }
 
       return res.status(200).json({
@@ -459,7 +500,8 @@ export default async function handler(req, res) {
       });
     }
 
-    // 5. Finalize submission: save WYTYCZNE-KLIENTA.txt on Drive, update Supabase record + index, notify Jakub by email
+    // 5. Finalize submission: save WYTYCZNE-KLIENTA.txt on Drive, update Supabase record + index,
+    //    auto-create (or update) TaskHub task with needsDetails=true ("Do uzupełnienia"), and notify Jakub by email
     if (action === 'finalize') {
       const nowIso = new Date().toISOString();
       const uploadedFiles = Array.isArray(body.uploadedFiles) ? body.uploadedFiles : [];
@@ -468,6 +510,15 @@ export default async function handler(req, res) {
           ? body.clientName.trim()
           : uploadRecord.clientName;
       const clientEmail = effectiveClientEmail || undefined;
+      const customProjTitle =
+        typeof body.projectTitle === 'string' && body.projectTitle.trim()
+          ? body.projectTitle.trim()
+          : '';
+      const resolvedProjectTitle =
+        customProjTitle && clientName && !customProjTitle.toLowerCase().includes(clientName.toLowerCase())
+          ? `${clientName} – ${customProjTitle}`
+          : customProjTitle || uploadRecord.projectTitle || clientName || extractEmailPrefix(clientEmail) || 'Nowy projekt';
+
       const clientNotes =
         typeof body.clientNotes === 'string' ? body.clientNotes.trim() : uploadRecord.clientNotes || '';
       const externalLink =
@@ -508,7 +559,7 @@ export default async function handler(req, res) {
             rootFolderName,
             folderName: driveFolderName,
             existingFolderId: driveFolderId || '',
-            projectTitle: uploadRecord.projectTitle,
+            projectTitle: resolvedProjectTitle,
             clientName: clientName || '',
             clientEmail: clientEmail || '',
             clientNotes,
@@ -524,8 +575,75 @@ export default async function handler(req, res) {
         }
       }
 
+      // Auto-create or update Task in TaskHub (`tasks` key in taskhub_state)
+      let linkedTaskId = uploadRecord.taskId;
+      let createdNewTask = false;
+      try {
+        const existingTasksRaw = await readStateKey('tasks');
+        const tasksList = Array.isArray(existingTasksRaw) ? existingTasksRaw : [];
+        const noteLines = [];
+        if (clientEmail) noteLines.push(`E-mail klienta: ${clientEmail}`);
+        if (mergedFiles.length > 0) {
+          noteLines.push(
+            `Materiały (${mergedFiles.length} ${mergedFiles.length === 1 ? 'plik' : 'plików'}): ${mergedFiles
+              .slice(0, 6)
+              .map((f) => f.name)
+              .join(', ')}${mergedFiles.length > 6 ? '…' : ''}`
+          );
+        }
+        if (clientNotes) noteLines.push(`Wytyczne: ${clientNotes}`);
+        if (externalLink) noteLines.push(`Link zewnętrzny: ${externalLink}`);
+        if (driveFolderUrl) noteLines.push(`Dysk Google: ${driveFolderUrl}`);
+        const builtNotes = noteLines.join('\n');
+
+        const existingTaskIdx = linkedTaskId
+          ? tasksList.findIndex((t) => t && t.id === linkedTaskId)
+          : -1;
+
+        if (existingTaskIdx >= 0) {
+          const prevTask = tasksList[existingTaskIdx];
+          const combinedNotes = prevTask.notes
+            ? prevTask.notes.includes(driveFolderUrl || '###')
+              ? prevTask.notes
+              : `${prevTask.notes}\n\n${builtNotes}`
+            : builtNotes;
+          tasksList[existingTaskIdx] = {
+            ...prevTask,
+            clientEmail: clientEmail || prevTask.clientEmail,
+            driveFolderUrl: driveFolderUrl || prevTask.driveFolderUrl,
+            driveSubfolders: driveSubfolders || prevTask.driveSubfolders,
+            notes: combinedNotes || prevTask.notes,
+          };
+          await upsertStateKey('tasks', tasksList);
+        } else {
+          const newTaskId = `upload-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          linkedTaskId = newTaskId;
+          createdNewTask = true;
+          const newTask = {
+            id: newTaskId,
+            title: resolvedProjectTitle,
+            category: 'work',
+            priority: 'high',
+            status: 'in_progress',
+            needsDetails: true,
+            clientEmail: clientEmail || undefined,
+            driveFolderUrl: driveFolderUrl || undefined,
+            driveSubfolders: driveSubfolders || undefined,
+            notes: builtNotes || undefined,
+            subtasks: [],
+            createdAt: nowIso,
+          };
+          await upsertStateKey('tasks', [newTask, ...tasksList]);
+        }
+      } catch (taskErr) {
+        console.warn('Auto-create task warning:', taskErr?.message);
+      }
+
       const updatedRecord = {
         ...uploadRecord,
+        token: effectiveToken,
+        taskId: linkedTaskId,
+        projectTitle: resolvedProjectTitle,
         clientName,
         clientEmail,
         clientNotes,
@@ -540,7 +658,7 @@ export default async function handler(req, res) {
         lastUploadAt: nowIso,
       };
 
-      await upsertStateKey(`${CLIENT_UPLOAD_KEY_PREFIX}${token}`, updatedRecord);
+      await upsertStateKey(`${CLIENT_UPLOAD_KEY_PREFIX}${effectiveToken}`, updatedRecord);
 
       // Update client_uploads_index atomically
       const existingIndex = await readStateKey(CLIENT_UPLOADS_INDEX_KEY);
@@ -558,12 +676,12 @@ export default async function handler(req, res) {
         updatedAt: nowIso,
         lastUploadAt: nowIso,
       };
-      const nextIndex = [summary, ...list.filter((item) => item.token !== token)].sort((a, b) =>
+      const nextIndex = [summary, ...list.filter((item) => item.token !== effectiveToken)].sort((a, b) =>
         (b.updatedAt || '').localeCompare(a.updatedAt || '')
       );
       await upsertStateKey(CLIENT_UPLOADS_INDEX_KEY, nextIndex);
 
-      const publicUrl = `https://task-hub-pied-delta.vercel.app/upload/${token}`;
+      const publicUrl = `https://task-hub-pied-delta.vercel.app/upload/${effectiveToken}`;
       const emailRes = await sendUploadNotificationEmail({
         projectTitle: updatedRecord.projectTitle,
         clientName: updatedRecord.clientName,
@@ -582,6 +700,8 @@ export default async function handler(req, res) {
         record: updatedRecord,
         driveFolderUrl,
         subfolders: driveSubfolders,
+        taskId: linkedTaskId,
+        createdNewTask,
         emailSent: emailRes.sent,
       });
     }

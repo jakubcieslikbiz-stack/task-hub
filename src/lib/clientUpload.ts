@@ -50,7 +50,31 @@ export function generateDriveSecret(): string {
   return out;
 }
 
+export const UNIVERSAL_UPLOAD_TOKEN = 'universal';
+
+export function getUniversalUploadPublicUrl(): string {
+  if (
+    typeof window !== 'undefined' &&
+    window.location.origin &&
+    !window.location.origin.includes('localhost') &&
+    !window.location.origin.includes('127.0.0.1')
+  ) {
+    return `${window.location.origin}/upload`;
+  }
+  return 'https://task-hub-pied-delta.vercel.app/upload';
+}
+
+export function getUniversalUploadLocalUrl(): string {
+  if (typeof window !== 'undefined') {
+    return `${window.location.origin}/upload`;
+  }
+  return getUniversalUploadPublicUrl();
+}
+
 export function getClientUploadPublicUrl(token: string): string {
+  if (token === UNIVERSAL_UPLOAD_TOKEN) {
+    return getUniversalUploadPublicUrl();
+  }
   if (
     typeof window !== 'undefined' &&
     window.location.origin &&
@@ -63,6 +87,9 @@ export function getClientUploadPublicUrl(token: string): string {
 }
 
 export function getClientUploadLocalUrl(token: string): string {
+  if (token === UNIVERSAL_UPLOAD_TOKEN) {
+    return getUniversalUploadLocalUrl();
+  }
   if (typeof window !== 'undefined') {
     return `${window.location.origin}/upload/${token}`;
   }
@@ -72,7 +99,13 @@ export function getClientUploadLocalUrl(token: string): string {
 export function getUploadTokenFromLocation(): string | null {
   if (typeof window === 'undefined') return null;
 
-  const pathMatch = window.location.pathname.match(/^\/upload\/([a-zA-Z0-9_-]+)\/?$/i);
+  // Stały uniwersalny link: /upload lub /upload/nowy-projekt
+  const pathname = window.location.pathname.replace(/\/+$/, '');
+  if (/^\/upload$/i.test(pathname) || /^\/upload\/nowy-projekt$/i.test(pathname)) {
+    return UNIVERSAL_UPLOAD_TOKEN;
+  }
+
+  const pathMatch = pathname.match(/^\/upload\/([a-zA-Z0-9_-]+)$/i);
   if (pathMatch && pathMatch[1]) {
     return pathMatch[1];
   }
@@ -653,6 +686,31 @@ export interface UploadEmailTemplate {
   linkLabel: string;
   bodyBefore: string;
   bodyAfter: string;
+}
+
+export function buildUniversalUploadEmailTemplates(): UploadEmailTemplate[] {
+  return [
+    {
+      id: 'standard',
+      label: 'Uniwersalny',
+      subject: 'Przekazanie materiałów do projektu – JC Studio',
+      linkLabel: 'Prześlij materiały do projektu',
+      bodyBefore:
+        'Dzień dobry,\n\ndziękuję za akceptację wyceny! Poniżej przesyłam link do wygodnego przekazania materiałów do projektu (rzuty DWG/PDF, wytyczne, zdjęcia działki lub inspiracje):',
+      bodyAfter:
+        'Wystarczy wpisać swoje imię/e-mail i przeciągnąć pliki na stronę (bez zakładania konta i bez limitów jak na WeTransfer).\n\nPo przesłaniu materiałów od razu startuję z pracą.\n\nPozdrawiam,\nJakub Cieślik',
+    },
+    {
+      id: 'short',
+      label: 'Krótki / Luźny',
+      subject: 'Link do przesłania plików – JC Studio',
+      linkLabel: 'Prześlij pliki do JC Studio',
+      bodyBefore:
+        'Cześć,\n\npodsyłam link, pod którym możesz od razu wrzucić wszystkie pliki i wytyczne do projektu:',
+      bodyAfter:
+        'Wszystko trafi automatycznie do mojego folderu projektowego, więc nic nie zginie w mailach.\n\nDzięki!\nJakub',
+    },
+  ];
 }
 
 export function buildClientUploadEmailTemplates(upload: ClientUploadRequest): UploadEmailTemplate[] {
