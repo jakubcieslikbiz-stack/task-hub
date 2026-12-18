@@ -50,6 +50,8 @@ import {
   RefreshCw,
   Mail,
   Globe,
+  FolderOpen,
+  DownloadCloud,
 } from 'lucide-react';
 
 interface ClientReviewModalProps {
@@ -110,6 +112,9 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
   const [autoWaitingNotice, setAutoWaitingNotice] = useState(false);
   const [addingToPortfolioShotId, setAddingToPortfolioShotId] = useState<string | null>(null);
   const [addedToPortfolioShotIds, setAddedToPortfolioShotIds] = useState<Record<string, boolean>>({});
+  const [isSyncingDrive, setIsSyncingDrive] = useState(false);
+  const [driveSyncMessage, setDriveSyncMessage] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [copiedFinalMail, setCopiedFinalMail] = useState(false);
 
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null);
@@ -497,9 +502,93 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
     triggerAutoWaitingForFeedback();
     setTimeout(() => setCopiedMessage(false), 4000);
 
-    const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&su=${encodeURIComponent(
+    const toParam = task?.clientEmail ? `&to=${encodeURIComponent(task.clientEmail)}` : '';
+    const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1${toParam}&su=${encodeURIComponent(
       emailSubjectDraft
     )}`;
+    window.open(gmailUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleSyncShotsFromDrive = async () => {
+    if (!task || isSyncingDrive) return;
+    setIsSyncingDrive(true);
+    setDriveSyncMessage(null);
+    try {
+      const res = await fetch('/api/drive-bridge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'sync_task_review_from_drive',
+          taskId: task.id,
+          projectTitle: review?.projectTitle || task.title,
+          driveFolderUrl: task.driveFolderUrl || '',
+          reviewToken: review?.token || '',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok) {
+        setDriveSyncMessage({
+          text: data?.error || 'Nie udało się wczytać ujęć z Dysku Google.',
+          isError: true,
+        });
+        return;
+      }
+
+      if (data.review) {
+        setReview(data.review);
+        setSelectedRound(data.review.currentRound || 1);
+        setEditProjectTitle(data.review.projectTitle || task.title);
+        setEditClientName(data.review.clientName || '');
+        setEditStudioIntro(data.review.studioIntro || '');
+      }
+      if (Array.isArray(data.index)) {
+        onIndexUpdated(data.index);
+      }
+
+      if (data.addedCount > 0) {
+        setDriveSyncMessage({
+          text: `Wczytano ${data.addedCount} ${data.addedCount === 1 ? 'nowe ujęcie' : 'nowe ujęcia'} z Dysku Google!`,
+        });
+        confetti({
+          particleCount: 50,
+          spread: 60,
+          origin: { y: 0.65 },
+          colors: ['#7ec29a', '#d99b5a', '#f5ede4'],
+        });
+      } else {
+        setDriveSyncMessage({
+          text: 'Wszystkie ujęcia z folderów „Ujęcia wstępne” i „Korekty” są już wczytane.',
+        });
+      }
+      setTimeout(() => setDriveSyncMessage(null), 4500);
+    } catch (err: any) {
+      setDriveSyncMessage({
+        text: err?.message || 'Błąd połączenia z Dyskiem Google.',
+        isError: true,
+      });
+    } finally {
+      setIsSyncingDrive(false);
+    }
+  };
+
+  const handleSendFinalRendersGmail = async () => {
+    const finalUrl = task?.driveSubfolders?.ujeciaFinalne;
+    if (!finalUrl || !review) return;
+    const projectLabel = review.projectTitle || task.title;
+    const subject = `Finalne wizualizacje 4K – ${projectLabel}`;
+    const bodyText = `Dzień dobry,\n\ndziękuję za akceptację projektu „${projectLabel}”! Poniżej przesyłam link do folderu z gotowymi wizualizacjami w pełnej rozdzielczości:\n👉 ${REVIEW_LINK_PLACEHOLDER}\n\nW razie potrzeby dodatkowych kadrów lub kolejnych inwestycji jestem do dyspozycji.\n\nPozdrawiam,\nJakub Cieślik`;
+
+    const { html, plain } = renderClientEmailFormats(
+      bodyText,
+      finalUrl,
+      'Pobierz finalne wizualizacje 4K (Dysk Google)'
+    );
+    await copyRichEmailToClipboard(html, plain);
+    setCopiedFinalMail(true);
+    setTimeout(() => setCopiedFinalMail(false), 3500);
+
+    const toParam = task.clientEmail ? `&to=${encodeURIComponent(task.clientEmail)}` : '';
+    const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1${toParam}&su=${encodeURIComponent(subject)}`;
     window.open(gmailUrl, '_blank', 'noopener,noreferrer');
   };
 
@@ -606,14 +695,32 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
                 </p>
               </div>
 
-              <button
-                onClick={handleCreateReview}
-                disabled={isCreating}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#f5ede4] hover:bg-white text-[#120e0a] text-xs font-bold shadow-lg transition-all active:scale-95 disabled:opacity-60"
-              >
-                {isCreating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                <span>Utwórz podgląd dla tego zlecenia</span>
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  onClick={handleCreateReview}
+                  disabled={isCreating || isSyncingDrive}
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#f5ede4] hover:bg-white text-[#120e0a] text-xs font-bold shadow-lg transition-all active:scale-95 disabled:opacity-60"
+                >
+                  {isCreating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                  <span>Utwórz podgląd dla tego zlecenia</span>
+                </button>
+                {(task.driveFolderUrl || task.clientEmail) && (
+                  <button
+                    type="button"
+                    onClick={handleSyncShotsFromDrive}
+                    disabled={isSyncingDrive || isCreating}
+                    className="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-[#7ec29a] hover:bg-[#93d4ae] text-[#100c09] text-xs font-bold shadow-lg transition-all active:scale-95 disabled:opacity-60"
+                  >
+                    {isSyncingDrive ? <Loader2 className="w-4 h-4 animate-spin" /> : <DownloadCloud className="w-4 h-4" />}
+                    <span>Wczytaj ujęcia z Dysku Google</span>
+                  </button>
+                )}
+              </div>
+              {driveSyncMessage && (
+                <p className={`text-xs ${driveSyncMessage.isError ? 'text-[#f19b8c]' : 'text-[#7ec29a]'}`}>
+                  {driveSyncMessage.text}
+                </p>
+              )}
             </div>
           ) : (
             <>
@@ -829,6 +936,35 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
                   </div>
                 )}
 
+                {/* Quick Final Renders Delivery Bar when project has Google Drive "Ujęcia finalne" */}
+                {task.driveSubfolders?.ujeciaFinalne && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#251d17] text-[11px]">
+                    <span className="text-[#9ee2b9] flex items-center gap-1.5">
+                      <FolderOpen className="w-3.5 h-3.5 text-[#7ec29a]" />
+                      <span>Gotowe ujęcia 4K na Dysku Google (folder „Ujęcia finalne”):</span>
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={task.driveSubfolders.ujeciaFinalne}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1 rounded-full bg-[#1a1410] hover:bg-[#251d17] border border-[#2f251e] text-[#c4b5a5] hover:text-[#f5ede4] transition-colors"
+                      >
+                        Otwórz folder
+                      </a>
+                      <button
+                        type="button"
+                        onClick={handleSendFinalRendersGmail}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#7ec29a] hover:bg-[#93d4ae] text-[#09120c] font-bold transition-all active:scale-95"
+                        title="Kopiuje gotowego maila z ukrytym linkiem do Ujęć finalnych i otwiera Gmail"
+                      >
+                        <Mail className="w-3 h-3" />
+                        <span>{copiedFinalMail ? 'Skopiowano (Ctrl+V w Gmailu)' : 'Wyślij link do Ujęć finalnych →'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Quick toggle Waiting For Feedback on parent Task */}
                 {onToggleWaitingForFeedback && (
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#251d17] text-[11px]">
@@ -1027,7 +1163,23 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      {(task.driveFolderUrl || task.clientEmail) && (
+                        <button
+                          type="button"
+                          onClick={handleSyncShotsFromDrive}
+                          disabled={isSyncingDrive}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#7ec29a]/15 hover:bg-[#7ec29a]/25 border border-[#7ec29a]/40 text-[#9ee2b9] text-xs font-semibold transition-all active:scale-95 disabled:opacity-50"
+                          title="Zaciągnij nowe zdjęcia z podfolderów Ujęcia wstępne (R1) i Korekty (R2+) na Twoim Dysku Google"
+                        >
+                          {isSyncingDrive ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <DownloadCloud className="w-3.5 h-3.5" />
+                          )}
+                          <span>{isSyncingDrive ? 'Pobieranie...' : 'Wczytaj z Dysku Google'}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
@@ -1045,6 +1197,16 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
                         URL
                       </button>
                     </div>
+                  </div>
+                )}
+
+                {driveSyncMessage && (
+                  <div
+                    className={`mt-3 pt-2.5 border-t border-[#251d17] text-xs font-medium ${
+                      driveSyncMessage.isError ? 'text-[#f19b8c]' : 'text-[#7ec29a]'
+                    }`}
+                  >
+                    {driveSyncMessage.text}
                   </div>
                 )}
 

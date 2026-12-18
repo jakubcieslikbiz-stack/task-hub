@@ -469,11 +469,90 @@ export function buildGoogleAppsScriptCode(secret: string, rootFolderName?: strin
 
 const SECRET_TOKEN = '${safeSecret}';
 const DEFAULT_ROOT_FOLDER = '${safeRoot}';
+const TASKHUB_BRIDGE_URL = 'https://task-hub-pied-delta.vercel.app/api/drive-bridge';
 
 function jsonOut(obj) {
   return ContentService
     .createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+function listImagesInFolder(folder) {
+  var results = [];
+  if (!folder) return results;
+  var files = folder.getFiles();
+  while (files.hasNext()) {
+    var f = files.next();
+    if (f.isTrashed()) continue;
+    var mime = String(f.getMimeType() || '').toLowerCase();
+    var name = String(f.getName() || '');
+    var isImg =
+      mime.indexOf('image/') === 0 ||
+      /\\.(jpg|jpeg|png|webp)$/i.test(name);
+    if (!isImg) continue;
+    var id = f.getId();
+    results.push({
+      id: id,
+      name: name,
+      mimeType: mime || 'image/jpeg',
+      createdAt: f.getDateCreated ? f.getDateCreated().toISOString() : new Date().toISOString(),
+      fullUrl: 'https://lh3.googleusercontent.com/d/' + id + '=w2400',
+      thumbUrl: 'https://lh3.googleusercontent.com/d/' + id + '=w600',
+    });
+  }
+  results.sort(function (a, b) {
+    return String(a.name).localeCompare(String(b.name));
+  });
+  return results;
+}
+
+/**
+ * Funkcja dla automatycznego wyzwalacza czasowego (Triggers -> Add Trigger -> co 5 minut).
+ * Skanuje foldery "Ujęcia wstępne" i "Korekty" w projektach klientów i automatycznie
+ * wciąga nowe rendery do Panelu Korekt w TaskHubie!
+ */
+function autoSyncPreviewFolders() {
+  var rootIter = DriveApp.getRootFolder().getFoldersByName(DEFAULT_ROOT_FOLDER);
+  if (!rootIter.hasNext()) return;
+  var root = rootIter.next();
+
+  var projectsPayload = [];
+  var subIter = root.getFolders();
+  while (subIter.hasNext()) {
+    var projFolder = subIter.next();
+    if (projFolder.isTrashed()) continue;
+
+    var previewIter = projFolder.getFoldersByName('Ujęcia wstępne');
+    var revIter = projFolder.getFoldersByName('Korekty');
+    var finalIter = projFolder.getFoldersByName('Ujęcia finalne');
+
+    var previewFiles = previewIter.hasNext() ? listImagesInFolder(previewIter.next()) : [];
+    var revisionFiles = revIter.hasNext() ? listImagesInFolder(revIter.next()) : [];
+
+    if (previewFiles.length > 0 || revisionFiles.length > 0) {
+      projectsPayload.push({
+        folderId: projFolder.getId(),
+        folderName: projFolder.getName(),
+        folderUrl: projFolder.getUrl(),
+        finalFolderUrl: finalIter.hasNext() ? finalIter.next().getUrl() : '',
+        previewFiles: previewFiles,
+        revisionFiles: revisionFiles,
+      });
+    }
+  }
+
+  if (projectsPayload.length === 0) return;
+
+  UrlFetchApp.fetch(TASKHUB_BRIDGE_URL, {
+    method: 'post',
+    contentType: 'application/json; charset=UTF-8',
+    payload: JSON.stringify({
+      action: 'sync_from_drive_trigger',
+      secret: SECRET_TOKEN,
+      projects: projectsPayload,
+    }),
+    muteHttpExceptions: true,
+  });
 }
 
 function getOrCreateFolder(parent, name) {
@@ -544,6 +623,40 @@ function doPost(e) {
         ok: true,
         message: 'Połączono! Folder główny: ' + root.getName(),
         rootFolderUrl: root.getUrl(),
+      });
+    }
+
+    if (action === 'list_project_shots') {
+      var targetFolder = null;
+      if (data.folderId) {
+        try {
+          var byId = DriveApp.getFolderById(data.folderId);
+          if (byId && !byId.isTrashed()) targetFolder = byId;
+        } catch (e) {}
+      }
+      if (!targetFolder && data.folderName) {
+        var rIter = DriveApp.getRootFolder().getFoldersByName(rootName);
+        if (rIter.hasNext()) {
+          var fIter = rIter.next().getFoldersByName(data.folderName);
+          if (fIter.hasNext()) targetFolder = fIter.next();
+        }
+      }
+      if (!targetFolder) {
+        return jsonOut({ ok: false, error: 'Nie znaleziono folderu projektu na Dysku Google.' });
+      }
+
+      var pIter = targetFolder.getFoldersByName('Ujęcia wstępne');
+      var kIter = targetFolder.getFoldersByName('Korekty');
+      var finIter = targetFolder.getFoldersByName('Ujęcia finalne');
+
+      return jsonOut({
+        ok: true,
+        folderId: targetFolder.getId(),
+        folderName: targetFolder.getName(),
+        folderUrl: targetFolder.getUrl(),
+        finalFolderUrl: finIter.hasNext() ? finIter.next().getUrl() : '',
+        previewFiles: pIter.hasNext() ? listImagesInFolder(pIter.next()) : [],
+        revisionFiles: kIter.hasNext() ? listImagesInFolder(kIter.next()) : [],
       });
     }
 

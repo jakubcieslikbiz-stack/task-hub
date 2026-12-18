@@ -1307,6 +1307,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
+          <div className="rounded-2xl bg-[#111b15] border border-[#7ec29a]/30 px-4 py-3 text-xs text-[#b8d8c5] leading-relaxed">
+            <strong className="text-[#7ec29a]">Automatyczne wciąganie „Ujęć wstępnych” i „Korekt” co 5 minut (opcjonalnie):</strong>{' '}
+            W Google Apps Script kliknij po lewej ikonę zegarka <strong>Triggers (Wyzwalacze)</strong> → <strong>Add Trigger</strong> → funkcja{' '}
+            <code className="px-1.5 py-0.5 rounded bg-[#0c120e] text-[#f1c38e]">autoSyncPreviewFolders</code> → <strong>Time-driven → Minutes timer → Every 5 minutes</strong> → Save. Od tego momentu wrzucenie zdjęcia do folderu <em>Ujęcia wstępne</em> samo zaciągnie je do Panelu Korekt!
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"

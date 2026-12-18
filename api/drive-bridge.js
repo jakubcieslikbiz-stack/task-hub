@@ -10,7 +10,202 @@ const DEFAULT_RECIPIENT = 'jc.visual.contact@gmail.com';
 const DEFAULT_ROOT_FOLDER = 'JC Studio – Materiały od klientów';
 const CLIENT_UPLOADS_INDEX_KEY = 'client_uploads_index';
 const CLIENT_UPLOAD_KEY_PREFIX = 'client_upload:';
+const CLIENT_REVIEWS_INDEX_KEY = 'client_reviews_index';
+const CLIENT_REVIEW_KEY_PREFIX = 'client_review:';
 const DRIVE_SETTINGS_KEY = 'drive_settings';
+
+function extractFolderIdFromUrl(url) {
+  if (!url || typeof url !== 'string') return '';
+  const m = url.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+  return m && m[1] ? m[1] : '';
+}
+
+function generateReviewTokenServer() {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  let out = 'jc-';
+  for (let i = 0; i < 12; i++) {
+    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return out;
+}
+
+function cleanShotTitle(fileName) {
+  return String(fileName || 'Ujęcie')
+    .replace(/\.[a-z0-9]{2,5}$/i, '')
+    .replace(/[_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function computeReviewStatusServer(review) {
+  const activeShots = (review.shots || []).filter((s) => s.round === review.currentRound);
+  const pool = activeShots.length > 0 ? activeShots : review.shots || [];
+  if (pool.length === 0) return 'draft';
+
+  const hasOpenClientChanges = pool.some(
+    (s) =>
+      s.status === 'changes_requested' ||
+      (Array.isArray(s.comments) && s.comments.some((c) => c.author === 'client' && !c.resolved))
+  );
+  if (hasOpenClientChanges) return 'changes_requested';
+
+  const allApproved = pool.every((s) => s.status === 'approved');
+  if (allApproved || review.status === 'approved') return 'approved';
+
+  return 'waiting_client';
+}
+
+function buildReviewSummaryServer(review) {
+  const activeShots = (review.shots || []).filter((s) => s.round === review.currentRound);
+  const pool = activeShots.length > 0 ? activeShots : review.shots || [];
+  const approvedShotsCount = pool.filter((s) => s.status === 'approved').length;
+  const openCommentsCount = pool.reduce(
+    (sum, shot) =>
+      sum +
+      (Array.isArray(shot.comments)
+        ? shot.comments.filter((c) => c.author === 'client' && !c.resolved).length
+        : 0),
+    0
+  );
+
+  return {
+    token: review.token,
+    taskId: review.taskId,
+    projectTitle: review.projectTitle,
+    clientName: review.clientName,
+    currentRound: review.currentRound,
+    status: computeReviewStatusServer(review),
+    shotsCount: pool.length,
+    approvedShotsCount,
+    openCommentsCount,
+    updatedAt: review.updatedAt,
+    lastClientActivityAt: review.lastClientActivityAt,
+  };
+}
+
+async function syncShotsIntoClientReview({
+  task,
+  existingToken,
+  previewFiles = [],
+  revisionFiles = [],
+}) {
+  const nowIso = new Date().toISOString();
+  const reviewsIndexRaw = await readStateKey(CLIENT_REVIEWS_INDEX_KEY);
+  const reviewsIndex = Array.isArray(reviewsIndexRaw) ? reviewsIndexRaw : [];
+
+  let token = existingToken || '';
+  if (!token && task?.id) {
+    const matchedIdx = reviewsIndex.find((r) => r && r.taskId === task.id);
+    if (matchedIdx?.token) token = matchedIdx.token;
+  }
+
+  let review = token ? await readStateKey(`${CLIENT_REVIEW_KEY_PREFIX}${token}`) : null;
+  const createdNewReview = !review;
+
+  if (!review) {
+    token = token || generateReviewTokenServer();
+    review = {
+      token,
+      taskId: task?.id || `drive-${Date.now()}`,
+      projectTitle: task?.title || 'Projekt JC Studio',
+      clientName: undefined,
+      studioIntro:
+        'Poniżej przedstawiam ujęcia do projektu. Możesz kliknąć lub zaznaczyć dowolny fragment ujęcia i dodać uwagę, a na końcu zaakceptować gotowe kadry.',
+      currentRound: 1,
+      status: 'draft',
+      shots: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  }
+
+  const existingShots = Array.isArray(review.shots) ? [...review.shots] : [];
+  const existingDriveIds = new Set(
+    existingShots
+      .map((s) => s.driveFileId || (typeof s.id === 'string' && s.id.startsWith('drive-') ? s.id.slice(6) : ''))
+      .filter(Boolean)
+  );
+
+  let previewAdded = 0;
+  let revisionAdded = 0;
+
+  for (const f of previewFiles) {
+    if (!f || !f.id || existingDriveIds.has(f.id)) continue;
+    existingDriveIds.add(f.id);
+    existingShots.push({
+      id: `drive-${f.id}`,
+      driveFileId: f.id,
+      title: cleanShotTitle(f.name),
+      round: 1,
+      imageUrl: f.fullUrl || `https://lh3.googleusercontent.com/d/${f.id}=w2400`,
+      thumbDataUrl: f.thumbUrl || `https://lh3.googleusercontent.com/d/${f.id}=w600`,
+      status: 'pending',
+      comments: [],
+      createdAt: f.createdAt || nowIso,
+    });
+    previewAdded++;
+  }
+
+  const revisionTargetRound = Math.max(2, Number(review.currentRound) || 1);
+  for (const f of revisionFiles) {
+    if (!f || !f.id || existingDriveIds.has(f.id)) continue;
+    existingDriveIds.add(f.id);
+    existingShots.push({
+      id: `drive-${f.id}`,
+      driveFileId: f.id,
+      title: cleanShotTitle(f.name),
+      round: revisionTargetRound,
+      imageUrl: f.fullUrl || `https://lh3.googleusercontent.com/d/${f.id}=w2400`,
+      thumbDataUrl: f.thumbUrl || `https://lh3.googleusercontent.com/d/${f.id}=w600`,
+      status: 'pending',
+      comments: [],
+      createdAt: f.createdAt || nowIso,
+    });
+    revisionAdded++;
+  }
+
+  const addedCount = previewAdded + revisionAdded;
+
+  if (addedCount > 0 || createdNewReview) {
+    const nextCurrentRound =
+      revisionAdded > 0 ? Math.max(review.currentRound || 1, revisionTargetRound) : review.currentRound || 1;
+
+    const updatedReview = {
+      ...review,
+      currentRound: nextCurrentRound,
+      shots: existingShots,
+      updatedAt: nowIso,
+    };
+    updatedReview.status = computeReviewStatusServer(updatedReview);
+
+    await upsertStateKey(`${CLIENT_REVIEW_KEY_PREFIX}${updatedReview.token}`, updatedReview);
+
+    const summary = buildReviewSummaryServer(updatedReview);
+    const nextIndex = [
+      summary,
+      ...reviewsIndex.filter((item) => item.token !== updatedReview.token && item.taskId !== updatedReview.taskId),
+    ].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+
+    await upsertStateKey(CLIENT_REVIEWS_INDEX_KEY, nextIndex);
+    return {
+      review: updatedReview,
+      index: nextIndex,
+      addedCount,
+      previewAdded,
+      revisionAdded,
+      createdNewReview,
+    };
+  }
+
+  return {
+    review,
+    index: reviewsIndex,
+    addedCount: 0,
+    previewAdded: 0,
+    revisionAdded: 0,
+    createdNewReview: false,
+  };
+}
 
 function getSupabaseConfig() {
   const url =
@@ -327,6 +522,142 @@ export default async function handler(req, res) {
       });
 
       return res.status(200).json(result);
+    }
+
+    // 2B. On-demand sync of "Ujęcia wstępne" & "Korekty" from Google Drive into a Task's Client Review
+    if (action === 'sync_task_review_from_drive') {
+      const driveSettings = await readStateKey(DRIVE_SETTINGS_KEY);
+      if (!driveSettings?.webAppUrl || !driveSettings?.secret) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Dysk Google nie jest jeszcze skonfigurowany w Ustawieniach.',
+        });
+      }
+
+      const taskId = typeof body.taskId === 'string' ? body.taskId.trim() : '';
+      const tasksRaw = await readStateKey('tasks');
+      const tasksList = Array.isArray(tasksRaw) ? tasksRaw : [];
+      const matchedTask = taskId ? tasksList.find((t) => t && t.id === taskId) : null;
+
+      let folderId =
+        (typeof body.driveFolderId === 'string' && body.driveFolderId.trim()) ||
+        extractFolderIdFromUrl(body.driveFolderUrl || matchedTask?.driveFolderUrl || '');
+      let folderName =
+        (typeof body.driveFolderName === 'string' && body.driveFolderName.trim()) ||
+        extractEmailPrefix(matchedTask?.clientEmail || '');
+
+      // Fallback: check client_uploads_index if task doesn't yet store driveFolderUrl directly
+      if (!folderId && taskId) {
+        const uploadsIdx = await readStateKey(CLIENT_UPLOADS_INDEX_KEY);
+        if (Array.isArray(uploadsIdx)) {
+          const matchedUp = uploadsIdx.find((u) => u && u.taskId === taskId && u.driveFolderUrl);
+          if (matchedUp?.driveFolderUrl) {
+            folderId = extractFolderIdFromUrl(matchedUp.driveFolderUrl);
+          }
+        }
+      }
+
+      if (!folderId && !folderName) {
+        return res.status(400).json({
+          ok: false,
+          error: 'To zlecenie nie ma jeszcze powiązanego folderu na Dysku Google.',
+        });
+      }
+
+      const listRes = await callAppsScript(driveSettings.webAppUrl, {
+        secret: driveSettings.secret,
+        action: 'list_project_shots',
+        rootFolderName: driveSettings.rootFolderName || DEFAULT_ROOT_FOLDER,
+        folderId,
+        folderName,
+      });
+
+      const syncRes = await syncShotsIntoClientReview({
+        task: matchedTask || {
+          id: taskId || `drive-${folderId}`,
+          title: body.projectTitle || listRes.folderName || 'Projekt JC Studio',
+        },
+        existingToken: typeof body.reviewToken === 'string' ? body.reviewToken.trim() : '',
+        previewFiles: Array.isArray(listRes.previewFiles) ? listRes.previewFiles : [],
+        revisionFiles: Array.isArray(listRes.revisionFiles) ? listRes.revisionFiles : [],
+      });
+
+      return res.status(200).json({
+        ok: true,
+        ...syncRes,
+        finalFolderUrl: listRes.finalFolderUrl || matchedTask?.driveSubfolders?.ujeciaFinalne || '',
+      });
+    }
+
+    // 2C. Automatic 5-minute trigger callback from Google Apps Script (autoSyncPreviewFolders)
+    if (action === 'sync_from_drive_trigger') {
+      const driveSettings = await readStateKey(DRIVE_SETTINGS_KEY);
+      if (!driveSettings?.secret || body.secret !== driveSettings.secret) {
+        return res.status(403).json({ ok: false, error: 'Brak autoryzacji (nieprawidłowy secret).' });
+      }
+
+      const projects = Array.isArray(body.projects) ? body.projects : [];
+      if (projects.length === 0) {
+        return res.status(200).json({ ok: true, syncedProjects: 0, totalAdded: 0 });
+      }
+
+      const tasksRaw = await readStateKey('tasks');
+      const tasksList = Array.isArray(tasksRaw) ? tasksRaw : [];
+      const uploadsIdxRaw = await readStateKey(CLIENT_UPLOADS_INDEX_KEY);
+      const uploadsIdx = Array.isArray(uploadsIdxRaw) ? uploadsIdxRaw : [];
+
+      let syncedProjects = 0;
+      let totalAdded = 0;
+
+      for (const proj of projects) {
+        if (!proj || !proj.folderId) continue;
+        const pFiles = Array.isArray(proj.previewFiles) ? proj.previewFiles : [];
+        const rFiles = Array.isArray(proj.revisionFiles) ? proj.revisionFiles : [];
+        if (pFiles.length === 0 && rFiles.length === 0) continue;
+
+        // Match Drive folder to TaskHub task (by folderId in driveFolderUrl, upload record, or email prefix)
+        let matchedTask = tasksList.find(
+          (t) => t && t.driveFolderUrl && extractFolderIdFromUrl(t.driveFolderUrl) === proj.folderId
+        );
+
+        if (!matchedTask) {
+          const matchedUpload = uploadsIdx.find(
+            (u) => u && u.driveFolderUrl && extractFolderIdFromUrl(u.driveFolderUrl) === proj.folderId
+          );
+          if (matchedUpload?.taskId) {
+            matchedTask = tasksList.find((t) => t && t.id === matchedUpload.taskId);
+          }
+        }
+
+        if (!matchedTask && proj.folderName) {
+          const normName = String(proj.folderName).toLowerCase().trim();
+          matchedTask = tasksList.find(
+            (t) =>
+              t &&
+              ((t.clientEmail && extractEmailPrefix(t.clientEmail).toLowerCase() === normName) ||
+                (t.title && t.title.toLowerCase().trim() === normName))
+          );
+        }
+
+        if (!matchedTask) continue;
+
+        const resSync = await syncShotsIntoClientReview({
+          task: matchedTask,
+          previewFiles: pFiles,
+          revisionFiles: rFiles,
+        });
+
+        if (resSync.addedCount > 0 || resSync.createdNewReview) {
+          syncedProjects++;
+          totalAdded += resSync.addedCount;
+        }
+      }
+
+      return res.status(200).json({
+        ok: true,
+        syncedProjects,
+        totalAdded,
+      });
     }
 
     // All client-facing actions support either:

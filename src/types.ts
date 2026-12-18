@@ -257,6 +257,8 @@ export interface ClientReviewShot {
   imageKey?: string;
   /** Lightweight compressed thumbnail data URL for instant gallery rendering */
   thumbDataUrl?: string;
+  /** Optional Google Drive file ID when synced directly from Drive Ujęcia wstępne / Korekty */
+  driveFileId?: string;
   width?: number;
   height?: number;
   status: ClientReviewShotStatus;
