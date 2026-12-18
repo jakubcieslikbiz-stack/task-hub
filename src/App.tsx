@@ -391,8 +391,37 @@ export function App() {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [monthlyReportsState, setMonthlyReportsState] = useState<MonthlyReport[]>(() => getStoredMonthlyReports());
 
-  // Navigation and Filter state
-  const [currentView, setCurrentView] = useState<ViewMode>('today');
+  // Navigation and Filter state (sessionStorage zachowuje aktywną zakładkę przy F5/odświeżeniu, a nowe otwarcie karty startuje od „Mój Dzień”)
+  const [currentView, setCurrentView] = useState<ViewMode>(() => {
+    try {
+      const saved = sessionStorage.getItem('taskhub_active_view') as ViewMode | null;
+      const validViews: ViewMode[] = [
+        'today',
+        'all',
+        'personal',
+        'mortgage',
+        'reminders',
+        'pomodoro',
+        'timeline',
+        'finances',
+        'converter',
+        'dwg_converter',
+        'offers',
+        'portfolio_manager',
+        'settings',
+      ];
+      if (saved && validViews.includes(saved)) {
+        return saved;
+      }
+    } catch {}
+    return 'today';
+  });
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('taskhub_active_view', currentView);
+    } catch {}
+  }, [currentView]);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
