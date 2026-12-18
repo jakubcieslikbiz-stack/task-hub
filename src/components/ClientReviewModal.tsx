@@ -186,6 +186,45 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
     };
   }, [isOpen, task?.id, existingToken]);
 
+  // Auto-sync new renders from Google Drive whenever opening the review modal for a Drive-linked task
+  useEffect(() => {
+    if (!isOpen || !task?.driveFolderUrl) return;
+    let active = true;
+    fetch('/api/drive-bridge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'sync_task_review_from_drive',
+        taskId: task.id,
+        projectTitle: task.title,
+        driveFolderUrl: task.driveFolderUrl,
+        reviewToken: existingToken || '',
+      }),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (!active || !data?.ok) return;
+        if (data.addedCount > 0 && data.review) {
+          setReview(data.review);
+          setSelectedRound(data.review.currentRound || 1);
+          setEditProjectTitle(data.review.projectTitle || task.title);
+          setEditClientName(data.review.clientName || '');
+          setEditStudioIntro(data.review.studioIntro || '');
+          if (Array.isArray(data.index)) {
+            onIndexUpdated(data.index);
+          }
+          setDriveSyncMessage({
+            text: `Automatycznie wczytano ${data.addedCount} ${data.addedCount === 1 ? 'nowe ujęcie' : 'nowe ujęcia'} z Dysku Google!`,
+          });
+          setTimeout(() => setDriveSyncMessage(null), 4000);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOpen, task?.id, task?.driveFolderUrl]);
+
   // Load full image for studio pin preview lightbox
   useEffect(() => {
     if (!previewShot) {

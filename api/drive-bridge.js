@@ -589,6 +589,66 @@ export default async function handler(req, res) {
       });
     }
 
+    // 2B-2. Automatic background sync for all active tasks linked to Google Drive (called on tab focus / panel open — zero waiting!)
+    if (action === 'sync_all_from_drive') {
+      const driveSettings = await readStateKey(DRIVE_SETTINGS_KEY);
+      if (!driveSettings?.webAppUrl || !driveSettings?.secret) {
+        return res.status(200).json({ ok: true, configured: false, totalAdded: 0 });
+      }
+
+      const tasksRaw = await readStateKey('tasks');
+      const tasksList = Array.isArray(tasksRaw) ? tasksRaw : [];
+      const activeDriveTasks = tasksList
+        .filter((t) => t && t.category !== 'personal' && t.status !== 'done' && t.driveFolderUrl)
+        .slice(0, 12);
+
+      let syncedProjects = 0;
+      let totalAdded = 0;
+      let latestIndex = null;
+
+      for (const task of activeDriveTasks) {
+        const folderId = extractFolderIdFromUrl(task.driveFolderUrl);
+        if (!folderId) continue;
+        try {
+          const listRes = await callAppsScript(driveSettings.webAppUrl, {
+            secret: driveSettings.secret,
+            action: 'list_project_shots',
+            rootFolderName: driveSettings.rootFolderName || DEFAULT_ROOT_FOLDER,
+            folderId,
+          });
+          const pFiles = Array.isArray(listRes.previewFiles) ? listRes.previewFiles : [];
+          const rFiles = Array.isArray(listRes.revisionFiles) ? listRes.revisionFiles : [];
+          if (pFiles.length === 0 && rFiles.length === 0) continue;
+
+          const syncRes = await syncShotsIntoClientReview({
+            task,
+            previewFiles: pFiles,
+            revisionFiles: rFiles,
+          });
+          latestIndex = syncRes.index;
+          if (syncRes.addedCount > 0 || syncRes.createdNewReview) {
+            syncedProjects++;
+            totalAdded += syncRes.addedCount;
+          }
+        } catch (err) {
+          console.warn('sync_all_from_drive task error:', task.id, err?.message);
+        }
+      }
+
+      if (!latestIndex) {
+        const idxRaw = await readStateKey(CLIENT_REVIEWS_INDEX_KEY);
+        latestIndex = Array.isArray(idxRaw) ? idxRaw : [];
+      }
+
+      return res.status(200).json({
+        ok: true,
+        configured: true,
+        syncedProjects,
+        totalAdded,
+        index: latestIndex,
+      });
+    }
+
     // 2C. Automatic 5-minute trigger callback from Google Apps Script (autoSyncPreviewFolders)
     if (action === 'sync_from_drive_trigger') {
       const driveSettings = await readStateKey(DRIVE_SETTINGS_KEY);

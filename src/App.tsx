@@ -2672,7 +2672,29 @@ export function App() {
     });
   };
 
-  // Refresh client reviews & uploads index whenever the tab regains focus or when entering Portfolio Manager (only when logged in)
+  // Refresh client reviews & uploads index (and auto-pull new renders from Google Drive folders!) whenever tab regains focus or entering Portfolio Manager
+  const lastDriveAutoSyncAtRef = useRef<number>(0);
+  const triggerDriveAutoSync = useCallback(() => {
+    if (!isAuthenticated) return;
+    const nowMs = Date.now();
+    if (nowMs - lastDriveAutoSyncAtRef.current < 20000) return;
+    lastDriveAutoSyncAtRef.current = nowMs;
+
+    fetch('/api/drive-bridge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'sync_all_from_drive' }),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data?.ok && Array.isArray(data.index) && data.totalAdded > 0) {
+          setClientReviewsIndex(data.index);
+          saveLocalReviewsIndex(data.index);
+        }
+      })
+      .catch(() => {});
+  }, [isAuthenticated]);
+
   useEffect(() => {
     if (!supabase || !isAuthenticated) return;
     const refreshClientData = () => {
@@ -2682,24 +2704,36 @@ export function App() {
       fetchUploadsIndexFromCloud().then((list) => {
         setClientUploadsIndex(list);
       });
+      triggerDriveAutoSync();
     };
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') refreshClientData();
     };
+    // Initial check shortly after login + gentle 60s background check while tab is visible
+    const initialTimer = window.setTimeout(() => {
+      if (document.visibilityState === 'visible') triggerDriveAutoSync();
+    }, 2500);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') triggerDriveAutoSync();
+    }, 60000);
+
     window.addEventListener('focus', refreshClientData);
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
       window.removeEventListener('focus', refreshClientData);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, triggerDriveAutoSync]);
 
   useEffect(() => {
     if (currentView === 'portfolio_manager' && supabase && isAuthenticated) {
       fetchReviewsIndexFromCloud().then((list) => setClientReviewsIndex(list));
       fetchUploadsIndexFromCloud().then((list) => setClientUploadsIndex(list));
+      triggerDriveAutoSync();
     }
-  }, [currentView, isAuthenticated]);
+  }, [currentView, isAuthenticated, triggerDriveAutoSync]);
 
   // Autopilot: automatically sync order status when a client requests revisions or approves a Client Review
   useEffect(() => {
