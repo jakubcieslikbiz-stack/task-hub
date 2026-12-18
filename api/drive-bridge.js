@@ -6,7 +6,7 @@ const FALLBACK_SUPABASE_URL = 'https://uaqmfuvqqmlkhjyufvyq.supabase.co';
 const FALLBACK_SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhcW1mdXZxcW1sa2hqeXVmdnlxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5OTUzNTcsImV4cCI6MjEwOTU3MTM1N30.3DnRobGK1NRZE7MCOnONRlnL-Zp0qlCgMe_ZcEV-WqA';
 
-const DEFAULT_RECIPIENT = 'jc.visual.contact@gmail.com';
+const DEFAULT_RECIPIENT = 'jakub.cieslik.biz@gmail.com';
 const DEFAULT_ROOT_FOLDER = 'JC Studio – Materiały od klientów';
 const CLIENT_UPLOADS_INDEX_KEY = 'client_uploads_index';
 const CLIENT_UPLOAD_KEY_PREFIX = 'client_upload:';

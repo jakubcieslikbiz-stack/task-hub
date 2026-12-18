@@ -57,8 +57,8 @@ import {
   getStoredRecipientEmail,
   setStoredRecipientEmail,
   sendTestEmail,
+  syncEmailSettingsToCloud,
 } from '../lib/email';
-import { supabase } from '../lib/supabase';
 import type { MonthlyCosts, Task, FixedBillItem, MonthlyBillsData } from '../types';
 
 interface SettingsViewProps {
@@ -248,22 +248,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       localStorage.setItem('taskhub_morning_brief_enabled', String(enabled));
     } catch {}
-    if (supabase) {
-      try {
-        await supabase.from('taskhub_state').upsert(
-          {
-            key: 'email_settings',
-            data: {
-              resendApiKey: resendKeyInput.trim() || getStoredResendKey(),
-              recipientEmail: recipientEmailInput.trim() || getStoredRecipientEmail(),
-              morningBriefEnabled: enabled,
-            },
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'key' }
-        );
-      } catch {}
-    }
+    syncEmailSettingsToCloud(
+      resendKeyInput.trim() || undefined,
+      recipientEmailInput.trim() || undefined,
+      enabled
+    );
   };
 
   const handleSendMorningBriefNow = async () => {

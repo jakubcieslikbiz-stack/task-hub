@@ -82,6 +82,8 @@ import {
   getStoredMortgageConfig,
   getStoredMortgagePayments,
   getOverpaymentBillingMonth,
+  saveStoredMortgageConfig,
+  saveStoredMortgagePayments,
 } from './lib/mortgage';
 import {
   syncMonthlyBillToMortgagePayment,
@@ -941,11 +943,30 @@ export function App() {
           const clientReviewsRow = data.find((r) => r.key === CLIENT_REVIEWS_INDEX_KEY);
           const clientUploadsRow = data.find((r) => r.key === CLIENT_UPLOADS_INDEX_KEY);
           const emailSettingsRow = data.find((r) => r.key === 'email_settings');
+          const mortgageConfigRow = data.find((r) => r.key === 'mortgage_config');
+          const mortgagePaymentsRow = data.find((r) => r.key === 'mortgage_payments');
+
+          let effectiveMortgagePayments = mortgagePayments;
+          if (mortgageConfigRow?.data && typeof mortgageConfigRow.data === 'object') {
+            setMortgageConfig(mortgageConfigRow.data);
+            saveStoredMortgageConfig(mortgageConfigRow.data);
+          }
+          if (mortgagePaymentsRow && Array.isArray(mortgagePaymentsRow.data)) {
+            effectiveMortgagePayments = mortgagePaymentsRow.data;
+            setMortgagePayments(mortgagePaymentsRow.data);
+            saveStoredMortgagePayments(mortgagePaymentsRow.data);
+          }
 
           if (emailSettingsRow?.data?.resendApiKey) {
             localStorage.setItem('resend_api_key', String(emailSettingsRow.data.resendApiKey));
             if (emailSettingsRow.data.recipientEmail) {
               localStorage.setItem('resend_recipient_email', String(emailSettingsRow.data.recipientEmail));
+            }
+            if (typeof emailSettingsRow.data.morningBriefEnabled === 'boolean') {
+              localStorage.setItem(
+                'taskhub_morning_brief_enabled',
+                String(emailSettingsRow.data.morningBriefEnabled)
+              );
             }
           } else if (localStorage.getItem('resend_api_key')) {
             syncEmailSettingsToCloud();
@@ -1012,7 +1033,7 @@ export function App() {
             // Bezpieczne wyrównanie nadpłat kredytu DOPIERO po pobraniu i zmergowaniu stanu z chmury
             const { bills: alignedBills, hasChanges: mortgageAligned } = autoAlignMortgageAndBillsOnLoad(
               mergedBills,
-              mortgagePayments
+              effectiveMortgagePayments
             );
             const finalBills = mortgageAligned ? alignedBills : mergedBills;
 
@@ -1174,6 +1195,14 @@ export function App() {
           if (payload.new && payload.new.key === 'auth' && payload.new.data?.hash) {
             setAuthCredentials(payload.new.data);
             saveStoredCredentials(payload.new.data);
+          }
+          if (payload.new && payload.new.key === 'mortgage_config' && payload.new.data) {
+            setMortgageConfig(payload.new.data);
+            saveStoredMortgageConfig(payload.new.data);
+          }
+          if (payload.new && payload.new.key === 'mortgage_payments' && Array.isArray(payload.new.data)) {
+            setMortgagePayments(payload.new.data);
+            saveStoredMortgagePayments(payload.new.data);
           }
         }
       )
@@ -3439,11 +3468,14 @@ export function App() {
                 saveStoredCredentials(newCreds);
                 if (supabase) {
                   try {
-                    await supabase.from('taskhub_state').upsert({
-                      key: 'auth_credentials',
-                      data: newCreds,
-                      updated_at: new Date().toISOString(),
-                    });
+                    await supabase.from('taskhub_state').upsert(
+                      {
+                        key: 'auth',
+                        data: newCreds,
+                        updated_at: new Date().toISOString(),
+                      },
+                      { onConflict: 'key' }
+                    );
                   } catch {}
                 }
               }}
@@ -3459,6 +3491,10 @@ export function App() {
                   await syncNotesToCloud(notes);
                   await syncCostsToCloud(costs);
                   await syncPortfolioToCloud(portfolioProjects);
+                  await syncFixedBillsToCloud(fixedBills);
+                  await flushMonthlyBillsToCloud();
+                  await syncGoals2027ToCloud(goals2027);
+                  await syncGoals2027TrackerToCloud(goals2027Tracker);
                   setCloudSynced(true);
                 } finally {
                   setIsSyncing(false);

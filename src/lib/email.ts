@@ -1,39 +1,59 @@
 // Email notification service using Resend
 import { supabase } from './supabase';
 
-// Obfuscated default key to avoid triggering automated git secret scanners
-const DEFAULT_KEY_B64 = 'cmVfZWkzVFpXTFdfR01Cd1VqTlZWUXRWWUw1b2Q0Z3E3dFpE';
 export const DEFAULT_RECIPIENT_EMAIL = 'jakub.cieslik.biz@gmail.com';
 
-export function syncEmailSettingsToCloud(resendApiKey?: string, recipientEmail?: string): void {
+export function syncEmailSettingsToCloud(
+  resendApiKey?: string,
+  recipientEmail?: string,
+  morningBriefEnabled?: boolean
+): void {
   if (!supabase) return;
   const keyToSave = (resendApiKey ?? localStorage.getItem('resend_api_key') ?? '').trim();
-  const emailToSave = (recipientEmail ?? localStorage.getItem('resend_recipient_email') ?? DEFAULT_RECIPIENT_EMAIL).trim();
-  if (!keyToSave) return;
+  const emailToSave = (
+    recipientEmail ??
+    localStorage.getItem('resend_recipient_email') ??
+    DEFAULT_RECIPIENT_EMAIL
+  ).trim();
+  const storedBrief =
+    morningBriefEnabled !== undefined
+      ? morningBriefEnabled
+      : localStorage.getItem('taskhub_morning_brief_enabled') !== 'false';
+
   Promise.resolve(
-    supabase.from('taskhub_state').upsert(
-      {
-        key: 'email_settings',
-        data: {
-          resendApiKey: keyToSave,
-          recipientEmail: emailToSave || DEFAULT_RECIPIENT_EMAIL,
+    supabase
+      .from('taskhub_state')
+      .select('data')
+      .eq('key', 'email_settings')
+      .maybeSingle()
+  )
+    .then(({ data: existingRow }) => {
+      const existing =
+        existingRow?.data && typeof existingRow.data === 'object' ? existingRow.data : {};
+      const finalKey = keyToSave || String(existing.resendApiKey || '').trim();
+      if (!finalKey) return;
+      return supabase!.from('taskhub_state').upsert(
+        {
+          key: 'email_settings',
+          data: {
+            ...existing,
+            resendApiKey: finalKey,
+            recipientEmail: emailToSave || existing.recipientEmail || DEFAULT_RECIPIENT_EMAIL,
+            morningBriefEnabled: storedBrief,
+          },
+          updated_at: new Date().toISOString(),
         },
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'key' }
-    )
-  ).catch(() => {});
+        { onConflict: 'key' }
+      );
+    })
+    .catch(() => {});
 }
 
 export function getStoredResendKey(): string {
   if (typeof window === 'undefined') return '';
   const stored = localStorage.getItem('resend_api_key');
   if (stored && stored.trim()) return stored.trim();
-  try {
-    return atob(DEFAULT_KEY_B64);
-  } catch {
-    return '';
-  }
+  return '';
 }
 
 export function setStoredResendKey(key: string): void {
