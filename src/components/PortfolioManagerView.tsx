@@ -49,6 +49,7 @@ interface PortfolioManagerViewProps {
     task?: Task;
     projectTitle?: string;
     clientName?: string;
+    clientEmail?: string;
     studioInstructions?: string;
   }) => Promise<void> | void;
   onDeleteClientUpload?: (token: string) => Promise<void> | void;
@@ -86,6 +87,7 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
   const [selectedUploadOrderId, setSelectedUploadOrderId] = useState('');
   const [customUploadTitle, setCustomUploadTitle] = useState('');
   const [customUploadClient, setCustomUploadClient] = useState('');
+  const [customUploadEmail, setCustomUploadEmail] = useState('');
   const [customUploadInstructions, setCustomUploadInstructions] = useState(
     'Proszę o przesłanie rzutów (DWG / PDF), wytycznych dotyczących materiałów i kolorystyki oraz ewentualnych zdjęć działki lub inspiracji.'
   );
@@ -158,6 +160,7 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
     setSelectedUploadOrderId('');
     setCustomUploadTitle('');
     setCustomUploadClient('');
+    setCustomUploadEmail('');
     setIsNewUploadModalOpen(true);
   };
 
@@ -173,6 +176,7 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
         await onCreateClientUpload({
           task: chosen,
           projectTitle: chosen.title,
+          clientEmail: customUploadEmail.trim() || undefined,
           studioInstructions: customUploadInstructions,
         });
       } else {
@@ -181,6 +185,7 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
         await onCreateClientUpload({
           projectTitle: customUploadTitle.trim(),
           clientName: customUploadClient.trim() || undefined,
+          clientEmail: customUploadEmail.trim() || undefined,
           studioInstructions: customUploadInstructions,
         });
       }
@@ -1347,6 +1352,19 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
                   </div>
                 </div>
               )}
+
+              <div>
+                <label className="block text-xs font-medium text-[#c4b5a5] mb-1">
+                  E-mail klienta (opcjonalnie — początek przed @ będzie nazwą folderu na Dysku Google)
+                </label>
+                <input
+                  type="email"
+                  value={customUploadEmail}
+                  onChange={(e) => setCustomUploadEmail(e.target.value)}
+                  placeholder="np. jan.kowalski@firma.pl → folder „jan.kowalski”"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#140f0c] border border-[#2e231c] text-xs text-[#f5ede4] focus:outline-none focus:border-[#7ec29a]"
+                />
+              </div>
 
               <div>
                 <label className="block text-xs font-medium text-[#c4b5a5] mb-1">

@@ -304,16 +304,25 @@ export interface ClientUploadedFile {
   uploadedAt: string;
 }
 
+export interface ClientUploadDriveSubfolders {
+  dokumentacja?: string;
+  ujeciaWstepne?: string;
+  ujeciaFinalne?: string;
+  korekty?: string;
+}
+
 export interface ClientUploadRequest {
   token: string;
   taskId?: string;
   projectTitle: string;
   clientName?: string;
+  clientEmail?: string;
   studioInstructions?: string;
   status: ClientUploadStatus;
   driveFolderId?: string;
   driveFolderUrl?: string;
   driveFolderName?: string;
+  driveSubfolders?: ClientUploadDriveSubfolders;
   files: ClientUploadedFile[];
   clientNotes?: string;
   externalLink?: string;

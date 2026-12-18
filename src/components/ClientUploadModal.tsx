@@ -255,6 +255,60 @@ export const ClientUploadModal: React.FC<ClientUploadModalProps> = ({
                   <span>{copiedLink ? 'Skopiowano' : 'Kopiuj link'}</span>
                 </button>
               </div>
+
+              {upload.driveSubfolders && (
+                <div className="pt-2 border-t border-[#261d17] space-y-2">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-[#8a7c70]">
+                    Podfoldery na Dysku Google ({upload.driveFolderName || upload.projectTitle})
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {upload.driveSubfolders.dokumentacja && (
+                      <a
+                        href={upload.driveSubfolders.dokumentacja}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-2 rounded-xl bg-[#140f0c] hover:bg-[#1f1712] border border-[#d99b5a]/35 text-[11px] text-[#f1c38e] flex flex-col gap-0.5 transition-colors"
+                      >
+                        <span className="font-medium">🔒 Dokumentacja</span>
+                        <span className="text-[10px] text-[#8a7c70]">Tylko Ty</span>
+                      </a>
+                    )}
+                    {upload.driveSubfolders.ujeciaWstepne && (
+                      <a
+                        href={upload.driveSubfolders.ujeciaWstepne}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-2 rounded-xl bg-[#140f0c] hover:bg-[#1f1712] border border-[#7ec29a]/35 text-[11px] text-[#7ec29a] flex flex-col gap-0.5 transition-colors"
+                      >
+                        <span className="font-medium">🔗 Ujęcia wstępne</span>
+                        <span className="text-[10px] text-[#8a7c70]">Każdy z linkiem</span>
+                      </a>
+                    )}
+                    {upload.driveSubfolders.ujeciaFinalne && (
+                      <a
+                        href={upload.driveSubfolders.ujeciaFinalne}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-2 rounded-xl bg-[#140f0c] hover:bg-[#1f1712] border border-[#7ec29a]/35 text-[11px] text-[#7ec29a] flex flex-col gap-0.5 transition-colors"
+                      >
+                        <span className="font-medium">🔗 Ujęcia finalne</span>
+                        <span className="text-[10px] text-[#8a7c70]">Każdy z linkiem</span>
+                      </a>
+                    )}
+                    {upload.driveSubfolders.korekty && (
+                      <a
+                        href={upload.driveSubfolders.korekty}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-2 rounded-xl bg-[#140f0c] hover:bg-[#1f1712] border border-[#7ec29a]/35 text-[11px] text-[#7ec29a] flex flex-col gap-0.5 transition-colors"
+                      >
+                        <span className="font-medium">🔗 Korekty</span>
+                        <span className="text-[10px] text-[#8a7c70]">Każdy z linkiem</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Received Files & Client Notes */}

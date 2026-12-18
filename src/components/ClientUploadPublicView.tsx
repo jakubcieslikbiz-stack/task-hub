@@ -112,6 +112,7 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
   const [queue, setQueue] = useState<QueuedFileItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [clientName, setClientName] = useState('');
+  const [clientEmail, setClientEmail] = useState('');
   const [clientNotes, setClientNotes] = useState('');
   const [externalLink, setExternalLink] = useState('');
 
@@ -145,6 +146,7 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
         } else {
           setUploadReq(record);
           setClientName(record.clientName || '');
+          setClientEmail(record.clientEmail || '');
           setClientNotes(record.clientNotes || '');
           setExternalLink(record.externalLink || '');
         }
@@ -225,6 +227,7 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
     let folderId = uploadReq.driveFolderId || '';
     let folderUrl = uploadReq.driveFolderUrl || '';
     let folderName = uploadReq.driveFolderName || '';
+    let subfolders = uploadReq.driveSubfolders;
     const freshlyUploaded: ClientUploadedFile[] = [];
     let failedCount = 0;
 
@@ -247,6 +250,7 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
               action: 'init_upload',
               token: uploadReq.token,
               clientName: clientName.trim() || undefined,
+              clientEmail: clientEmail.trim() || undefined,
               fileName: item.file.name,
               mimeType: item.file.type || 'application/octet-stream',
               fileSize: item.file.size,
@@ -261,6 +265,7 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
           if (initData.folderId) folderId = initData.folderId;
           if (initData.folderUrl) folderUrl = initData.folderUrl;
           if (initData.folderName) folderName = initData.folderName;
+          if (initData.subfolders) subfolders = initData.subfolders;
 
           let driveFileId: string | undefined;
           let driveFileUrl: string | undefined;
@@ -287,6 +292,7 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
                   action: 'upload_small',
                   token: uploadReq.token,
                   clientName: clientName.trim() || undefined,
+                  clientEmail: clientEmail.trim() || undefined,
                   fileName: item.file.name,
                   mimeType: item.file.type || 'application/octet-stream',
                   contentBase64: b64,
@@ -300,6 +306,7 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
               driveFileUrl = fbData.fileUrl;
               if (fbData.folderId) folderId = fbData.folderId;
               if (fbData.folderUrl) folderUrl = fbData.folderUrl;
+              if (fbData.subfolders) subfolders = fbData.subfolders;
             } else {
               throw directErr;
             }
@@ -354,11 +361,13 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
           action: 'finalize',
           token: uploadReq.token,
           clientName: clientName.trim() || undefined,
+          clientEmail: clientEmail.trim() || undefined,
           clientNotes: clientNotes.trim(),
           externalLink: externalLink.trim(),
           driveFolderId: folderId || undefined,
           driveFolderUrl: folderUrl || undefined,
           driveFolderName: folderName || undefined,
+          subfolders,
           uploadedFiles: freshlyUploaded,
         }),
       });
@@ -631,6 +640,20 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-[11px] text-[#9e8f82] mb-1.5">
+                  Twój adres e-mail
+                </label>
+                <input
+                  type="email"
+                  value={clientEmail}
+                  onChange={(e) => setClientEmail(e.target.value)}
+                  disabled={isSubmitting}
+                  placeholder="np. jan.kowalski@firma.pl"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0f0b09] border border-[#2e231c] focus:border-[#7ec29a] text-sm text-[#f5ede4] placeholder-[#5e5248] outline-none transition-colors"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-[#9e8f82] mb-1.5">
                   Imię i nazwisko / Firma
                 </label>
                 <input
@@ -642,21 +665,21 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#0f0b09] border border-[#2e231c] focus:border-[#d99b5a] text-sm text-[#f5ede4] placeholder-[#5e5248] outline-none transition-colors"
                 />
               </div>
+            </div>
 
-              <div>
-                <label className="block text-[11px] text-[#9e8f82] mb-1.5 flex items-center gap-1">
-                  <Link2 className="w-3 h-3 text-[#7ec29a]" />
-                  <span>Link zewnętrzny (jeśli masz już paczkę w chmurze)</span>
-                </label>
-                <input
-                  type="url"
-                  value={externalLink}
-                  onChange={(e) => setExternalLink(e.target.value)}
-                  disabled={isSubmitting}
-                  placeholder="https://drive.google.com/... lub WeTransfer"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0f0b09] border border-[#2e231c] focus:border-[#7ec29a] text-sm text-[#f5ede4] placeholder-[#5e5248] outline-none transition-colors"
-                />
-              </div>
+            <div>
+              <label className="block text-[11px] text-[#9e8f82] mb-1.5 flex items-center gap-1">
+                <Link2 className="w-3 h-3 text-[#7ec29a]" />
+                <span>Link zewnętrzny (opcjonalnie — np. Google Drive / WeTransfer)</span>
+              </label>
+              <input
+                type="url"
+                value={externalLink}
+                onChange={(e) => setExternalLink(e.target.value)}
+                disabled={isSubmitting}
+                placeholder="https://drive.google.com/... lub WeTransfer"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#0f0b09] border border-[#2e231c] focus:border-[#7ec29a] text-sm text-[#f5ede4] placeholder-[#5e5248] outline-none transition-colors"
+              />
             </div>
 
             <div>

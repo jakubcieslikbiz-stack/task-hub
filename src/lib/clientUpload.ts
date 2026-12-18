@@ -250,6 +250,7 @@ export async function createClientUploadRequest(params: {
   task?: Task;
   projectTitle?: string;
   clientName?: string;
+  clientEmail?: string;
   studioInstructions?: string;
 }): Promise<{ upload: ClientUploadRequest; index: ClientUploadIndexItem[]; cloudOk: boolean }> {
   const nowIso = new Date().toISOString();
@@ -259,6 +260,7 @@ export async function createClientUploadRequest(params: {
     taskId: params.task?.id,
     projectTitle: title,
     clientName: params.clientName?.trim() || undefined,
+    clientEmail: params.clientEmail?.trim() || undefined,
     studioInstructions:
       params.studioInstructions?.trim() ||
       'Proszę o przesłanie rzutów (DWG / PDF), wytycznych dotyczących materiałów i kolorystyki oraz ewentualnych zdjęć działki lub inspiracji.',
@@ -447,15 +449,48 @@ function getOrCreateFolder(parent, name) {
   return parent.createFolder(name);
 }
 
-function getOrCreateProjectFolder(rootName, folderName, existingFolderId) {
+function getOrCreateProjectStructure(rootName, folderName, existingFolderId) {
+  var projectFolder = null;
   if (existingFolderId) {
     try {
-      const existing = DriveApp.getFolderById(existingFolderId);
-      if (existing && !existing.isTrashed()) return existing;
+      var existing = DriveApp.getFolderById(existingFolderId);
+      if (existing && !existing.isTrashed()) projectFolder = existing;
     } catch (e) {}
   }
-  const root = getOrCreateFolder(DriveApp.getRootFolder(), rootName || DEFAULT_ROOT_FOLDER);
-  return getOrCreateFolder(root, folderName || ('Projekt ' + new Date().toISOString().slice(0, 10)));
+  if (!projectFolder) {
+    var root = getOrCreateFolder(DriveApp.getRootFolder(), rootName || DEFAULT_ROOT_FOLDER);
+    projectFolder = getOrCreateFolder(root, folderName || ('projekt_' + new Date().toISOString().slice(0, 10)));
+  }
+
+  // Folder główny projektu pozostaje PRYWATNY (tylko Ty), aby folder "Dokumentacja" NIE odziedziczył dostępu z linku
+  try {
+    projectFolder.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+  } catch (e) {}
+
+  // 4 stałe podfoldery wewnątrz folderu klienta:
+  var docsFolder = getOrCreateFolder(projectFolder, 'Dokumentacja');
+  var previewFolder = getOrCreateFolder(projectFolder, 'Ujęcia wstępne');
+  var finalFolder = getOrCreateFolder(projectFolder, 'Ujęcia finalne');
+  var revisionsFolder = getOrCreateFolder(projectFolder, 'Korekty');
+
+  // Uprawnienia:
+  // - Dokumentacja: TYLKO TY (prywatny)
+  // - Ujęcia wstępne, Ujęcia finalne, Korekty: Każda osoba z linkiem może wyświetlać
+  try { docsFolder.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE); } catch (e) {}
+  try { previewFolder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+  try { finalFolder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+  try { revisionsFolder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+
+  return {
+    projectFolder: projectFolder,
+    docsFolder: docsFolder,
+    subfolders: {
+      dokumentacja: docsFolder.getUrl(),
+      ujeciaWstepne: previewFolder.getUrl(),
+      ujeciaFinalne: finalFolder.getUrl(),
+      korekty: revisionsFolder.getUrl(),
+    },
+  };
 }
 
 function doPost(e) {
@@ -479,10 +514,14 @@ function doPost(e) {
       });
     }
 
-    const folder = getOrCreateProjectFolder(rootName, data.folderName, data.existingFolderId);
-    const folderId = folder.getId();
-    const folderUrl = folder.getUrl();
-    const folderName = folder.getName();
+    const struct = getOrCreateProjectStructure(rootName, data.folderName, data.existingFolderId);
+    const projectFolder = struct.projectFolder;
+    const docsFolder = struct.docsFolder;
+    const folderId = projectFolder.getId();
+    const folderUrl = projectFolder.getUrl();
+    const folderName = projectFolder.getName();
+    const docsFolderId = docsFolder.getId();
+    const subfolders = struct.subfolders;
 
     if (action === 'init_upload') {
       const fileName = data.fileName || ('plik_' + Date.now());
@@ -499,6 +538,7 @@ function doPost(e) {
         headers['X-Upload-Content-Length'] = String(data.fileSize);
       }
 
+      // Pliki przesłane przez klienta trafiają prosto do prywatnego podfolderu "Dokumentacja"
       const initRes = UrlFetchApp.fetch(
         'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,webViewLink',
         {
@@ -507,7 +547,7 @@ function doPost(e) {
           headers: headers,
           payload: JSON.stringify({
             name: fileName,
-            parents: [folderId],
+            parents: [docsFolderId],
           }),
           muteHttpExceptions: true,
         }
@@ -530,6 +570,7 @@ function doPost(e) {
         folderId: folderId,
         folderUrl: folderUrl,
         folderName: folderName,
+        subfolders: subfolders,
       });
     }
 
@@ -538,7 +579,7 @@ function doPost(e) {
       const mimeType = data.mimeType || 'application/octet-stream';
       const bytes = Utilities.base64Decode(data.contentBase64 || '');
       const blob = Utilities.newBlob(bytes, mimeType, fileName);
-      const created = folder.createFile(blob);
+      const created = docsFolder.createFile(blob);
       return jsonOut({
         ok: true,
         fileId: created.getId(),
@@ -546,6 +587,7 @@ function doPost(e) {
         folderId: folderId,
         folderUrl: folderUrl,
         folderName: folderName,
+        subfolders: subfolders,
       });
     }
 
@@ -555,6 +597,7 @@ function doPost(e) {
         '===========================================',
         'Projekt: ' + (data.projectTitle || ''),
         'Klient: ' + (data.clientName || '(nie podano)'),
+        'E-mail: ' + (data.clientEmail || '(nie podano)'),
         'Data przekazania: ' + new Date().toLocaleString('pl-PL'),
         '',
       ];
@@ -577,11 +620,11 @@ function doPost(e) {
 
       const content = lines.join('\\n');
       const noteFileName = 'WYTYCZNE-KLIENTA.txt';
-      const existingNotes = folder.getFilesByName(noteFileName);
+      const existingNotes = docsFolder.getFilesByName(noteFileName);
       if (existingNotes.hasNext()) {
         existingNotes.next().setContent(content);
       } else {
-        folder.createFile(noteFileName, content, MimeType.PLAIN_TEXT);
+        docsFolder.createFile(noteFileName, content, MimeType.PLAIN_TEXT);
       }
 
       return jsonOut({
@@ -589,6 +632,7 @@ function doPost(e) {
         folderId: folderId,
         folderUrl: folderUrl,
         folderName: folderName,
+        subfolders: subfolders,
       });
     }
 

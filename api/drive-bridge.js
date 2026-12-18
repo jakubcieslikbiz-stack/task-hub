@@ -97,9 +97,24 @@ async function callAppsScript(webAppUrl, payload) {
   return parsed;
 }
 
-function sanitizeFolderName(projectTitle, clientName) {
-  const now = new Date();
-  const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+function extractEmailPrefix(email) {
+  if (!email || typeof email !== 'string') return '';
+  const trimmed = email.trim();
+  const atIdx = trimmed.indexOf('@');
+  if (atIdx <= 0) return '';
+  return trimmed
+    .slice(0, atIdx)
+    .replace(/[\\/:*?"<>|]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+}
+
+function sanitizeFolderName(projectTitle, clientName, clientEmail) {
+  const emailPrefix = extractEmailPrefix(clientEmail);
+  if (emailPrefix) {
+    return emailPrefix;
+  }
   const cleanTitle = String(projectTitle || 'Projekt')
     .replace(/[\\/:*?"<>|]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -113,8 +128,8 @@ function sanitizeFolderName(projectTitle, clientName) {
         .slice(0, 40)
     : '';
   return cleanClient && !cleanTitle.toLowerCase().includes(cleanClient.toLowerCase())
-    ? `${ym} – ${cleanTitle} (${cleanClient})`
-    : `${ym} – ${cleanTitle}`;
+    ? `${cleanTitle} (${cleanClient})`
+    : cleanTitle;
 }
 
 function formatBytes(bytes) {
@@ -136,10 +151,13 @@ function escapeHtml(str) {
 async function sendUploadNotificationEmail({
   projectTitle,
   clientName,
+  clientEmail,
   files,
   clientNotes,
   externalLink,
   driveFolderUrl,
+  driveFolderName,
+  driveSubfolders,
   publicUrl,
 }) {
   try {
@@ -181,6 +199,17 @@ async function sendUploadNotificationEmail({
          </div>`
       : '';
 
+    const subfoldersHtml =
+      driveSubfolders && typeof driveSubfolders === 'object'
+        ? `<div style="margin-top: 14px; padding: 14px 16px; border-radius: 12px; background: #140f0c; border: 1px solid #2e231c; font-size: 12px; line-height: 1.8;">
+             <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; color: #9e8f82; margin-bottom: 6px;">Podfoldery na Dysku Google (${escapeHtml(driveFolderName || projectTitle)})</div>
+             ${driveSubfolders.dokumentacja ? `<div>🔒 <a href="${escapeHtml(driveSubfolders.dokumentacja)}" style="color: #f1c38e;">Dokumentacja</a> <span style="color:#8a7c70;">(tylko Ty — tu trafiły pliki klienta)</span></div>` : ''}
+             ${driveSubfolders.ujeciaWstepne ? `<div>🔗 <a href="${escapeHtml(driveSubfolders.ujeciaWstepne)}" style="color: #7ec29a;">Ujęcia wstępne</a> <span style="color:#8a7c70;">(każdy z linkiem)</span></div>` : ''}
+             ${driveSubfolders.ujeciaFinalne ? `<div>🔗 <a href="${escapeHtml(driveSubfolders.ujeciaFinalne)}" style="color: #7ec29a;">Ujęcia finalne</a> <span style="color:#8a7c70;">(każdy z linkiem)</span></div>` : ''}
+             ${driveSubfolders.korekty ? `<div>🔗 <a href="${escapeHtml(driveSubfolders.korekty)}" style="color: #7ec29a;">Korekty</a> <span style="color:#8a7c70;">(każdy z linkiem)</span></div>` : ''}
+           </div>`
+        : '';
+
     const folderBtnHtml = driveFolderUrl
       ? `<a href="${escapeHtml(driveFolderUrl)}" style="display: inline-block; padding: 12px 22px; background: #7ec29a; color: #120e0a; font-weight: 700; font-size: 13px; text-decoration: none; border-radius: 999px; margin-right: 10px;">Otwórz folder na Dysku Google →</a>`
       : '';
@@ -191,16 +220,17 @@ async function sendUploadNotificationEmail({
           <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.2em; color: #7ec29a; margin-bottom: 8px;">JC STUDIO • NOWE MATERIAŁY OD KLIENTA</div>
           <h1 style="margin: 0 0 6px; font-size: 22px; font-weight: 600; color: #f5ede4;">${escapeHtml(projectTitle)}</h1>
           <p style="margin: 0 0 18px; font-size: 13px; color: #9e8f82;">
-            ${clientName ? `Klient: <strong style="color: #f5ede4;">${escapeHtml(clientName)}</strong> • ` : ''}Przesłano <strong style="color: #f5ede4;">${filesArr.length}</strong> ${filesArr.length === 1 ? 'plik' : 'plików'} (${formatBytes(totalSize)})
+            ${clientName ? `Klient: <strong style="color: #f5ede4;">${escapeHtml(clientName)}</strong> • ` : ''}${clientEmail ? `E-mail: <strong style="color: #f5ede4;">${escapeHtml(clientEmail)}</strong> • ` : ''}Przesłano <strong style="color: #f5ede4;">${filesArr.length}</strong> ${filesArr.length === 1 ? 'plik' : 'plików'} (${formatBytes(totalSize)})
           </p>
 
           <div style="padding: 14px 16px; border-radius: 12px; background: #140f0c; border: 1px solid #2e231c;">
-            <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; color: #d99b5a;">Przesłane pliki</div>
+            <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.14em; color: #d99b5a;">Przesłane pliki (w folderze Dokumentacja)</div>
             ${filesHtml}
           </div>
 
           ${notesHtml}
           ${linkHtml}
+          ${subfoldersHtml}
 
           <div style="margin-top: 22px;">
             ${folderBtnHtml}
@@ -313,9 +343,17 @@ export default async function handler(req, res) {
     const driveSettings = await readStateKey(DRIVE_SETTINGS_KEY);
     const hasDrive = Boolean(driveSettings?.webAppUrl && driveSettings?.secret);
     const rootFolderName = driveSettings?.rootFolderName || DEFAULT_ROOT_FOLDER;
+    const effectiveClientEmail =
+      (typeof body.clientEmail === 'string' && body.clientEmail.trim()) ||
+      uploadRecord.clientEmail ||
+      '';
     const folderName =
       uploadRecord.driveFolderName ||
-      sanitizeFolderName(uploadRecord.projectTitle, body.clientName || uploadRecord.clientName);
+      sanitizeFolderName(
+        uploadRecord.projectTitle,
+        body.clientName || uploadRecord.clientName,
+        effectiveClientEmail
+      );
 
     // 3. Initiate direct-to-Google-Drive Resumable Upload session (supports huge DWG/PDF/SKP/ZIP files!)
     if (action === 'init_upload') {
@@ -345,13 +383,15 @@ export default async function handler(req, res) {
         origin,
       });
 
-      // Persist folder ID/URL immediately so subsequent files land in the exact same Drive folder
-      if (result.folderId && result.folderId !== uploadRecord.driveFolderId) {
+      // Persist folder ID/URL & subfolders immediately so subsequent files land in the exact same Drive folder
+      if (result.folderId && (result.folderId !== uploadRecord.driveFolderId || result.subfolders)) {
         const updatedRecord = {
           ...uploadRecord,
+          clientEmail: effectiveClientEmail || uploadRecord.clientEmail,
           driveFolderId: result.folderId,
           driveFolderUrl: result.folderUrl || uploadRecord.driveFolderUrl,
           driveFolderName: result.folderName || folderName,
+          driveSubfolders: result.subfolders || uploadRecord.driveSubfolders,
           updatedAt: new Date().toISOString(),
         };
         await upsertStateKey(`${CLIENT_UPLOAD_KEY_PREFIX}${token}`, updatedRecord);
@@ -363,6 +403,7 @@ export default async function handler(req, res) {
         folderId: result.folderId,
         folderUrl: result.folderUrl,
         folderName: result.folderName || folderName,
+        subfolders: result.subfolders,
       });
     }
 
@@ -394,12 +435,14 @@ export default async function handler(req, res) {
         contentBase64,
       });
 
-      if (result.folderId && result.folderId !== uploadRecord.driveFolderId) {
+      if (result.folderId && (result.folderId !== uploadRecord.driveFolderId || result.subfolders)) {
         const updatedRecord = {
           ...uploadRecord,
+          clientEmail: effectiveClientEmail || uploadRecord.clientEmail,
           driveFolderId: result.folderId,
           driveFolderUrl: result.folderUrl || uploadRecord.driveFolderUrl,
           driveFolderName: result.folderName || folderName,
+          driveSubfolders: result.subfolders || uploadRecord.driveSubfolders,
           updatedAt: new Date().toISOString(),
         };
         await upsertStateKey(`${CLIENT_UPLOAD_KEY_PREFIX}${token}`, updatedRecord);
@@ -412,6 +455,7 @@ export default async function handler(req, res) {
         folderId: result.folderId,
         folderUrl: result.folderUrl,
         folderName: result.folderName || folderName,
+        subfolders: result.subfolders,
       });
     }
 
@@ -423,6 +467,7 @@ export default async function handler(req, res) {
         typeof body.clientName === 'string' && body.clientName.trim()
           ? body.clientName.trim()
           : uploadRecord.clientName;
+      const clientEmail = effectiveClientEmail || undefined;
       const clientNotes =
         typeof body.clientNotes === 'string' ? body.clientNotes.trim() : uploadRecord.clientNotes || '';
       const externalLink =
@@ -431,6 +476,7 @@ export default async function handler(req, res) {
       let driveFolderId = body.driveFolderId || uploadRecord.driveFolderId;
       let driveFolderUrl = body.driveFolderUrl || uploadRecord.driveFolderUrl;
       let driveFolderName = body.driveFolderName || uploadRecord.driveFolderName || folderName;
+      let driveSubfolders = body.subfolders || uploadRecord.driveSubfolders;
 
       // Merge files without duplicates
       const existingFiles = Array.isArray(uploadRecord.files) ? uploadRecord.files : [];
@@ -453,7 +499,7 @@ export default async function handler(req, res) {
         }
       }
 
-      // Save WYTYCZNE-KLIENTA.txt inside Google Drive folder if Drive is configured and there are notes/link/files
+      // Save WYTYCZNE-KLIENTA.txt inside Google Drive Dokumentacja subfolder
       if (hasDrive && (clientNotes || externalLink || mergedFiles.length > 0)) {
         try {
           const notesRes = await callAppsScript(driveSettings.webAppUrl, {
@@ -464,6 +510,7 @@ export default async function handler(req, res) {
             existingFolderId: driveFolderId || '',
             projectTitle: uploadRecord.projectTitle,
             clientName: clientName || '',
+            clientEmail: clientEmail || '',
             clientNotes,
             externalLink,
             files: mergedFiles.map((f) => ({ name: f.name, size: formatBytes(f.size) })),
@@ -471,6 +518,7 @@ export default async function handler(req, res) {
           if (notesRes?.folderId) driveFolderId = notesRes.folderId;
           if (notesRes?.folderUrl) driveFolderUrl = notesRes.folderUrl;
           if (notesRes?.folderName) driveFolderName = notesRes.folderName;
+          if (notesRes?.subfolders) driveSubfolders = notesRes.subfolders;
         } catch (err) {
           console.warn('Apps Script save_notes warning:', err?.message);
         }
@@ -479,12 +527,14 @@ export default async function handler(req, res) {
       const updatedRecord = {
         ...uploadRecord,
         clientName,
+        clientEmail,
         clientNotes,
         externalLink,
         status: 'received',
         driveFolderId,
         driveFolderUrl,
         driveFolderName,
+        driveSubfolders,
         files: mergedFiles,
         updatedAt: nowIso,
         lastUploadAt: nowIso,
@@ -517,10 +567,13 @@ export default async function handler(req, res) {
       const emailRes = await sendUploadNotificationEmail({
         projectTitle: updatedRecord.projectTitle,
         clientName: updatedRecord.clientName,
+        clientEmail: updatedRecord.clientEmail,
         files: uploadedFiles.length > 0 ? uploadedFiles : mergedFiles,
         clientNotes,
         externalLink,
         driveFolderUrl,
+        driveFolderName,
+        driveSubfolders,
         publicUrl,
       });
 
@@ -528,6 +581,7 @@ export default async function handler(req, res) {
         ok: true,
         record: updatedRecord,
         driveFolderUrl,
+        subfolders: driveSubfolders,
         emailSent: emailRes.sent,
       });
     }
