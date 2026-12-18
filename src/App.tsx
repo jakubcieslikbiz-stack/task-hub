@@ -78,7 +78,7 @@ import {
   autoAlignMortgageAndBillsOnLoad,
   MORTGAGE_OVERPAYMENT_BILL_ID,
 } from './lib/mortgageSync';
-import type { FixedBillItem, MonthlyBillsData, StickyNoteColor, MortgageConfig, MortgagePaymentRecord, YearlyGoal, Goals2027Tracker } from './types';
+import type { FixedBillItem, MonthlyBillEntry, MonthlyBillsData, StickyNoteColor, MortgageConfig, MortgagePaymentRecord, YearlyGoal, Goals2027Tracker } from './types';
 import {
   getStoredCredentials,
   saveStoredCredentials,
@@ -152,6 +152,86 @@ const sanitizeTasks = (tasksList: Task[]): Task[] => {
       : t
   );
 };
+
+function cloneMonthlyBills(data: MonthlyBillsData | null | undefined): MonthlyBillsData {
+  const out: MonthlyBillsData = {};
+  if (!data || typeof data !== 'object') return out;
+  for (const [ym, entries] of Object.entries(data)) {
+    if (entries && typeof entries === 'object') {
+      out[ym] = {};
+      for (const [billId, entry] of Object.entries(entries)) {
+        if (entry && typeof entry === 'object') {
+          out[ym][billId] = { ...entry };
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function getBillEntryTimestamp(entry?: MonthlyBillEntry): number {
+  if (!entry) return 0;
+  const ts = entry.updatedAt || entry.paidAt;
+  if (!ts) return 0;
+  const parsed = Date.parse(ts);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function mergeMonthlyBillsSafe(
+  remote: MonthlyBillsData | null | undefined,
+  local: MonthlyBillsData | null | undefined,
+  pendingMutations?: Map<string, MonthlyBillEntry>
+): {
+  merged: MonthlyBillsData;
+  needsCloudUpload: boolean;
+  recoveredKeys: Map<string, MonthlyBillEntry>;
+} {
+  const merged = cloneMonthlyBills(remote);
+  const recoveredKeys = new Map<string, MonthlyBillEntry>();
+  let needsCloudUpload = false;
+
+  // 1. Zachowaj wpisy z localStorage, których brakuje w chmurze (lub mają nowszy znacznik updatedAt)
+  if (local && typeof local === 'object') {
+    for (const [ym, localEntries] of Object.entries(local)) {
+      if (!localEntries || typeof localEntries !== 'object') continue;
+      for (const [billId, localEntry] of Object.entries(localEntries)) {
+        if (!localEntry || typeof localEntry !== 'object') continue;
+        const remoteEntry = merged[ym]?.[billId];
+        if (!remoteEntry) {
+          if (localEntry.paid || (Number(localEntry.amount) || 0) > 0) {
+            if (!merged[ym]) merged[ym] = {};
+            merged[ym][billId] = { ...localEntry };
+            recoveredKeys.set(`${ym}::${billId}`, { ...localEntry });
+            needsCloudUpload = true;
+          }
+        } else {
+          const localTs = getBillEntryTimestamp(localEntry);
+          const remoteTs = getBillEntryTimestamp(remoteEntry);
+          if (localTs > remoteTs) {
+            merged[ym][billId] = { ...localEntry };
+            recoveredKeys.set(`${ym}::${billId}`, { ...localEntry });
+            needsCloudUpload = true;
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Świeże niezsynchronizowane mutacje z tej sesji zawsze wygrywają (w tym odznaczenie paid: false)
+  if (pendingMutations && pendingMutations.size > 0) {
+    for (const [compoundKey, entry] of pendingMutations.entries()) {
+      const sepIdx = compoundKey.indexOf('::');
+      if (sepIdx <= 0) continue;
+      const ym = compoundKey.slice(0, sepIdx);
+      const billId = compoundKey.slice(sepIdx + 2);
+      if (!merged[ym]) merged[ym] = {};
+      merged[ym][billId] = { ...entry };
+      needsCloudUpload = true;
+    }
+  }
+
+  return { merged, needsCloudUpload, recoveredKeys };
+}
 
 const computeNextRecurringDate = (
   currentDateStr: string | undefined,
@@ -274,36 +354,8 @@ export function App() {
   const [mortgageConfig, setMortgageConfig] = useState<MortgageConfig>(() => getStoredMortgageConfig());
   const [mortgagePayments, setMortgagePayments] = useState<MortgagePaymentRecord[]>(() => getStoredMortgagePayments());
 
-  // Automatyczna synchronizacja wpłat z kredytu oraz stałych kwot rachunków (np. Księgowość 343,17 zł) przy starcie aplikacji
-  useEffect(() => {
-    const { bills, hasChanges: mortgageChanged } = autoAlignMortgageAndBillsOnLoad(monthlyBills, mortgagePayments);
-    const nowDate = new Date();
-    const currentYm = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}`;
-    const currentMonthData = { ...(bills[currentYm] || {}) };
-    let defaultsChanged = false;
-
-    fixedBills.forEach((bill) => {
-      if (bill.defaultAmount && bill.defaultAmount > 0) {
-        const existing = currentMonthData[bill.id];
-        if (!existing || (existing.amount === 0 && !existing.paid)) {
-          currentMonthData[bill.id] = {
-            ...(existing || { paid: false }),
-            amount: bill.defaultAmount,
-          };
-          defaultsChanged = true;
-        }
-      }
-    });
-
-    if (mortgageChanged || defaultsChanged) {
-      const updatedBills = defaultsChanged
-        ? { ...bills, [currentYm]: currentMonthData }
-        : bills;
-      setMonthlyBills(updatedBills);
-      saveStoredMonthlyBills(updatedBills);
-      syncMonthlyBillsToCloud(updatedBills);
-    }
-  }, []);
+  // UWAGA: Wyrównywanie nadpłat kredytu i domyślnych kwot rachunków odbywa się WYŁĄCZNIE po pobraniu danych z chmury (w loadRemoteData),
+  // aby świeże urządzenie / ekran blokady NIGDY nie nadpisało opłaconych rachunków w Supabase pustym localStorage!
 
   // OpenAI API Key
   const [apiKey, setApiKey] = useState<string>(() => {
@@ -739,7 +791,8 @@ export function App() {
   const monthlyBillsRef = useRef<MonthlyBillsData>(monthlyBills);
   const monthlyBillsSyncTimerRef = useRef<number | null>(null);
   const monthlyBillsInFlightRef = useRef<boolean>(false);
-  const monthlyBillsQueuedDataRef = useRef<MonthlyBillsData | null>(null);
+  const pendingBillMutationsRef = useRef<Map<string, MonthlyBillEntry>>(new Map());
+  const flushMonthlyBillsRef = useRef<() => Promise<void>>(async () => {});
   const lastLocalMonthlyBillsEditAtRef = useRef<number>(0);
 
   useEffect(() => {
@@ -813,6 +866,7 @@ export function App() {
     if (!supabase || !isAuthenticated) return;
 
     async function loadRemoteData() {
+      isInitialRemoteLoad.current = true;
       setIsSyncing(true);
       try {
         const { data, error } = await supabase!
@@ -886,13 +940,49 @@ export function App() {
               });
             }
           }
-          if (monthlyBillsRow && monthlyBillsRow.data && typeof monthlyBillsRow.data === 'object') {
-            // Nie nadpisuj świeżych zmian, jeśli użytkownik zdążył już coś wpisać przed końcem ładowania z chmury
-            if (lastLocalMonthlyBillsEditAtRef.current === 0) {
-              monthlyBillsRef.current = monthlyBillsRow.data;
-              setMonthlyBills(monthlyBillsRow.data);
-              saveStoredMonthlyBills(monthlyBillsRow.data);
+          {
+            const remoteBills =
+              monthlyBillsRow && monthlyBillsRow.data && typeof monthlyBillsRow.data === 'object'
+                ? (monthlyBillsRow.data as MonthlyBillsData)
+                : {};
+            const { merged: mergedBills, recoveredKeys } = mergeMonthlyBillsSafe(
+              remoteBills,
+              monthlyBillsRef.current,
+              pendingBillMutationsRef.current
+            );
+
+            // Bezpieczne wyrównanie nadpłat kredytu DOPIERO po pobraniu i zmergowaniu stanu z chmury
+            const { bills: alignedBills, hasChanges: mortgageAligned } = autoAlignMortgageAndBillsOnLoad(
+              mergedBills,
+              mortgagePayments
+            );
+            const finalBills = mortgageAligned ? alignedBills : mergedBills;
+
+            // Kolejkujemy do zapisu w chmurze WYŁĄCZNIE konkretne odzyskane/wyrównane wpisy (nigdy pustego obiektu)
+            for (const [k, entry] of recoveredKeys.entries()) {
+              if (!pendingBillMutationsRef.current.has(k)) {
+                pendingBillMutationsRef.current.set(k, entry);
+              }
             }
+            if (mortgageAligned) {
+              for (const [ym, entries] of Object.entries(alignedBills)) {
+                const alignedOverpay = entries?.[MORTGAGE_OVERPAYMENT_BILL_ID];
+                const prevOverpay = mergedBills[ym]?.[MORTGAGE_OVERPAYMENT_BILL_ID];
+                if (
+                  alignedOverpay &&
+                  JSON.stringify(alignedOverpay) !== JSON.stringify(prevOverpay)
+                ) {
+                  const k = `${ym}::${MORTGAGE_OVERPAYMENT_BILL_ID}`;
+                  if (!pendingBillMutationsRef.current.has(k)) {
+                    pendingBillMutationsRef.current.set(k, alignedOverpay);
+                  }
+                }
+              }
+            }
+
+            monthlyBillsRef.current = finalBills;
+            setMonthlyBills(finalBills);
+            saveStoredMonthlyBills(finalBills);
           }
           if (goals2027Row && Array.isArray(goals2027Row.data)) {
             const cleanedRemote = goals2027Row.data.filter(
@@ -955,6 +1045,10 @@ export function App() {
         setIsSyncing(false);
         setIsInitialAuthChecked(true);
         isInitialRemoteLoad.current = false;
+        // Jeśli użytkownik zdążył coś kliknąć przed końcem ładowania lub odzyskaliśmy lokalne wpisy — od razu zapisz do chmury!
+        if (pendingBillMutationsRef.current.size > 0) {
+          void flushMonthlyBillsRef.current();
+        }
       }
     }
 
@@ -984,17 +1078,19 @@ export function App() {
             setFixedBills(normalizedBills);
             saveStoredFixedBills(normalizedBills);
           }
-          if (payload.new && payload.new.key === 'monthly_bills' && payload.new.data) {
-            // Ignoruj echa własnych zapisów w locie / świeżo po edycji lokalnej, aby starszy keystroke nie nadpisał nowszej kwoty ani statusu opłacenia
+          if (payload.new && payload.new.key === 'monthly_bills' && payload.new.data && typeof payload.new.data === 'object') {
+            // Ignoruj echa własnych zapisów w locie / świeżo po edycji lokalnej, aby starszy event nigdy nie odznaczył rachunku
             const msSinceLocalEdit = Date.now() - lastLocalMonthlyBillsEditAtRef.current;
             if (
               !monthlyBillsInFlightRef.current &&
               monthlyBillsSyncTimerRef.current === null &&
+              pendingBillMutationsRef.current.size === 0 &&
               msSinceLocalEdit > 3000
             ) {
-              monthlyBillsRef.current = payload.new.data;
-              setMonthlyBills(payload.new.data);
-              saveStoredMonthlyBills(payload.new.data);
+              const incoming = cloneMonthlyBills(payload.new.data as MonthlyBillsData);
+              monthlyBillsRef.current = incoming;
+              setMonthlyBills(incoming);
+              saveStoredMonthlyBills(incoming);
             }
           }
           if (payload.new && payload.new.key === 'goals_2027' && Array.isArray(payload.new.data)) {
@@ -1041,34 +1137,78 @@ export function App() {
     } catch {}
   }, []);
 
-  const flushMonthlyBillsToCloud = useCallback(async (dataToSync: MonthlyBillsData) => {
+  const flushMonthlyBillsToCloud = useCallback(async () => {
     if (!supabase || isInitialRemoteLoad.current) return;
-    if (monthlyBillsInFlightRef.current) {
-      monthlyBillsQueuedDataRef.current = dataToSync;
-      return;
-    }
+    if (monthlyBillsInFlightRef.current) return;
+    if (pendingBillMutationsRef.current.size === 0) return;
+
     monthlyBillsInFlightRef.current = true;
     try {
-      let currentPayload: MonthlyBillsData | null = dataToSync;
-      while (currentPayload) {
-        monthlyBillsQueuedDataRef.current = null;
-        await supabase.from('taskhub_state').upsert({
-          key: 'monthly_bills',
-          data: currentPayload,
-          updated_at: new Date().toISOString(),
-        });
-        setCloudSynced(true);
-        currentPayload = monthlyBillsQueuedDataRef.current;
+      while (pendingBillMutationsRef.current.size > 0) {
+        // Zrób migawkę oczekujących mutacji i wyczyść kolejkę — nowe kliknięcia w trakcie requestu wpadną do następnego cyklu
+        const batch = new Map(pendingBillMutationsRef.current);
+        pendingBillMutationsRef.current.clear();
+
+        try {
+          // 1. Pobierz najnowszy stan z chmury (atomowy read-merge-write, aby nigdy nie nadpisać zmian z innego urządzenia!)
+          const { data: remoteRow, error: fetchError } = await supabase
+            .from('taskhub_state')
+            .select('data')
+            .eq('key', 'monthly_bills')
+            .maybeSingle();
+
+          const remoteData =
+            !fetchError && remoteRow?.data && typeof remoteRow.data === 'object'
+              ? (remoteRow.data as MonthlyBillsData)
+              : monthlyBillsRef.current;
+
+          const { merged } = mergeMonthlyBillsSafe(remoteData, monthlyBillsRef.current, batch);
+
+          const { error: upsertError } = await supabase
+            .from('taskhub_state')
+            .upsert(
+              {
+                key: 'monthly_bills',
+                data: merged,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: 'key' }
+            );
+
+          if (upsertError) {
+            throw upsertError;
+          }
+
+          // Zaktualizuj stan lokalny o zmergowany wynik z chmury + ewentualne mutacje, które wpadły w trakcie zapisu
+          const { merged: latestLocal } = mergeMonthlyBillsSafe(
+            merged,
+            null,
+            pendingBillMutationsRef.current
+          );
+          monthlyBillsRef.current = latestLocal;
+          setMonthlyBills(latestLocal);
+          saveStoredMonthlyBills(latestLocal);
+          setCloudSynced(true);
+        } catch (err) {
+          console.warn('Nie udało się zapisać opłat do chmury — ponowię automatycznie:', err);
+          // Przywróć niezapisane mutacje do kolejki (bez nadpisywania jeszcze nowszych edycji)
+          for (const [k, v] of batch.entries()) {
+            if (!pendingBillMutationsRef.current.has(k)) {
+              pendingBillMutationsRef.current.set(k, v);
+            }
+          }
+          break;
+        }
       }
-    } catch {
-      // fallback to localStorage
     } finally {
       monthlyBillsInFlightRef.current = false;
     }
   }, []);
 
+  flushMonthlyBillsRef.current = flushMonthlyBillsToCloud;
+
   const syncMonthlyBillsToCloud = useCallback(
-    (updatedData: MonthlyBillsData, immediate = false) => {
+    (_updatedData: MonthlyBillsData, immediate = false) => {
       lastLocalMonthlyBillsEditAtRef.current = Date.now();
       if (!supabase || isInitialRemoteLoad.current) return;
 
@@ -1078,33 +1218,37 @@ export function App() {
       }
 
       if (immediate) {
-        flushMonthlyBillsToCloud(updatedData);
+        void flushMonthlyBillsToCloud();
       } else {
         monthlyBillsSyncTimerRef.current = window.setTimeout(() => {
           monthlyBillsSyncTimerRef.current = null;
-          flushMonthlyBillsToCloud(monthlyBillsRef.current);
+          void flushMonthlyBillsToCloud();
         }, 350);
       }
     },
     [flushMonthlyBillsToCloud]
   );
 
-  // Flush any pending debounced bill edits immediately if user switches tab / closes app
+  // Flush any pending debounced or offline bill edits immediately on tab hide, close, or network reconnect
   useEffect(() => {
     const flushPendingBills = () => {
       if (monthlyBillsSyncTimerRef.current !== null) {
         window.clearTimeout(monthlyBillsSyncTimerRef.current);
         monthlyBillsSyncTimerRef.current = null;
-        flushMonthlyBillsToCloud(monthlyBillsRef.current);
+      }
+      if (pendingBillMutationsRef.current.size > 0) {
+        void flushMonthlyBillsToCloud();
       }
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') flushPendingBills();
     };
     window.addEventListener('pagehide', flushPendingBills);
+    window.addEventListener('online', flushPendingBills);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       window.removeEventListener('pagehide', flushPendingBills);
+      window.removeEventListener('online', flushPendingBills);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [flushMonthlyBillsToCloud]);
@@ -1411,7 +1555,7 @@ export function App() {
           ? getOverpaymentBillingMonth(now.toISOString().split('T')[0])
           : targetMonthKey;
 
-      const existingEntry = monthlyBills[effectiveMonthKey]?.[matchedBill.id];
+      const existingEntry = monthlyBillsRef.current[effectiveMonthKey]?.[matchedBill.id];
       const finalAmount =
         typeof billData.cost === 'number' && !isNaN(billData.cost) && billData.cost > 0
           ? Math.round(billData.cost * 100) / 100
@@ -2187,9 +2331,17 @@ export function App() {
       await syncCostsToCloud(zeroedCosts);
 
       // 4. Przygotowanie czystego konta na rachunki w nowym miesiącu (z automatycznym wpisaniem stałych kwot, np. Księgowość 343,17 zł)
+      const nowIso = new Date().toISOString();
+      const defaultNextMonthBills = buildDefaultMonthBills(fixedBills);
+      const stampedNextMonthBills: Record<string, MonthlyBillEntry> = {};
+      for (const [bId, bEntry] of Object.entries(defaultNextMonthBills)) {
+        const stamped: MonthlyBillEntry = { ...bEntry, updatedAt: nowIso };
+        stampedNextMonthBills[bId] = stamped;
+        pendingBillMutationsRef.current.set(`${nextYm}::${bId}`, stamped);
+      }
       const nextBillsState: MonthlyBillsData = {
         ...monthlyBillsRef.current,
-        [nextYm]: buildDefaultMonthBills(fixedBills),
+        [nextYm]: stampedNextMonthBills,
       };
       monthlyBillsRef.current = nextBillsState;
       setMonthlyBills(nextBillsState);
@@ -2223,9 +2375,10 @@ export function App() {
       const prev = monthlyBillsRef.current;
       const monthData = prev[monthKey] || {};
       const existingEntry = monthData[billId] || { amount: 0, paid: false };
-      const updatedEntry = {
+      const updatedEntry: MonthlyBillEntry = {
         ...existingEntry,
         ...entry,
+        updatedAt: new Date().toISOString(),
       };
       const updatedMonth = {
         ...monthData,
@@ -2236,6 +2389,7 @@ export function App() {
         [monthKey]: updatedMonth,
       };
 
+      pendingBillMutationsRef.current.set(`${monthKey}::${billId}`, updatedEntry);
       monthlyBillsRef.current = updated;
       setMonthlyBills(updated);
       saveStoredMonthlyBills(updated);
@@ -2323,10 +2477,20 @@ export function App() {
           saveStoredFixedBills(normalizedBills);
           syncFixedBillsToCloud(normalizedBills);
         }
-        if (data.monthlyBills) {
-          setMonthlyBills(data.monthlyBills);
-          saveStoredMonthlyBills(data.monthlyBills);
-          syncMonthlyBillsToCloud(data.monthlyBills);
+        if (data.monthlyBills && typeof data.monthlyBills === 'object') {
+          const importedBills = cloneMonthlyBills(data.monthlyBills as MonthlyBillsData);
+          const nowIso = new Date().toISOString();
+          for (const [ym, entries] of Object.entries(importedBills)) {
+            for (const [bId, bEntry] of Object.entries(entries)) {
+              const stamped: MonthlyBillEntry = { ...bEntry, updatedAt: bEntry.updatedAt || nowIso };
+              importedBills[ym][bId] = stamped;
+              pendingBillMutationsRef.current.set(`${ym}::${bId}`, stamped);
+            }
+          }
+          monthlyBillsRef.current = importedBills;
+          setMonthlyBills(importedBills);
+          saveStoredMonthlyBills(importedBills);
+          syncMonthlyBillsToCloud(importedBills, true);
         }
         alert('Kopia zapasowa została pomyślnie zaimportowana!');
       } catch {

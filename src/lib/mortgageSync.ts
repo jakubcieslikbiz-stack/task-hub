@@ -13,25 +13,25 @@ import {
 } from './mortgage';
 import {
   getStoredMonthlyBills,
-  saveStoredMonthlyBills,
 } from '../data/fixedBills';
-import { supabase } from './supabase';
 
 export const MORTGAGE_OVERPAYMENT_BILL_ID = 'mortgage_overpayment';
 
 /**
- * Synchronizacja: Sekcja Kredyt -> Moje Sprawy
+ * Synchronizacja: Sekcja Kredyt -> Moje Sprawy (czysta funkcja obliczeniowa — bez bezpośredniego nadpisywania chmury!)
  * Po dodaniu lub usunięciu nadpłaty w sekcji Kredyt,
- * automatycznie aktualizuje kwotę i status 'opłacone' w rachunku 'mortgage_overpayment'
- * dla danego miesiąca w zakładce Moje Sprawy.
+ * wylicza zaktualizowany stan rachunku 'mortgage_overpayment' dla danych miesięcy.
+ * Zapis do chmury obsługuje wyłącznie App.tsx poprzez atomowy merge (flushMonthlyBillsToCloud).
  */
 export function syncMortgagePaymentsToMonthlyBills(
   payments: MortgagePaymentRecord[],
   existingMonthlyBills?: MonthlyBillsData
 ): MonthlyBillsData {
-  const bills: MonthlyBillsData = existingMonthlyBills
-    ? { ...existingMonthlyBills }
-    : getStoredMonthlyBills();
+  const sourceBills = existingMonthlyBills ?? getStoredMonthlyBills();
+  const bills: MonthlyBillsData = {};
+  for (const [ym, entries] of Object.entries(sourceBills)) {
+    bills[ym] = { ...entries };
+  }
 
   // Grupujemy nadpłaty według miesięcy rozliczeniowych (dni 1–5 należą do poprzedniego miesiąca)
   const monthlyOverpaymentMap = new Map<string, { total: number; latestDate: string }>();
@@ -46,8 +46,6 @@ export function syncMortgagePaymentsToMonthlyBills(
     }
   }
 
-  let hasChanges = false;
-
   // 1. Uzupełniamy / aktualizujemy wpisy dla miesięcy, które mają nadpłatę w kredycie
   for (const [ym, { total, latestDate }] of monthlyOverpaymentMap.entries()) {
     const curMonth = bills[ym] || {};
@@ -58,7 +56,6 @@ export function syncMortgagePaymentsToMonthlyBills(
       existingEntry.amount !== total ||
       existingEntry.paid !== true
     ) {
-      hasChanges = true;
       bills[ym] = {
         ...curMonth,
         [MORTGAGE_OVERPAYMENT_BILL_ID]: {
@@ -66,6 +63,7 @@ export function syncMortgagePaymentsToMonthlyBills(
           paid: true,
           paidAt: existingEntry?.paidAt || latestDate,
           notes: 'Nadpłata kapitału kredytu (zsynchronizowano z sekcji Kredyt)',
+          updatedAt: existingEntry?.updatedAt || new Date().toISOString(),
         },
       };
     }
@@ -77,7 +75,6 @@ export function syncMortgagePaymentsToMonthlyBills(
       const entry = bills[ym]?.[MORTGAGE_OVERPAYMENT_BILL_ID];
       if (entry && (entry.notes?.includes('sekcji Kredyt') || entry.notes?.includes('Kredyt'))) {
         if (entry.amount > 0 || entry.paid) {
-          hasChanges = true;
           bills[ym] = {
             ...bills[ym],
             [MORTGAGE_OVERPAYMENT_BILL_ID]: {
@@ -85,28 +82,11 @@ export function syncMortgagePaymentsToMonthlyBills(
               amount: 0,
               paid: false,
               notes: 'Brak nadpłaty w kredycie (usunięto)',
+              updatedAt: new Date().toISOString(),
             },
           };
         }
       }
-    }
-  }
-
-  if (hasChanges) {
-    saveStoredMonthlyBills(bills);
-    if (supabase) {
-      Promise.resolve(
-        supabase
-          .from('taskhub_state')
-          .upsert(
-            {
-              key: 'monthly_bills',
-              data: bills,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'key' }
-          )
-      ).catch(() => {});
     }
   }
 

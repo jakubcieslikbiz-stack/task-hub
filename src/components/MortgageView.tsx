@@ -35,7 +35,6 @@ import {
   Mail,
 } from 'lucide-react';
 import {
-  syncMortgagePaymentsToMonthlyBills,
   MORTGAGE_OVERPAYMENT_BILL_ID,
 } from '../lib/mortgageSync';
 
@@ -334,8 +333,6 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
         .filter((p) => (p.overpayment || 0) > 0 && getOverpaymentBillingMonth(p.date) === ym)
         .reduce((sum, p) => sum + (p.overpayment || 0), 0);
 
-      syncMortgagePaymentsToMonthlyBills(updatedPayments);
-
       if (onUpdateMonthlyBill) {
         onUpdateMonthlyBill(ym, MORTGAGE_OVERPAYMENT_BILL_ID, {
           amount: totalMonthOver,
@@ -399,8 +396,6 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
         const remainingMonthOver = updated
           .filter((p) => (p.overpayment || 0) > 0 && getOverpaymentBillingMonth(p.date) === deletedYm)
           .reduce((sum, p) => sum + (p.overpayment || 0), 0);
-
-        syncMortgagePaymentsToMonthlyBills(updated);
 
         if (onUpdateMonthlyBill) {
           onUpdateMonthlyBill(deletedYm, MORTGAGE_OVERPAYMENT_BILL_ID, {

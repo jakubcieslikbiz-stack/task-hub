@@ -25,6 +25,7 @@ export interface MonthlyBillEntry {
   paid: boolean;
   paidAt?: string;
   notes?: string;
+  updatedAt?: string;
 }
 
 export type MonthlyBillsData = Record<string, Record<string, MonthlyBillEntry>>;
