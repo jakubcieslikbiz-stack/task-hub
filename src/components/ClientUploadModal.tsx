@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { ClientUploadIndexItem, ClientUploadRequest } from '../types';
 import {
   buildClientUploadEmailTemplates,
@@ -88,7 +89,7 @@ export const ClientUploadModal: React.FC<ClientUploadModalProps> = ({
     return upload ? buildClientUploadEmailTemplates(upload) : [];
   }, [upload]);
 
-  if (!isOpen || !token) return null;
+  if (!isOpen || !token || typeof document === 'undefined') return null;
 
   const publicUrl = getClientUploadPublicUrl(token);
   const localUrl = getClientUploadLocalUrl(token);
@@ -175,8 +176,13 @@ export const ClientUploadModal: React.FC<ClientUploadModalProps> = ({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
+  return createPortal(
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-5 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150"
+    >
       <div className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-3xl bg-[#140f0c] border border-[#2e231c] shadow-2xl">
         {/* Top bar */}
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 px-6 py-4 bg-[#140f0c]/95 backdrop-blur-md border-b border-[#261d17]">
@@ -572,6 +578,7 @@ export const ClientUploadModal: React.FC<ClientUploadModalProps> = ({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

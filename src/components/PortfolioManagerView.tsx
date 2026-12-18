@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import type { PortfolioProject, Task, ClientReviewIndexItem, ClientUploadIndexItem } from '../types';
 import {
   getClientReviewLocalUrl,
@@ -930,8 +931,13 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
       </div>
 
       {/* Add / Edit Project Modal */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
+      {isModalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            onClick={() => setIsModalOpen(false)}
+            className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
+          >
           <div
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-lg bg-[#18120e] border border-[#2e231c] rounded-3xl p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
@@ -1069,12 +1075,20 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Modal: Nowa strona korekt (wybór zlecenia lub własny projekt) */}
-      {isNewReviewModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-150">
+      {isNewReviewModalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setIsNewReviewModalOpen(false);
+            }}
+            className="fixed inset-0 z-[90] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-150"
+          >
           <div className="w-full max-w-lg rounded-3xl glass-panel border border-[#3d2f24] shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
             <div className="px-5 py-4 border-b border-[#2e231c] flex items-center justify-between">
               <div>
@@ -1234,13 +1248,21 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* New Client Material Upload Modal */}
-      {isNewUploadModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="w-full max-w-lg rounded-3xl bg-[#1a1410] border border-[#2e231c] shadow-2xl overflow-hidden">
+      {isNewUploadModalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setIsNewUploadModalOpen(false);
+            }}
+            className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150"
+          >
+            <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#1a1410] border border-[#2e231c] shadow-2xl">
             <div className="flex items-center justify-between px-6 py-4 border-b border-[#261d17]">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-[#7ec29a]/15 border border-[#7ec29a]/35 text-[#7ec29a] flex items-center justify-center">
@@ -1400,7 +1422,8 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
