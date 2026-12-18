@@ -25,6 +25,11 @@ import {
   type ClientEmailTemplate,
 } from '../lib/clientReview';
 import { supabase } from '../lib/supabase';
+import {
+  DEFAULT_TEST_RECIPIENT_EMAIL,
+  sendDirectClientEmail,
+  STUDIO_SENDER_EMAIL,
+} from '../lib/clientGmail';
 import { RenderAnnotationOverlay } from './RenderAnnotationStage';
 import confetti from 'canvas-confetti';
 import {
@@ -115,6 +120,9 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
   const [isSyncingDrive, setIsSyncingDrive] = useState(false);
   const [driveSyncMessage, setDriveSyncMessage] = useState<{ text: string; isError?: boolean } | null>(null);
   const [copiedFinalMail, setCopiedFinalMail] = useState(false);
+  const [recipientEmailDraft, setRecipientEmailDraft] = useState('');
+  const [isSendingDirectMail, setIsSendingDirectMail] = useState(false);
+  const [directMailFeedback, setDirectMailFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
 
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null);
@@ -140,6 +148,8 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
     setCopiedMessage(false);
     setCopiedSubject(false);
     setImportedNotice(false);
+    setRecipientEmailDraft(task.clientEmail || '');
+    setDirectMailFeedback(null);
 
     if (!existingToken) {
       setReview(null);
@@ -631,6 +641,105 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
     window.open(gmailUrl, '_blank', 'noopener,noreferrer');
   };
 
+  const handleSendDirectReviewEmail = async (overrideTo?: string, isTest = false) => {
+    if (!review || isSendingDirectMail) return;
+    const toAddr = (overrideTo ?? recipientEmailDraft).trim();
+    if (!toAddr || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toAddr)) {
+      setDirectMailFeedback({
+        text: 'Wpisz najpierw poprawny adres e-mail odbiorcy powyżej (albo kliknij „Wyślij test”).',
+        isError: true,
+      });
+      return;
+    }
+
+    setIsSendingDirectMail(true);
+    setDirectMailFeedback(null);
+    try {
+      const { html, plain } = renderClientEmailFormats(
+        emailBodyDraft,
+        getClientReviewPublicUrl(review.token),
+        emailLinkLabel.trim() || 'Panel korekt wizualizacji'
+      );
+      const res = await sendDirectClientEmail({
+        to: toAddr,
+        subject: emailSubjectDraft.trim() || `Panel korekt – ${review.projectTitle}`,
+        htmlBody: html,
+        plainBody: plain,
+        includeSignature: true,
+      });
+
+      if (res.ok) {
+        if (!isTest) {
+          triggerAutoWaitingForFeedback();
+          confetti({
+            particleCount: 45,
+            spread: 60,
+            origin: { y: 0.7 },
+            colors: ['#7ec29a', '#d99b5a', '#f5ede4'],
+          });
+        }
+        setDirectMailFeedback({
+          text: isTest
+            ? `Wysłano TEST ze stopką na ${res.sentTo} (z ${res.senderEmail || STUDIO_SENDER_EMAIL})!`
+            : `Wysłano maila do ${res.sentTo} (z ${res.senderEmail || STUDIO_SENDER_EMAIL})!`,
+        });
+      } else {
+        setDirectMailFeedback({
+          text: res.error || 'Nie udało się wysłać maila.',
+          isError: true,
+        });
+      }
+    } finally {
+      setIsSendingDirectMail(false);
+    }
+  };
+
+  const handleSendDirectFinalEmail = async (overrideTo?: string, isTest = false) => {
+    const finalUrl = task?.driveSubfolders?.ujeciaFinalne;
+    if (!finalUrl || !review || isSendingDirectMail) return;
+    const toAddr = (overrideTo ?? recipientEmailDraft ?? task.clientEmail ?? '').trim();
+    if (!toAddr || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toAddr)) {
+      setDirectMailFeedback({
+        text: 'Brak adresu e-mail klienta — otwórz generator maila powyżej i wpisz adres, lub użyj przycisku Test.',
+        isError: true,
+      });
+      setShowEmailGenerator(true);
+      return;
+    }
+
+    setIsSendingDirectMail(true);
+    setDirectMailFeedback(null);
+    try {
+      const projectLabel = review.projectTitle || task.title;
+      const subject = `Finalne wizualizacje 4K – ${projectLabel}`;
+      const bodyText = `Dzień dobry,\n\ndziękuję za akceptację projektu „${projectLabel}”! Poniżej przesyłam link do folderu z gotowymi wizualizacjami w pełnej rozdzielczości:\n👉 ${REVIEW_LINK_PLACEHOLDER}\n\nW razie potrzeby dodatkowych kadrów lub kolejnych inwestycji jestem do dyspozycji.\n\nPozdrawiam,\nJakub Cieślik`;
+
+      const { html, plain } = renderClientEmailFormats(
+        bodyText,
+        finalUrl,
+        'Pobierz finalne wizualizacje 4K (Dysk Google)'
+      );
+      const res = await sendDirectClientEmail({
+        to: toAddr,
+        subject,
+        htmlBody: html,
+        plainBody: plain,
+        includeSignature: true,
+      });
+      if (res.ok) {
+        setDirectMailFeedback({
+          text: isTest
+            ? `Wysłano TEST finałów ze stopką na ${res.sentTo}!`
+            : `Wysłano link do Ujęć finalnych na ${res.sentTo} (z ${res.senderEmail || STUDIO_SENDER_EMAIL})!`,
+        });
+      } else {
+        setDirectMailFeedback({ text: res.error || 'Błąd wysyłki maila.', isError: true });
+      }
+    } finally {
+      setIsSendingDirectMail(false);
+    }
+  };
+
   const handlePushShotToPortfolio = async (shot: ClientReviewShot) => {
     if (!onAddShotToPortfolio || !review) return;
     setAddingToPortfolioShotId(shot.id);
@@ -862,6 +971,20 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
                       </div>
                     </div>
 
+                    {/* Recipient Email (Direct Send via jc.visualization.studio@gmail.com) */}
+                    <div>
+                      <label className="block text-[10px] font-mono uppercase text-[#8a7c70] mb-1">
+                        Do (e-mail odbiorcy — wysyłka bezpośrednio z {STUDIO_SENDER_EMAIL})
+                      </label>
+                      <input
+                        type="email"
+                        value={recipientEmailDraft}
+                        onChange={(e) => setRecipientEmailDraft(e.target.value)}
+                        placeholder="np. klient@firma.pl"
+                        className="w-full rounded-xl bg-[#0c0907] border border-[#2f251e] px-3 py-1.5 text-xs text-[#f5ede4] focus:outline-none focus:border-[#7ec29a]/60"
+                      />
+                    </div>
+
                     {/* Subject line + Link Text label */}
                     <div className="grid grid-cols-1 sm:grid-cols-[1fr_210px] gap-2">
                       <div className="flex items-end gap-1.5">
@@ -947,28 +1070,65 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
                       )}
                     </div>
 
+                    {directMailFeedback && (
+                      <div
+                        className={`rounded-xl px-3.5 py-2 text-xs font-medium border ${
+                          directMailFeedback.isError
+                            ? 'bg-[#2a1613] border-[#e07a68]/40 text-[#f4b0a4]'
+                            : 'bg-[#122018] border-[#7ec29a]/40 text-[#7ec29a]'
+                        }`}
+                      >
+                        {directMailFeedback.text}
+                      </div>
+                    )}
+
                     {/* Action buttons */}
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[10px] text-[#8a7c70]">
-                        Wklej <strong className="text-[#d9c8b8]">Ctrl+V</strong> w Gmailu — napis „{emailLinkLabel.trim() || 'Panel korekt wizualizacji'}” będzie klikalnym linkiem.
-                      </span>
-                      <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] text-[#8a7c70]">
+                          Wysyłka bezpośrednia dołącza automatycznie Twoją firmową stopkę <strong className="text-[#d9c8b8]">JC Studio</strong>.
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isSendingDirectMail}
+                            onClick={() => handleSendDirectReviewEmail(DEFAULT_TEST_RECIPIENT_EMAIL, true)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#251b14] hover:bg-[#33241b] border border-[#d99b5a]/45 text-[#f1c38e] text-xs font-semibold transition-all active:scale-95 disabled:opacity-50"
+                            title={`Wyślij podgląd tego maila ze stopką na ${DEFAULT_TEST_RECIPIENT_EMAIL}`}
+                          >
+                            {isSendingDirectMail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mail className="w-3.5 h-3.5" />}
+                            <span>Test → jakub.cieslik.biz</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isSendingDirectMail}
+                            onClick={() => handleSendDirectReviewEmail(undefined, false)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#7ec29a] hover:bg-[#8fd1aa] text-[#09120c] text-xs font-bold shadow-md transition-all active:scale-95 disabled:opacity-50"
+                            title={`Wyślij bezpośrednio z ${STUDIO_SENDER_EMAIL} bez otwierania Gmaila`}
+                          >
+                            {isSendingDirectMail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                            <span>Wyślij teraz (jc.vis)</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-[#221a14]">
                         <button
                           type="button"
                           onClick={handleCopyEmailBody}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#f5ede4] hover:bg-white text-[#120e0a] text-xs font-semibold transition-all active:scale-95"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#1a1410] hover:bg-[#251d17] border border-[#2f251e] text-[#c4b5a5] hover:text-[#f5ede4] text-[11px] font-medium transition-all"
                         >
-                          {copiedMessage ? <Check className="w-3.5 h-3.5 text-[#1f6a40]" /> : <Copy className="w-3.5 h-3.5" />}
-                          <span>{copiedMessage ? 'Skopiowano (wklej Ctrl+V)!' : 'Kopiuj maila z ukrytym linkiem'}</span>
+                          {copiedMessage ? <Check className="w-3 h-3 text-[#7ec29a]" /> : <Copy className="w-3 h-3" />}
+                          <span>{copiedMessage ? 'Skopiowano (Ctrl+V)!' : 'Kopiuj treść'}</span>
                         </button>
                         <button
                           type="button"
                           onClick={handleOpenInGmail}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#7ec29a] hover:bg-[#8fd1aa] text-[#09120c] text-xs font-bold transition-all active:scale-95"
-                          title="Kopiuje maila z ukrytym linkiem do schowka i otwiera nowy szkic w Gmailu — wystarczy nacisnąć Ctrl+V"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#1a1410] hover:bg-[#251d17] border border-[#2f251e] text-[#9ee2b9] text-[11px] font-medium transition-all"
+                          title="Kopiuje maila z ukrytym linkiem do schowka i otwiera nowy szkic w Gmailu"
                         >
-                          <Mail className="w-3.5 h-3.5" />
-                          <span>Otwórz Gmail (wklej Ctrl+V) →</span>
+                          <Mail className="w-3 h-3" />
+                          <span>Otwórz szkic w Gmailu →</span>
                         </button>
                       </div>
                     </div>
@@ -982,7 +1142,7 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
                       <FolderOpen className="w-3.5 h-3.5 text-[#7ec29a]" />
                       <span>Gotowe ujęcia 4K na Dysku Google (folder „Ujęcia finalne”):</span>
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <a
                         href={task.driveSubfolders.ujeciaFinalne}
                         target="_blank"
@@ -993,12 +1153,31 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
                       </a>
                       <button
                         type="button"
+                        disabled={isSendingDirectMail}
+                        onClick={() => handleSendDirectFinalEmail(DEFAULT_TEST_RECIPIENT_EMAIL, true)}
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#251b14] hover:bg-[#33241b] border border-[#d99b5a]/40 text-[#f1c38e] font-medium transition-all disabled:opacity-50"
+                        title={`Wyślij testowego maila z linkiem do finałów na ${DEFAULT_TEST_RECIPIENT_EMAIL}`}
+                      >
+                        <span>Test finałów</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSendingDirectMail}
+                        onClick={() => handleSendDirectFinalEmail(undefined, false)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#7ec29a] hover:bg-[#93d4ae] text-[#09120c] font-bold transition-all active:scale-95 disabled:opacity-50"
+                        title={`Wyślij link do Ujęć finalnych bezpośrednio z ${STUDIO_SENDER_EMAIL}`}
+                      >
+                        <Send className="w-3 h-3" />
+                        <span>Wyślij finały (jc.vis)</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={handleSendFinalRendersGmail}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#7ec29a] hover:bg-[#93d4ae] text-[#09120c] font-bold transition-all active:scale-95"
-                        title="Kopiuje gotowego maila z ukrytym linkiem do Ujęć finalnych i otwiera Gmail"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1a1410] hover:bg-[#251d17] border border-[#2f251e] text-[#9e8f82] hover:text-[#f5ede4] transition-colors"
+                        title="Otwórz szkic w Gmailu (Ctrl+V)"
                       >
                         <Mail className="w-3 h-3" />
-                        <span>{copiedFinalMail ? 'Skopiowano (Ctrl+V w Gmailu)' : 'Wyślij link do Ujęć finalnych →'}</span>
+                        <span>{copiedFinalMail ? 'Ctrl+V' : 'Szkic'}</span>
                       </button>
                     </div>
                   </div>

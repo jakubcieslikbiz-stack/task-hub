@@ -45,6 +45,17 @@ import {
   testDriveBridgeConnection,
 } from '../lib/clientUpload';
 import {
+  buildClientGmailScriptCode,
+  DEFAULT_TEST_RECIPIENT_EMAIL,
+  fetchClientGmailSettingsFromCloud,
+  generateClientGmailSecret,
+  getLocalClientGmailSettings,
+  saveClientGmailSettingsToCloud,
+  sendDirectClientEmail,
+  STUDIO_SENDER_EMAIL,
+  testClientGmailConnection,
+} from '../lib/clientGmail';
+import {
   hashPassword,
   verifyPassword,
   saveStoredCredentials,
@@ -180,6 +191,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     message: '',
   });
 
+  // Direct Client Gmail Sender (jc.visualization.studio@gmail.com)
+  const [clientGmailUrl, setClientGmailUrl] = useState<string>(
+    () => getLocalClientGmailSettings()?.webAppUrl || ''
+  );
+  const [clientGmailSecret, setClientGmailSecret] = useState<string>(
+    () => getLocalClientGmailSettings()?.secret || generateClientGmailSecret()
+  );
+  const [showClientGmailScript, setShowClientGmailScript] = useState(false);
+  const [copiedClientGmailScript, setCopiedClientGmailScript] = useState(false);
+  const [isTestingClientGmail, setIsTestingClientGmail] = useState(false);
+  const [isSendingClientGmailTest, setIsSendingClientGmailTest] = useState(false);
+  const [clientGmailStatus, setClientGmailStatus] = useState<{
+    type: 'success' | 'error' | null;
+    message: string;
+  }>({ type: null, message: '' });
+
   useEffect(() => {
     let mounted = true;
     fetchDriveSettingsFromCloud().then((saved) => {
@@ -188,10 +215,97 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       if (saved.secret) setDriveSecret(saved.secret);
       if (saved.rootFolderName) setDriveRootFolder(saved.rootFolderName);
     });
+    fetchClientGmailSettingsFromCloud().then((saved) => {
+      if (!mounted || !saved) return;
+      if (saved.webAppUrl) setClientGmailUrl(saved.webAppUrl);
+      if (saved.secret) setClientGmailSecret(saved.secret);
+    });
     return () => {
       mounted = false;
     };
   }, []);
+
+  const clientGmailScriptCode = buildClientGmailScriptCode(clientGmailSecret);
+
+  const handleCopyClientGmailScript = () => {
+    navigator.clipboard.writeText(clientGmailScriptCode);
+    setCopiedClientGmailScript(true);
+    setTimeout(() => setCopiedClientGmailScript(false), 2400);
+  };
+
+  const handleSaveAndTestClientGmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const urlTrim = clientGmailUrl.trim();
+    if (!urlTrim.startsWith('https://script.google.com/macros/s/')) {
+      setClientGmailStatus({
+        type: 'error',
+        message: 'Wklej poprawny adres Web App z konta jc.visualization.studio@gmail.com (https://script.google.com/macros/s/.../exec).',
+      });
+      return;
+    }
+
+    setIsTestingClientGmail(true);
+    setClientGmailStatus({ type: null, message: '' });
+    try {
+      const cfg = {
+        webAppUrl: urlTrim,
+        secret: clientGmailSecret.trim() || generateClientGmailSecret(),
+        senderEmail: STUDIO_SENDER_EMAIL,
+      };
+      const saveRes = await saveClientGmailSettingsToCloud(cfg);
+      if (!saveRes.ok) {
+        setClientGmailStatus({ type: 'error', message: saveRes.error || 'Błąd zapisu ustawień.' });
+        return;
+      }
+      const pingRes = await testClientGmailConnection(cfg);
+      if (pingRes.ok) {
+        setClientGmailStatus({
+          type: 'success',
+          message: pingRes.message || `Połączono z Gmail (${STUDIO_SENDER_EMAIL})!`,
+        });
+      } else {
+        setClientGmailStatus({
+          type: 'error',
+          message: pingRes.error || 'Zapisano adres, ale test połączenia nie powiódł się.',
+        });
+      }
+    } finally {
+      setIsTestingClientGmail(false);
+    }
+  };
+
+  const handleSendSampleClientGmailTest = async () => {
+    setIsSendingClientGmailTest(true);
+    setClientGmailStatus({ type: null, message: '' });
+    try {
+      const res = await sendDirectClientEmail({
+        to: DEFAULT_TEST_RECIPIENT_EMAIL,
+        subject: 'Test wysyłki z TaskHub – JC Studio',
+        plainBody:
+          'Dzień dobry,\n\nto jest wiadomość testowa wysłana bezpośrednio z TaskHuba z konta jc.visualization.studio@gmail.com.\n\nPozdrawiam,\nJakub Cieślik',
+        htmlBody: `<div style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.65; color: #222222;">
+  <p style="margin: 0 0 12px;">Dzień dobry,</p>
+  <p style="margin: 0 0 12px;">to jest <strong>wiadomość testowa</strong> wysłana jednym kliknięciem prosto z TaskHuba z konta <code>${STUDIO_SENDER_EMAIL}</code> wraz z Twoją oficjalną stopką firmową.</p>
+  <p style="margin: 0 0 14px;">👉 <a href="https://task-hub-pied-delta.vercel.app/portfolio" style="color: #1f7a4c; font-weight: 600; text-decoration: underline;">Przykładowy ukryty link (Portfolio JC Studio)</a></p>
+  <p style="margin: 0;">Pozdrawiam,<br>Jakub Cieślik</p>
+</div>`,
+        includeSignature: true,
+      });
+      if (res.ok) {
+        setClientGmailStatus({
+          type: 'success',
+          message: `Wysłano mail testowy ze stopką na ${res.sentTo} (nadawca: ${res.senderEmail})! Sprawdź skrzynkę.`,
+        });
+      } else {
+        setClientGmailStatus({
+          type: 'error',
+          message: res.error || 'Nie udało się wysłać maila testowego.',
+        });
+      }
+    } finally {
+      setIsSendingClientGmailTest(false);
+    }
+  };
 
   const driveScriptCode = buildGoogleAppsScriptCode(driveSecret, driveRootFolder);
 
@@ -1389,6 +1503,158 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <Check className="w-3.5 h-3.5" />
                 )}
                 <span>{isTestingDrive ? 'Testowanie połączenia...' : 'Zapisz i przetestuj Dysk Google'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+
+        {/* CARD 8: Bezpośrednia wysyłka maili do klientów (jc.visualization.studio@gmail.com) */}
+        <div className="lg:col-span-2 glass-panel border border-[#2b211a] rounded-3xl p-6 sm:p-7 shadow-xl space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#2e231c]">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-[#d99b5a]/15 text-[#d99b5a] border border-[#d99b5a]/30">
+                <Mail className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-[#f5ede4]">
+                  Wysyłka maili do klientów ({STUDIO_SENDER_EMAIL})
+                </h3>
+                <p className="text-[11px] text-[#8c7b6d]">
+                  Wysyłaj ujęcia wstępne, korekty i finały 1 kliknięciem prosto ze swojego firmowego Gmaila — z ukrytym linkiem i stopką JC Studio
+                </p>
+              </div>
+            </div>
+
+            {clientGmailUrl ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#7ec29a]/15 text-[#7ec29a] border border-[#7ec29a]/30">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Skonfigurowano</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#d99b5a]/15 text-[#f1c38e] border border-[#d99b5a]/30">
+                <span>Do podpięcia na {STUDIO_SENDER_EMAIL} (~1 min)</span>
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-2xl bg-[#140f0c] border border-[#261d17] p-3.5 space-y-1.5">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-[#d99b5a]">Krok 1</div>
+              <p className="text-[#e7ddd3] leading-relaxed">
+                Otwórz{' '}
+                <a
+                  href="https://script.google.com/home/start"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#7ec29a] underline inline-flex items-center gap-0.5"
+                >
+                  script.google.com <ExternalLink className="w-3 h-3" />
+                </a>{' '}
+                jako <strong>{STUDIO_SENDER_EMAIL}</strong> i kliknij <strong>New project</strong>.
+              </p>
+            </div>
+            <div className="rounded-2xl bg-[#140f0c] border border-[#261d17] p-3.5 space-y-1.5">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-[#d99b5a]">Krok 2</div>
+              <p className="text-[#e7ddd3] leading-relaxed">
+                Wklej krótki kod skryptu Gmail poniżej, zapisz i kliknij{' '}
+                <strong>Deploy → New deployment → Web app</strong>.
+              </p>
+            </div>
+            <div className="rounded-2xl bg-[#140f0c] border border-[#261d17] p-3.5 space-y-1.5">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-[#d99b5a]">Krok 3</div>
+              <p className="text-[#e7ddd3] leading-relaxed">
+                Ustaw <strong>Execute as: Me ({STUDIO_SENDER_EMAIL})</strong>, <strong>Who has access: Anyone</strong>, zatwierdź i wklej URL poniżej.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyClientGmailScript}
+              className="px-4 py-2 rounded-xl bg-[#f5ede4] hover:bg-white text-[#120e0a] text-xs font-semibold flex items-center gap-1.5 active:scale-95 shadow-sm"
+            >
+              {copiedClientGmailScript ? (
+                <Check className="w-3.5 h-3.5 text-[#2d7a4f]" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>{copiedClientGmailScript ? 'Skopiowano kod skryptu Gmail!' : 'Kopiuj gotowy kod skryptu Gmail'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowClientGmailScript((v) => !v)}
+              className="px-3.5 py-2 rounded-xl bg-[#140f0c] hover:bg-[#1f1712] border border-[#2e231c] text-xs text-[#9e8f82] hover:text-[#f5ede4] flex items-center gap-1.5"
+            >
+              <Code2 className="w-3.5 h-3.5 text-[#d99b5a]" />
+              <span>{showClientGmailScript ? 'Ukryj kod' : 'Podgląd kodu'}</span>
+            </button>
+          </div>
+
+          {showClientGmailScript && (
+            <pre className="p-4 rounded-2xl bg-[#0c0907] border border-[#2a2019] text-[11px] font-mono text-[#c4b5a5] overflow-x-auto max-h-60 overflow-y-auto leading-relaxed">
+              {clientGmailScriptCode}
+            </pre>
+          )}
+
+          <form onSubmit={handleSaveAndTestClientGmail} className="space-y-3">
+            <div>
+              <label className="block text-[11px] font-mono text-[#8c7b6d] uppercase mb-1">
+                Adres Web App z konta {STUDIO_SENDER_EMAIL}:
+              </label>
+              <input
+                type="url"
+                value={clientGmailUrl}
+                onChange={(e) => setClientGmailUrl(e.target.value)}
+                placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#140f0c] border border-[#2e231c] text-xs font-mono text-[#f5ede4] focus:outline-none focus:border-[#d99b5a]"
+              />
+            </div>
+
+            {clientGmailStatus.message && (
+              <div
+                className={`p-3 rounded-xl text-xs flex items-start gap-2 ${
+                  clientGmailStatus.type === 'success'
+                    ? 'bg-[#142318] border border-[#7ec29a]/40 text-[#7ec29a]'
+                    : 'bg-[#2b1212] border border-red-500/40 text-red-300'
+                }`}
+              >
+                {clientGmailStatus.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <span>{clientGmailStatus.message}</span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {clientGmailUrl && (
+                <button
+                  type="button"
+                  onClick={handleSendSampleClientGmailTest}
+                  disabled={isSendingClientGmailTest || isTestingClientGmail}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#251b14] hover:bg-[#33241b] text-[#f1c38e] border border-[#d99b5a]/40 transition-all active:scale-95 disabled:opacity-50"
+                >
+                  {isSendingClientGmailTest ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Mail className="w-3.5 h-3.5" />
+                  )}
+                  <span>Wyślij test ze stopką na {DEFAULT_TEST_RECIPIENT_EMAIL}</span>
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={isTestingClientGmail}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-semibold bg-[#d99b5a] hover:bg-[#e5aa6c] text-[#100c09] transition-all active:scale-95 disabled:opacity-50"
+              >
+                {isTestingClientGmail ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Check className="w-3.5 h-3.5" />
+                )}
+                <span>{isTestingClientGmail ? 'Testowanie...' : 'Zapisz i przetestuj Gmail'}</span>
               </button>
             </div>
           </form>
