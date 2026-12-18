@@ -291,3 +291,53 @@ export interface ClientReviewIndexItem {
   updatedAt: string;
   lastClientActivityAt?: string;
 }
+
+export type ClientUploadStatus = 'waiting_client' | 'received';
+
+export interface ClientUploadedFile {
+  id: string;
+  name: string;
+  size: number;
+  mimeType?: string;
+  driveFileId?: string;
+  driveFileUrl?: string;
+  uploadedAt: string;
+}
+
+export interface ClientUploadRequest {
+  token: string;
+  taskId?: string;
+  projectTitle: string;
+  clientName?: string;
+  studioInstructions?: string;
+  status: ClientUploadStatus;
+  driveFolderId?: string;
+  driveFolderUrl?: string;
+  driveFolderName?: string;
+  files: ClientUploadedFile[];
+  clientNotes?: string;
+  externalLink?: string;
+  createdAt: string;
+  updatedAt: string;
+  lastUploadAt?: string;
+}
+
+export interface ClientUploadIndexItem {
+  token: string;
+  taskId?: string;
+  projectTitle: string;
+  clientName?: string;
+  status: ClientUploadStatus;
+  filesCount: number;
+  totalBytes: number;
+  driveFolderUrl?: string;
+  updatedAt: string;
+  lastUploadAt?: string;
+}
+
+export interface DriveBridgeSettings {
+  webAppUrl: string;
+  secret: string;
+  rootFolderName: string;
+  updatedAt?: string;
+}

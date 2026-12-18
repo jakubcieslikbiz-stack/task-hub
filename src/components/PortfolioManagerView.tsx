@@ -1,9 +1,14 @@
 import React, { useState, useMemo } from 'react';
-import type { PortfolioProject, Task, ClientReviewIndexItem } from '../types';
+import type { PortfolioProject, Task, ClientReviewIndexItem, ClientUploadIndexItem } from '../types';
 import {
   getClientReviewLocalUrl,
   getClientReviewPublicUrl,
 } from '../lib/clientReview';
+import {
+  formatFileSize,
+  getClientUploadLocalUrl,
+  getClientUploadPublicUrl,
+} from '../lib/clientUpload';
 import {
   Copy,
   Check,
@@ -23,6 +28,8 @@ import {
   Search,
   Layers,
   Loader2,
+  UploadCloud,
+  FolderOpen,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -36,6 +43,16 @@ interface PortfolioManagerViewProps {
   onCreateReviewForTask?: (task: Task) => Promise<void> | void;
   onCreateStandaloneReview?: (projectTitle: string, clientName?: string) => Promise<void> | void;
   onDeleteClientReview?: (review: ClientReviewIndexItem) => Promise<void> | void;
+  clientUploads?: ClientUploadIndexItem[];
+  onOpenClientUpload?: (upload: ClientUploadIndexItem) => void;
+  onCreateClientUpload?: (params: {
+    task?: Task;
+    projectTitle?: string;
+    clientName?: string;
+    studioInstructions?: string;
+  }) => Promise<void> | void;
+  onDeleteClientUpload?: (token: string) => Promise<void> | void;
+  onOpenSettings?: () => void;
 }
 
 export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
@@ -48,12 +65,31 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
   onCreateReviewForTask,
   onCreateStandaloneReview,
   onDeleteClientReview,
+  clientUploads = [],
+  onOpenClientUpload,
+  onCreateClientUpload,
+  onDeleteClientUpload,
+  onOpenSettings,
 }) => {
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedReviewToken, setCopiedReviewToken] = useState<string | null>(null);
   const [deletingReviewToken, setDeletingReviewToken] = useState<string | null>(null);
+  const [copiedUploadToken, setCopiedUploadToken] = useState<string | null>(null);
+  const [deletingUploadToken, setDeletingUploadToken] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<PortfolioProject | null>(null);
+
+  // New Client Upload Picker Modal
+  const [isNewUploadModalOpen, setIsNewUploadModalOpen] = useState(false);
+  const [newUploadMode, setNewUploadMode] = useState<'order' | 'custom'>('order');
+  const [uploadOrderSearch, setUploadOrderSearch] = useState('');
+  const [selectedUploadOrderId, setSelectedUploadOrderId] = useState('');
+  const [customUploadTitle, setCustomUploadTitle] = useState('');
+  const [customUploadClient, setCustomUploadClient] = useState('');
+  const [customUploadInstructions, setCustomUploadInstructions] = useState(
+    'Proszę o przesłanie rzutów (DWG / PDF), wytycznych dotyczących materiałów i kolorystyki oraz ewentualnych zdjęć działki lub inspiracji.'
+  );
+  const [isCreatingUpload, setIsCreatingUpload] = useState(false);
 
   // New Client Review Picker Modal
   const [isNewReviewModalOpen, setIsNewReviewModalOpen] = useState(false);
@@ -91,6 +127,66 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
       colors: ['#d99b5a', '#7ec29a', '#f5ede4'],
     });
     setTimeout(() => setCopiedReviewToken((curr) => (curr === token ? null : curr)), 2500);
+  };
+
+  const uploadStudioOrders = useMemo(() => {
+    const q = uploadOrderSearch.trim().toLowerCase();
+    return tasks
+      .filter((t) => t.category !== 'personal')
+      .filter((t) => !q || t.title.toLowerCase().includes(q) || (t.notes || '').toLowerCase().includes(q))
+      .sort((a, b) => {
+        const score = (s: Task['status']) => (s === 'in_progress' ? 0 : s === 'todo' ? 1 : 2);
+        return score(a.status) - score(b.status);
+      });
+  }, [tasks, uploadOrderSearch]);
+
+  const handleCopyUploadLink = (token: string) => {
+    navigator.clipboard.writeText(getClientUploadPublicUrl(token));
+    setCopiedUploadToken(token);
+    confetti({
+      particleCount: 40,
+      spread: 55,
+      origin: { y: 0.75 },
+      colors: ['#7ec29a', '#d99b5a', '#f5ede4'],
+    });
+    setTimeout(() => setCopiedUploadToken((curr) => (curr === token ? null : curr)), 2500);
+  };
+
+  const handleOpenNewUploadModal = () => {
+    setNewUploadMode(tasks.some((t) => t.category !== 'personal') ? 'order' : 'custom');
+    setUploadOrderSearch('');
+    setSelectedUploadOrderId('');
+    setCustomUploadTitle('');
+    setCustomUploadClient('');
+    setIsNewUploadModalOpen(true);
+  };
+
+  const handleConfirmCreateUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onCreateClientUpload) return;
+    setIsCreatingUpload(true);
+    try {
+      if (newUploadMode === 'order') {
+        const chosen = tasks.find((t) => t.id === selectedUploadOrderId);
+        if (!chosen) return;
+        setIsNewUploadModalOpen(false);
+        await onCreateClientUpload({
+          task: chosen,
+          projectTitle: chosen.title,
+          studioInstructions: customUploadInstructions,
+        });
+      } else {
+        if (!customUploadTitle.trim()) return;
+        setIsNewUploadModalOpen(false);
+        await onCreateClientUpload({
+          projectTitle: customUploadTitle.trim(),
+          clientName: customUploadClient.trim() || undefined,
+          studioInstructions: customUploadInstructions,
+        });
+      }
+    } finally {
+      setIsCreatingUpload(false);
+    }
   };
 
   const handleOpenNewReviewModal = () => {
@@ -565,6 +661,181 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
 
       <div className="border-t border-[#261d17]" />
 
+      {/* Client Material Upload Pages Section (Odbiór materiałów od klientów → Dysk Google) */}
+      <section className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h3 className="text-lg font-light text-[#f5ede4] flex items-center gap-2">
+              <UploadCloud className="w-5 h-5 text-[#7ec29a]" />
+              <span>Strefy odbioru materiałów od klientów ({clientUploads.length})</span>
+            </h3>
+            <p className="text-xs text-[#9e8f82]">
+              Prywatne strony, na których klient wrzuca pliki (DWG, PDF, SKP, zdjęcia) i wytyczne — wszystko automatycznie trafia do nowego folderu na Twoim Dysku Google.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="px-3.5 py-2.5 rounded-full bg-[#1a1410] hover:bg-[#241b15] text-[#9e8f82] hover:text-[#f5ede4] border border-[#2e231c] text-xs font-medium flex items-center gap-1.5 transition-all"
+                title="Konfiguracja połączenia z Dyskiem Google"
+              >
+                <Settings className="w-3.5 h-3.5 text-[#d99b5a]" />
+                <span>Dysk Google</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleOpenNewUploadModal}
+              className="px-5 py-2.5 rounded-full bg-[#7ec29a] hover:bg-[#93d4ae] text-[#100c09] text-xs font-semibold shadow-md flex items-center gap-1.5 transition-all active:scale-95"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Nowy link na materiały</span>
+            </button>
+          </div>
+        </div>
+
+        {clientUploads.length === 0 ? (
+          <div className="rounded-3xl border border-dashed border-[#2e231c] bg-[#140f0c]/60 p-8 text-center space-y-3">
+            <p className="text-sm font-light text-[#f5ede4]">
+              Brak aktywnych stron odbioru materiałów
+            </p>
+            <p className="text-xs text-[#8a7c70] max-w-md mx-auto">
+              Kliknij „Nowy link na materiały”, aby wygenerować klientowi prostą stronę do wrzucenia rzutów i wytycznych prosto na Twój Dysk Google.
+            </p>
+            <button
+              type="button"
+              onClick={handleOpenNewUploadModal}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#1f1712] hover:bg-[#2a1f18] border border-[#3a2b20] text-xs text-[#7ec29a] font-medium transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Utwórz pierwszy link na materiały</span>
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {clientUploads.map((up) => {
+              const isReceived = up.status === 'received' || up.filesCount > 0;
+              const isCopied = copiedUploadToken === up.token;
+              return (
+                <div
+                  key={up.token}
+                  className={`rounded-3xl border p-4 bg-[#120e0b] transition-all flex flex-col justify-between gap-4 shadow-lg ${
+                    isReceived
+                      ? 'border-[#7ec29a]/40 hover:border-[#7ec29a]/70'
+                      : 'border-[#2e231c] hover:border-[#d99b5a]/45'
+                  }`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      {isReceived ? (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#7ec29a]/15 border border-[#7ec29a]/35 text-[#7ec29a]">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Otrzymano ({up.filesCount})
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#d99b5a]/15 border border-[#d99b5a]/35 text-[#f1c38e]">
+                          <Clock className="w-3 h-3" />
+                          Czeka na pliki
+                        </span>
+                      )}
+
+                      {up.totalBytes > 0 && (
+                        <span className="text-[10px] font-mono text-[#9e8f82]">
+                          {formatFileSize(up.totalBytes)}
+                        </span>
+                      )}
+                    </div>
+
+                    <div>
+                      <h4 className="text-sm font-medium text-[#f5ede4] leading-snug line-clamp-2">
+                        {up.projectTitle}
+                      </h4>
+                      {up.clientName && (
+                        <p className="text-[11px] text-[#9e8f82] mt-0.5 truncate">{up.clientName}</p>
+                      )}
+                    </div>
+
+                    {up.driveFolderUrl && (
+                      <a
+                        href={up.driveFolderUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#7ec29a]/15 hover:bg-[#7ec29a]/25 border border-[#7ec29a]/35 text-[#7ec29a] text-xs font-medium transition-colors"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                        <span>Otwórz folder na Dysku Google</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+
+                  <div className="pt-3 border-t border-[#251c16] flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenClientUpload && onOpenClientUpload(up)}
+                      className="flex-1 px-3 py-1.5 rounded-xl bg-[#241b14] hover:bg-[#31241b] border border-[#3a2c22] text-xs font-medium text-[#f5ede4] transition-colors"
+                    >
+                      Mail / Pliki
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyUploadLink(up.token)}
+                      className="px-2.5 py-1.5 rounded-xl bg-[#16110d] hover:bg-[#221913] border border-[#2e231c] text-xs text-[#7ec29a] flex items-center gap-1 transition-colors"
+                      title="Kopiuj link dla klienta"
+                    >
+                      {isCopied ? <Check className="w-3.5 h-3.5 text-[#7ec29a]" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                    <a
+                      href={getClientUploadLocalUrl(up.token)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1.5 rounded-xl bg-[#16110d] hover:bg-[#221913] border border-[#2e231c] text-xs text-[#a6988b] hover:text-[#f5ede4] flex items-center transition-colors"
+                      title="Otwórz podgląd jako klient"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                    {onDeleteClientUpload && (
+                      <button
+                        type="button"
+                        disabled={deletingUploadToken === up.token}
+                        onClick={async () => {
+                          if (
+                            !confirm(
+                              `Usunąć link do odbioru materiałów „${up.projectTitle}”? (Pliki zapisane już na Dysku Google pozostaną nietknięte.)`
+                            )
+                          ) {
+                            return;
+                          }
+                          setDeletingUploadToken(up.token);
+                          try {
+                            await onDeleteClientUpload(up.token);
+                          } finally {
+                            setDeletingUploadToken((curr) => (curr === up.token ? null : curr));
+                          }
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-[#16110d] hover:bg-[#2a1412] border border-[#2e231c] hover:border-[#e07a68]/45 text-xs text-[#8a7c70] hover:text-[#e07a68] flex items-center transition-colors disabled:opacity-50"
+                        title="Usuń stronę odbioru"
+                      >
+                        {deletingUploadToken === up.token ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#e07a68]" />
+                        ) : (
+                          <Trash2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <div className="border-t border-[#261d17]" />
+
       {/* Projects Management Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -954,6 +1225,159 @@ export const PortfolioManagerView: React.FC<PortfolioManagerViewProps> = ({
                       ? 'Otwórz istniejącą stronę →'
                       : 'Utwórz i dodaj wizki →'}
                   </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* New Client Material Upload Modal */}
+      {isNewUploadModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
+          <div className="w-full max-w-lg rounded-3xl bg-[#1a1410] border border-[#2e231c] shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-[#261d17]">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#7ec29a]/15 border border-[#7ec29a]/35 text-[#7ec29a] flex items-center justify-center">
+                  <UploadCloud className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-[#f5ede4]">Nowy link na materiały klienta</h3>
+                  <p className="text-[11px] text-[#9e8f82]">Pliki trafią automatycznie do folderu na Twoim Dysku Google</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsNewUploadModalOpen(false)}
+                className="p-1.5 rounded-xl text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#261d17]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmCreateUpload} className="p-6 space-y-4">
+              <div className="flex gap-2 p-1 rounded-2xl bg-[#120e0b] border border-[#261d17]">
+                <button
+                  type="button"
+                  onClick={() => setNewUploadMode('order')}
+                  className={`flex-1 py-2 rounded-xl text-xs font-medium transition-colors ${
+                    newUploadMode === 'order'
+                      ? 'bg-[#2a1f18] text-[#f5ede4] shadow'
+                      : 'text-[#8a7c70] hover:text-[#f5ede4]'
+                  }`}
+                >
+                  Wybierz ze zleceń
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewUploadMode('custom')}
+                  className={`flex-1 py-2 rounded-xl text-xs font-medium transition-colors ${
+                    newUploadMode === 'custom'
+                      ? 'bg-[#2a1f18] text-[#f5ede4] shadow'
+                      : 'text-[#8a7c70] hover:text-[#f5ede4]'
+                  }`}
+                >
+                  Wpisz ręcznie
+                </button>
+              </div>
+
+              {newUploadMode === 'order' ? (
+                <div className="space-y-3">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[#8a7c70] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={uploadOrderSearch}
+                      onChange={(e) => setUploadOrderSearch(e.target.value)}
+                      placeholder="Szukaj zlecenia..."
+                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#140f0c] border border-[#2e231c] text-xs text-[#f5ede4] focus:outline-none focus:border-[#7ec29a]"
+                    />
+                  </div>
+                  <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                    {uploadStudioOrders.map((ord) => {
+                      const active = selectedUploadOrderId === ord.id;
+                      return (
+                        <button
+                          key={ord.id}
+                          type="button"
+                          onClick={() => setSelectedUploadOrderId(ord.id)}
+                          className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-xs transition-all flex items-center justify-between gap-2 ${
+                            active
+                              ? 'bg-[#7ec29a]/15 border-[#7ec29a]/50 text-[#f5ede4]'
+                              : 'bg-[#140f0c] border-[#261d17] text-[#c4b5a5] hover:border-[#3d2e24]'
+                          }`}
+                        >
+                          <span className="truncate font-medium">{ord.title}</span>
+                          {ord.dueDate && (
+                            <span className="text-[10px] font-mono text-[#8a7c70] flex-shrink-0">
+                              {ord.dueDate}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#c4b5a5] mb-1">
+                      Nazwa projektu (stanie się nazwą folderu na Dysku Google) *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={customUploadTitle}
+                      onChange={(e) => setCustomUploadTitle(e.target.value)}
+                      placeholder="np. Osiedle Zielone — Wizualizacje"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#140f0c] border border-[#2e231c] text-xs text-[#f5ede4] focus:outline-none focus:border-[#7ec29a]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#c4b5a5] mb-1">
+                      Klient / Firma (opcjonalnie)
+                    </label>
+                    <input
+                      type="text"
+                      value={customUploadClient}
+                      onChange={(e) => setCustomUploadClient(e.target.value)}
+                      placeholder="np. Deweloper XYZ"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#140f0c] border border-[#2e231c] text-xs text-[#f5ede4] focus:outline-none focus:border-[#7ec29a]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-[#c4b5a5] mb-1">
+                  Krótka instrukcja dla klienta (opcjonalnie)
+                </label>
+                <textarea
+                  rows={2}
+                  value={customUploadInstructions}
+                  onChange={(e) => setCustomUploadInstructions(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl bg-[#140f0c] border border-[#2e231c] text-xs text-[#f5ede4] focus:outline-none focus:border-[#7ec29a]"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-[#2e231c] flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsNewUploadModalOpen(false)}
+                  className="px-4 py-2 rounded-xl text-[#9e8f82] hover:text-[#f5ede4] text-xs font-medium"
+                >
+                  Anuluj
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    isCreatingUpload ||
+                    (newUploadMode === 'order' ? !selectedUploadOrderId : !customUploadTitle.trim())
+                  }
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-[#7ec29a] hover:bg-[#93d4ae] text-[#100c09] text-xs font-semibold shadow-md transition-all active:scale-95 disabled:opacity-40"
+                >
+                  {isCreatingUpload && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Utwórz link i generuj maila →</span>
                 </button>
               </div>
             </form>

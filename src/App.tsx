@@ -21,6 +21,7 @@ import { PomodoroFloatingWidget } from './components/PomodoroFloatingWidget';
 import { RecentActivityAndGoals } from './components/RecentActivityAndGoals';
 import { TaskModal } from './components/TaskModal';
 import { ClientReviewModal } from './components/ClientReviewModal';
+import { ClientUploadModal } from './components/ClientUploadModal';
 import {
   CLIENT_REVIEWS_INDEX_KEY,
   createClientReviewForTask,
@@ -30,6 +31,15 @@ import {
   getLocalReviewsIndex,
   saveLocalReviewsIndex,
 } from './lib/clientReview';
+import {
+  CLIENT_UPLOADS_INDEX_KEY,
+  createClientUploadRequest,
+  deleteClientUpload,
+  fetchUploadsIndexFromCloud,
+  formatFileSize,
+  getLocalUploadsIndex,
+  saveLocalUploadsIndex,
+} from './lib/clientUpload';
 import { getUnpaidCompletedOrders } from './lib/paymentReminders';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AiAssistantBar } from './components/AiAssistantBar';
@@ -78,7 +88,7 @@ import {
   autoAlignMortgageAndBillsOnLoad,
   MORTGAGE_OVERPAYMENT_BILL_ID,
 } from './lib/mortgageSync';
-import type { FixedBillItem, MonthlyBillEntry, MonthlyBillsData, StickyNoteColor, MortgageConfig, MortgagePaymentRecord, YearlyGoal, Goals2027Tracker } from './types';
+import type { FixedBillItem, MonthlyBillEntry, MonthlyBillsData, StickyNoteColor, MortgageConfig, MortgagePaymentRecord, YearlyGoal, Goals2027Tracker, ClientUploadIndexItem } from './types';
 import {
   getStoredCredentials,
   saveStoredCredentials,
@@ -402,6 +412,18 @@ export function App() {
   const [seenClientReviewsMap, setSeenClientReviewsMap] = useState<Record<string, string>>(() => {
     try {
       const raw = localStorage.getItem('taskhub_seen_client_reviews');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [clientUploadsIndex, setClientUploadsIndex] = useState<ClientUploadIndexItem[]>(() =>
+    getLocalUploadsIndex()
+  );
+  const [activeUploadModalToken, setActiveUploadModalToken] = useState<string | null>(null);
+  const [seenClientUploadsMap, setSeenClientUploadsMap] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem('taskhub_seen_client_uploads');
       return raw ? JSON.parse(raw) : {};
     } catch {
       return {};
@@ -873,7 +895,8 @@ export function App() {
           .from('taskhub_state')
           .select('key, data')
           .not('key', 'like', 'client_review_img:%')
-          .not('key', 'like', 'client_review:%');
+          .not('key', 'like', 'client_review:%')
+          .not('key', 'like', 'client_upload:%');
 
         if (!error && data && data.length > 0) {
           const tasksRow = data.find((r) => r.key === 'tasks');
@@ -887,6 +910,7 @@ export function App() {
           const goals2027TrackerRow = data.find((r) => r.key === 'goals_2027_tracker');
           const monthlyReportsRow = data.find((r) => r.key === 'monthly_reports');
           const clientReviewsRow = data.find((r) => r.key === CLIENT_REVIEWS_INDEX_KEY);
+          const clientUploadsRow = data.find((r) => r.key === CLIENT_UPLOADS_INDEX_KEY);
           const emailSettingsRow = data.find((r) => r.key === 'email_settings');
 
           if (emailSettingsRow?.data?.resendApiKey) {
@@ -901,6 +925,11 @@ export function App() {
           if (clientReviewsRow && Array.isArray(clientReviewsRow.data)) {
             setClientReviewsIndex(clientReviewsRow.data);
             saveLocalReviewsIndex(clientReviewsRow.data);
+          }
+
+          if (clientUploadsRow && Array.isArray(clientUploadsRow.data)) {
+            setClientUploadsIndex(clientUploadsRow.data);
+            saveLocalUploadsIndex(clientUploadsRow.data);
           }
 
           if (tasksRow && Array.isArray(tasksRow.data)) {
@@ -1108,6 +1137,10 @@ export function App() {
           if (payload.new && payload.new.key === CLIENT_REVIEWS_INDEX_KEY && Array.isArray(payload.new.data)) {
             setClientReviewsIndex(payload.new.data);
             saveLocalReviewsIndex(payload.new.data);
+          }
+          if (payload.new && payload.new.key === CLIENT_UPLOADS_INDEX_KEY && Array.isArray(payload.new.data)) {
+            setClientUploadsIndex(payload.new.data);
+            saveLocalUploadsIndex(payload.new.data);
           }
           if (payload.new && payload.new.key === 'auth' && payload.new.data?.hash) {
             setAuthCredentials(payload.new.data);
@@ -2592,21 +2625,43 @@ export function App() {
     setReviewModalState({ task: matchedTask, token: rev.token });
   };
 
-  // Refresh client reviews index whenever the tab regains focus or when entering Portfolio Manager (only when logged in)
+  const unreadClientUploadAlerts = React.useMemo(() => {
+    return clientUploadsIndex.filter((up) => {
+      if (!up.lastUploadAt || up.status !== 'received') return false;
+      return seenClientUploadsMap[up.token] !== up.lastUploadAt;
+    });
+  }, [clientUploadsIndex, seenClientUploadsMap]);
+
+  const markClientUploadSeen = (up: ClientUploadIndexItem) => {
+    if (!up.lastUploadAt) return;
+    setSeenClientUploadsMap((prev) => {
+      if (prev[up.token] === up.lastUploadAt) return prev;
+      const next = { ...prev, [up.token]: up.lastUploadAt! };
+      try {
+        localStorage.setItem('taskhub_seen_client_uploads', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  // Refresh client reviews & uploads index whenever the tab regains focus or when entering Portfolio Manager (only when logged in)
   useEffect(() => {
     if (!supabase || !isAuthenticated) return;
-    const refreshReviews = () => {
+    const refreshClientData = () => {
       fetchReviewsIndexFromCloud().then((list) => {
         setClientReviewsIndex(list);
       });
+      fetchUploadsIndexFromCloud().then((list) => {
+        setClientUploadsIndex(list);
+      });
     };
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible') refreshReviews();
+      if (document.visibilityState === 'visible') refreshClientData();
     };
-    window.addEventListener('focus', refreshReviews);
+    window.addEventListener('focus', refreshClientData);
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
-      window.removeEventListener('focus', refreshReviews);
+      window.removeEventListener('focus', refreshClientData);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [isAuthenticated]);
@@ -2614,6 +2669,7 @@ export function App() {
   useEffect(() => {
     if (currentView === 'portfolio_manager' && supabase && isAuthenticated) {
       fetchReviewsIndexFromCloud().then((list) => setClientReviewsIndex(list));
+      fetchUploadsIndexFromCloud().then((list) => setClientUploadsIndex(list));
     }
   }, [currentView, isAuthenticated]);
 
@@ -2937,6 +2993,63 @@ export function App() {
             </div>
           </div>
 
+          {/* Live Client Upload Notifications Banner (nowe materiały wrzucone na Dysk Google) */}
+          {unreadClientUploadAlerts.length > 0 && (
+            <div className="mb-4 space-y-2">
+              {unreadClientUploadAlerts.map((up) => (
+                <div
+                  key={up.token}
+                  className="p-3.5 sm:p-4 rounded-2xl border bg-[#132219]/90 border-[#7ec29a]/45 text-[#f5ede4] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xl animate-in fade-in duration-300"
+                >
+                  <div className="flex items-start sm:items-center gap-2.5 text-xs min-w-0">
+                    <span className="text-base shrink-0">📁</span>
+                    <div className="min-w-0">
+                      <span className="font-semibold text-[#f5ede4]">
+                        Klient przesłał materiały do projektu „{up.projectTitle}”
+                      </span>
+                      <span className="text-[#b5a79a] ml-2 font-mono text-[11px]">
+                        {up.filesCount} {up.filesCount === 1 ? 'plik' : 'plików'}
+                        {up.totalBytes > 0 ? ` • ${formatFileSize(up.totalBytes)}` : ''}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
+                    {up.driveFolderUrl && (
+                      <a
+                        href={up.driveFolderUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => markClientUploadSeen(up)}
+                        className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#7ec29a] hover:bg-[#8fd1aa] text-[#09120c] shadow-sm transition-all active:scale-95"
+                      >
+                        Otwórz Dysk Google →
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        markClientUploadSeen(up);
+                        setActiveUploadModalToken(up.token);
+                      }}
+                      className="px-3 py-1.5 rounded-full text-xs font-medium bg-[#1f1813] hover:bg-[#2a2019] border border-[#3a2c22] text-[#f5ede4] transition-all"
+                    >
+                      Szczegóły
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => markClientUploadSeen(up)}
+                      className="p-1.5 rounded-lg text-[#9e8f82] hover:text-[#f5ede4] transition-colors"
+                      title="Oznacz jako przeczytane"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Live Client Review Notifications Banner (uwagi lub akceptacja klienta) */}
           {unreadClientReviewAlerts.length > 0 && (
             <div className="mb-4 space-y-2">
@@ -3202,6 +3315,27 @@ export function App() {
                 if (reviewModalState?.token === rev.token) {
                   setReviewModalState(null);
                 }
+              }}
+              clientUploads={clientUploadsIndex}
+              onOpenClientUpload={(up) => {
+                markClientUploadSeen(up);
+                setActiveUploadModalToken(up.token);
+              }}
+              onCreateClientUpload={async (params) => {
+                const { upload: created, index } = await createClientUploadRequest(params);
+                setClientUploadsIndex(index);
+                setActiveUploadModalToken(created.token);
+              }}
+              onDeleteClientUpload={async (token) => {
+                const { index } = await deleteClientUpload(token);
+                setClientUploadsIndex(index);
+                if (activeUploadModalToken === token) {
+                  setActiveUploadModalToken(null);
+                }
+              }}
+              onOpenSettings={() => {
+                setCurrentView('settings');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
             />
           ) : currentView === 'offers' ? (
@@ -3491,6 +3625,17 @@ export function App() {
             : undefined
         }
         onAddShotToPortfolio={handleAddReviewShotToPortfolio}
+      />
+
+      <ClientUploadModal
+        isOpen={Boolean(activeUploadModalToken)}
+        token={activeUploadModalToken}
+        onClose={() => setActiveUploadModalToken(null)}
+        onUpdated={(nextIndex) => setClientUploadsIndex(nextIndex)}
+        onDelete={async (tok) => {
+          const { index } = await deleteClientUpload(tok);
+          setClientUploadsIndex(index);
+        }}
       />
 
       <AiTaskModal

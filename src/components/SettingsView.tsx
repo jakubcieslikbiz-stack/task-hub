@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   Settings,
@@ -30,8 +30,20 @@ import {
   Mail,
   Bell,
   Mic,
+  FolderOpen,
+  ExternalLink,
+  Code2,
 } from 'lucide-react';
 import { RemindersScheduleView } from './RemindersScheduleView';
+import {
+  buildGoogleAppsScriptCode,
+  DEFAULT_DRIVE_ROOT_FOLDER,
+  fetchDriveSettingsFromCloud,
+  generateDriveSecret,
+  getLocalDriveSettings,
+  saveDriveSettingsToCloud,
+  testDriveBridgeConnection,
+} from '../lib/clientUpload';
 import {
   hashPassword,
   verifyPassword,
@@ -151,6 +163,85 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     type: null,
     message: '',
   });
+
+  // Google Drive Bridge (Odbiór materiałów od klientów → Dysk Google)
+  const [driveWebAppUrl, setDriveWebAppUrl] = useState<string>(() => getLocalDriveSettings()?.webAppUrl || '');
+  const [driveSecret, setDriveSecret] = useState<string>(
+    () => getLocalDriveSettings()?.secret || generateDriveSecret()
+  );
+  const [driveRootFolder, setDriveRootFolder] = useState<string>(
+    () => getLocalDriveSettings()?.rootFolderName || DEFAULT_DRIVE_ROOT_FOLDER
+  );
+  const [showDriveScript, setShowDriveScript] = useState(false);
+  const [copiedDriveScript, setCopiedDriveScript] = useState(false);
+  const [isTestingDrive, setIsTestingDrive] = useState(false);
+  const [driveStatus, setDriveStatus] = useState<{ type: 'success' | 'error' | null; message: string }>({
+    type: null,
+    message: '',
+  });
+
+  useEffect(() => {
+    let mounted = true;
+    fetchDriveSettingsFromCloud().then((saved) => {
+      if (!mounted || !saved) return;
+      if (saved.webAppUrl) setDriveWebAppUrl(saved.webAppUrl);
+      if (saved.secret) setDriveSecret(saved.secret);
+      if (saved.rootFolderName) setDriveRootFolder(saved.rootFolderName);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const driveScriptCode = buildGoogleAppsScriptCode(driveSecret, driveRootFolder);
+
+  const handleCopyDriveScript = () => {
+    navigator.clipboard.writeText(driveScriptCode);
+    setCopiedDriveScript(true);
+    setTimeout(() => setCopiedDriveScript(false), 2400);
+  };
+
+  const handleSaveAndTestDrive = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const urlTrim = driveWebAppUrl.trim();
+    if (!urlTrim.startsWith('https://script.google.com/macros/s/')) {
+      setDriveStatus({
+        type: 'error',
+        message: 'Wklej poprawny adres wdrożonej aplikacji internetowej zaczynający się od https://script.google.com/macros/s/...',
+      });
+      return;
+    }
+
+    setIsTestingDrive(true);
+    setDriveStatus({ type: null, message: '' });
+    try {
+      const settingsObj = {
+        webAppUrl: urlTrim,
+        secret: driveSecret.trim() || generateDriveSecret(),
+        rootFolderName: driveRootFolder.trim() || DEFAULT_DRIVE_ROOT_FOLDER,
+      };
+      const saveRes = await saveDriveSettingsToCloud(settingsObj);
+      if (!saveRes.ok) {
+        setDriveStatus({ type: 'error', message: saveRes.error || 'Nie udało się zapisać ustawień.' });
+        return;
+      }
+
+      const pingRes = await testDriveBridgeConnection(settingsObj);
+      if (pingRes.ok) {
+        setDriveStatus({
+          type: 'success',
+          message: pingRes.message || 'Połączono z Dyskiem Google! Gotowe do odbioru plików od klientów.',
+        });
+      } else {
+        setDriveStatus({
+          type: 'error',
+          message: pingRes.error || 'Zapisano adres, ale test połączenia z Google Apps Script nie powiódł się.',
+        });
+      }
+    } finally {
+      setIsTestingDrive(false);
+    }
+  };
 
   const handleToggleMorningBrief = async (enabled: boolean) => {
     setMorningBriefEnabled(enabled);
@@ -1153,6 +1244,159 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <strong className="text-[#f5ede4]">Vercel Edge Network (Polska/Frankfurt)</strong>
             </div>
           </div>
+        </div>
+
+        {/* CARD 7: Dysk Google — Automatyczny odbiór materiałów od klientów */}
+        <div className="lg:col-span-2 glass-panel border border-[#2b211a] rounded-3xl p-6 sm:p-7 shadow-xl space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#2e231c]">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-[#7ec29a]/15 text-[#7ec29a] border border-[#7ec29a]/30">
+                <FolderOpen className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-[#f5ede4]">
+                  Dysk Google — Odbiór materiałów od klientów
+                </h3>
+                <p className="text-[11px] text-[#8c7b6d]">
+                  Automatyczne tworzenie folderu projektu na Twoim Dysku Google i przesyłanie plików z linku dla klienta
+                </p>
+              </div>
+            </div>
+
+            {driveWebAppUrl ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#7ec29a]/15 text-[#7ec29a] border border-[#7ec29a]/30">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Skonfigurowano</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#d99b5a]/15 text-[#f1c38e] border border-[#d99b5a]/30">
+                <span>Jednorazowa konfiguracja (~2 min)</span>
+              </span>
+            )}
+          </div>
+
+          {/* 3-step visual setup */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-2xl bg-[#140f0c] border border-[#261d17] p-3.5 space-y-1.5">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-[#d99b5a]">Krok 1</div>
+              <p className="text-[#e7ddd3] leading-relaxed">
+                Otwórz{' '}
+                <a
+                  href="https://script.google.com/home/start"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#7ec29a] underline inline-flex items-center gap-0.5"
+                >
+                  script.google.com <ExternalLink className="w-3 h-3" />
+                </a>{' '}
+                (na koncie z Twoim Dyskiem Google) i kliknij <strong>Nowy projekt</strong>.
+              </p>
+            </div>
+            <div className="rounded-2xl bg-[#140f0c] border border-[#261d17] p-3.5 space-y-1.5">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-[#d99b5a]">Krok 2</div>
+              <p className="text-[#e7ddd3] leading-relaxed">
+                Skasuj domyślny kod, wklej skopiowany poniżej skrypt i kliknij{' '}
+                <strong>Wdróż → Nowe wdrożenie → Aplikacja internetowa</strong>.
+              </p>
+            </div>
+            <div className="rounded-2xl bg-[#140f0c] border border-[#261d17] p-3.5 space-y-1.5">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-[#d99b5a]">Krok 3</div>
+              <p className="text-[#e7ddd3] leading-relaxed">
+                Ustaw: <strong>Wykonaj jako: Ja</strong> oraz <strong>Kto ma dostęp: Każdy</strong>, zatwierdź uprawnienia i wklej wygenerowany adres URL poniżej.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyDriveScript}
+              className="px-4 py-2 rounded-xl bg-[#f5ede4] hover:bg-white text-[#120e0a] text-xs font-semibold flex items-center gap-1.5 active:scale-95 shadow-sm"
+            >
+              {copiedDriveScript ? (
+                <Check className="w-3.5 h-3.5 text-[#2d7a4f]" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>{copiedDriveScript ? 'Skopiowano kod skryptu!' : 'Kopiuj gotowy kod Google Apps Script'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowDriveScript((v) => !v)}
+              className="px-3.5 py-2 rounded-xl bg-[#140f0c] hover:bg-[#1f1712] border border-[#2e231c] text-xs text-[#9e8f82] hover:text-[#f5ede4] flex items-center gap-1.5"
+            >
+              <Code2 className="w-3.5 h-3.5 text-[#d99b5a]" />
+              <span>{showDriveScript ? 'Ukryj kod skryptu' : 'Podgląd kodu skryptu'}</span>
+            </button>
+          </div>
+
+          {showDriveScript && (
+            <pre className="p-4 rounded-2xl bg-[#0c0907] border border-[#2a2019] text-[11px] font-mono text-[#c4b5a5] overflow-x-auto max-h-64 overflow-y-auto leading-relaxed">
+              {driveScriptCode}
+            </pre>
+          )}
+
+          <form onSubmit={handleSaveAndTestDrive} className="space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="md:col-span-2">
+                <label className="block text-[11px] font-mono text-[#8c7b6d] uppercase mb-1">
+                  Adres aplikacji internetowej (Google Apps Script URL):
+                </label>
+                <input
+                  type="url"
+                  value={driveWebAppUrl}
+                  onChange={(e) => setDriveWebAppUrl(e.target.value)}
+                  placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#140f0c] border border-[#2e231c] text-xs font-mono text-[#f5ede4] focus:outline-none focus:border-[#7ec29a]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono text-[#8c7b6d] uppercase mb-1">
+                  Folder główny na Dysku Google:
+                </label>
+                <input
+                  type="text"
+                  value={driveRootFolder}
+                  onChange={(e) => setDriveRootFolder(e.target.value)}
+                  placeholder="JC Studio – Materiały od klientów"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#140f0c] border border-[#2e231c] text-xs text-[#f5ede4] focus:outline-none focus:border-[#7ec29a]"
+                />
+              </div>
+            </div>
+
+            {driveStatus.message && (
+              <div
+                className={`p-3 rounded-xl text-xs flex items-start gap-2 ${
+                  driveStatus.type === 'success'
+                    ? 'bg-[#142318] border border-[#7ec29a]/40 text-[#7ec29a]'
+                    : 'bg-[#2b1212] border border-red-500/40 text-red-300'
+                }`}
+              >
+                {driveStatus.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <span>{driveStatus.message}</span>
+              </div>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={isTestingDrive}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-semibold bg-[#7ec29a] hover:bg-[#93d4ae] text-[#100c09] transition-all active:scale-95 disabled:opacity-50"
+              >
+                {isTestingDrive ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Check className="w-3.5 h-3.5" />
+                )}
+                <span>{isTestingDrive ? 'Testowanie połączenia...' : 'Zapisz i przetestuj Dysk Google'}</span>
+              </button>
+            </div>
+          </form>
         </div>
       </div>
 
