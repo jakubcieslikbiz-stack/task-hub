@@ -46,6 +46,7 @@ import {
   setStoredRecipientEmail,
   sendTestEmail,
 } from '../lib/email';
+import { supabase } from '../lib/supabase';
 import type { MonthlyCosts, Task, FixedBillItem, MonthlyBillsData } from '../types';
 
 interface SettingsViewProps {
@@ -138,10 +139,68 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showResendKey, setShowResendKey] = useState(false);
   const [recipientEmailInput, setRecipientEmailInput] = useState(() => getStoredRecipientEmail());
   const [isTestingEmail, setIsTestingEmail] = useState(false);
+  const [isSendingBrief, setIsSendingBrief] = useState(false);
+  const [morningBriefEnabled, setMorningBriefEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('taskhub_morning_brief_enabled') !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [emailStatus, setEmailStatus] = useState<{ type: 'success' | 'error' | null; message: string }>({
     type: null,
     message: '',
   });
+
+  const handleToggleMorningBrief = async (enabled: boolean) => {
+    setMorningBriefEnabled(enabled);
+    try {
+      localStorage.setItem('taskhub_morning_brief_enabled', String(enabled));
+    } catch {}
+    if (supabase) {
+      try {
+        await supabase.from('taskhub_state').upsert(
+          {
+            key: 'email_settings',
+            data: {
+              resendApiKey: resendKeyInput.trim() || getStoredResendKey(),
+              recipientEmail: recipientEmailInput.trim() || getStoredRecipientEmail(),
+              morningBriefEnabled: enabled,
+            },
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'key' }
+        );
+      } catch {}
+    }
+  };
+
+  const handleSendMorningBriefNow = async () => {
+    setIsSendingBrief(true);
+    setEmailStatus({ type: null, message: '' });
+    try {
+      const res = await fetch('/api/cron-morning-brief?force=true', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        setEmailStatus({
+          type: 'success',
+          message: `Poranny Briefing wysłany na adres: ${data.recipient || recipientEmailInput}!`,
+        });
+      } else {
+        setEmailStatus({
+          type: 'error',
+          message: data.error || `Błąd wysyłki briefingu (HTTP ${res.status})`,
+        });
+      }
+    } catch (err: any) {
+      setEmailStatus({
+        type: 'error',
+        message: err?.message || 'Błąd połączenia z serwerem briefingu.',
+      });
+    } finally {
+      setIsSendingBrief(false);
+    }
+  };
 
   const handleSaveEmailSettings = () => {
     setStoredResendKey(resendKeyInput);
@@ -738,6 +797,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <Check className="w-3.5 h-3.5" />
                   <span>Zapisz e-mail</span>
                 </button>
+              </div>
+
+              {/* Codzienny Poranny Briefing o 8:30 */}
+              <div className="pt-3 mt-3 border-t border-[#261d17] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <span className="block text-[11px] font-mono text-[#d99b5a] uppercase">
+                    ☕ Poranny Briefing — codziennie 8:30
+                  </span>
+                  <p className="text-[11px] text-[#7a6b5e] mt-0.5">
+                    Deadliny, uwagi klientów, zaległe płatności i rachunki prosto na maila
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleSendMorningBriefNow}
+                    disabled={isSendingBrief}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-medium bg-[#1f1712] hover:bg-[#2b2018] text-[#f1c38e] border border-[#3a2c22] transition-colors disabled:opacity-50"
+                  >
+                    {isSendingBrief ? <Loader2 className="w-3 h-3 animate-spin" /> : <Mail className="w-3 h-3" />}
+                    <span>Wyślij teraz</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleMorningBrief(!morningBriefEnabled)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 transition-colors ${
+                      morningBriefEnabled
+                        ? 'bg-[#7ec29a] border-[#7ec29a]'
+                        : 'bg-[#251b14] border-[#3d2f24]'
+                    }`}
+                    title={morningBriefEnabled ? 'Wyłącz Poranny Briefing' : 'Włącz Poranny Briefing'}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition mt-[2px] ${
+                        morningBriefEnabled ? 'translate-x-5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
               </div>
             </div>
           </div>

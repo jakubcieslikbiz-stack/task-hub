@@ -49,6 +49,7 @@ import {
   Maximize2,
   RefreshCw,
   Mail,
+  Globe,
 } from 'lucide-react';
 
 interface ClientReviewModalProps {
@@ -59,6 +60,12 @@ interface ClientReviewModalProps {
   onIndexUpdated: (index: ClientReviewIndexItem[]) => void;
   onImportCommentsToSubtasks?: (taskId: string, comments: string[]) => void;
   onToggleWaitingForFeedback?: (taskId: string) => void;
+  onAutoSetWaitingForFeedback?: (taskId: string) => void;
+  onAddShotToPortfolio?: (params: {
+    title: string;
+    imageUrl: string;
+    projectTitle: string;
+  }) => Promise<void> | void;
 }
 
 export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
@@ -69,6 +76,8 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
   onIndexUpdated,
   onImportCommentsToSubtasks,
   onToggleWaitingForFeedback,
+  onAutoSetWaitingForFeedback,
+  onAddShotToPortfolio,
 }) => {
   const [review, setReview] = useState<ClientReview | null>(null);
   const [loading, setLoading] = useState(false);
@@ -98,6 +107,9 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
   const [emailLinkLabel, setEmailLinkLabel] = useState('Panel korekt wizualizacji');
   const [emailEditMode, setEmailEditMode] = useState(false);
   const [importedNotice, setImportedNotice] = useState(false);
+  const [autoWaitingNotice, setAutoWaitingNotice] = useState(false);
+  const [addingToPortfolioShotId, setAddingToPortfolioShotId] = useState<string | null>(null);
+  const [addedToPortfolioShotIds, setAddedToPortfolioShotIds] = useState<Record<string, boolean>>({});
 
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null);
@@ -408,10 +420,19 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
     setReview(null);
   };
 
+  const triggerAutoWaitingForFeedback = () => {
+    if (onAutoSetWaitingForFeedback && task && !task.isWaitingForFeedback && task.status !== 'done') {
+      onAutoSetWaitingForFeedback(task.id);
+      setAutoWaitingNotice(true);
+      setTimeout(() => setAutoWaitingNotice(false), 3500);
+    }
+  };
+
   const handleCopyPublicLink = () => {
     if (!review) return;
     navigator.clipboard.writeText(getClientReviewPublicUrl(review.token));
     setCopiedLink(true);
+    triggerAutoWaitingForFeedback();
     confetti({
       particleCount: 40,
       spread: 55,
@@ -452,6 +473,7 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
     );
     await copyRichEmailToClipboard(html, plain);
     setCopiedMessage(true);
+    triggerAutoWaitingForFeedback();
     setTimeout(() => setCopiedMessage(false), 3000);
   };
 
@@ -472,12 +494,33 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
     );
     await copyRichEmailToClipboard(html, plain);
     setCopiedMessage(true);
+    triggerAutoWaitingForFeedback();
     setTimeout(() => setCopiedMessage(false), 4000);
 
     const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&su=${encodeURIComponent(
       emailSubjectDraft
     )}`;
     window.open(gmailUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  const handlePushShotToPortfolio = async (shot: ClientReviewShot) => {
+    if (!onAddShotToPortfolio || !review) return;
+    setAddingToPortfolioShotId(shot.id);
+    try {
+      const fullUrl = (await loadShotImage(shot)) || shot.thumbDataUrl || shot.imageUrl;
+      if (!fullUrl) {
+        alert('Nie udało się wczytać obrazu ujęcia.');
+        return;
+      }
+      await onAddShotToPortfolio({
+        title: shot.title || review.projectTitle,
+        imageUrl: fullUrl,
+        projectTitle: review.projectTitle,
+      });
+      setAddedToPortfolioShotIds((prev) => ({ ...prev, [shot.id]: true }));
+    } finally {
+      setAddingToPortfolioShotId((curr) => (curr === shot.id ? null : curr));
+    }
   };
 
   const openClientComments = review
@@ -791,7 +834,13 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#251d17] text-[11px]">
                     <span className="text-[#8a7c70] flex items-center gap-1.5">
                       <Clock className="w-3 h-3 text-[#d99b5a]" />
-                      Status zlecenia w TaskHub:
+                      {autoWaitingNotice ? (
+                        <span className="text-[#9ee2b9] font-medium">
+                          Autopilot: przełączono zlecenie na „Czekam na uwagi klienta” ✓
+                        </span>
+                      ) : (
+                        <span>Status zlecenia w TaskHub (auto przy wysłaniu / akceptacji):</span>
+                      )}
                     </span>
                     <button
                       type="button"
@@ -1106,6 +1155,31 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
                                     <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono bg-[#221a14] text-[#9e8f82]">
                                       Oczekuje
                                     </span>
+                                  )}
+
+                                  {onAddShotToPortfolio && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handlePushShotToPortfolio(shot)}
+                                      disabled={addingToPortfolioShotId === shot.id || Boolean(addedToPortfolioShotIds[shot.id])}
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono border transition-colors ${
+                                        addedToPortfolioShotIds[shot.id]
+                                          ? 'bg-[#7ec29a]/20 border-[#7ec29a]/40 text-[#9ee2b9]'
+                                          : shot.status === 'approved'
+                                          ? 'bg-[#7ec29a]/15 hover:bg-[#7ec29a]/25 border-[#7ec29a]/40 text-[#9ee2b9]'
+                                          : 'bg-[#1c1510] hover:bg-[#271e17] border-[#332720] text-[#b5a79a] hover:text-[#f5ede4]'
+                                      }`}
+                                      title="Dodaj to ujęcie 1 kliknięciem do publicznego Portfolio JC Studio"
+                                    >
+                                      {addingToPortfolioShotId === shot.id ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      ) : addedToPortfolioShotIds[shot.id] ? (
+                                        <Check className="w-3 h-3" />
+                                      ) : (
+                                        <Globe className="w-3 h-3" />
+                                      )}
+                                      <span>{addedToPortfolioShotIds[shot.id] ? 'W Portfolio' : 'Do Portfolio'}</span>
+                                    </button>
                                   )}
 
                                   <button
