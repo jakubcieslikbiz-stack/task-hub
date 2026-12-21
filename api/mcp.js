@@ -165,6 +165,102 @@ function isValidMonth(ym) {
   return typeof ym === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(ym.trim());
 }
 
+// Mirror of src/data/fixedBills.ts DEFAULT_FIXED_BILLS so MCP matches FinancesView even when
+// custom fixed_bills array has not been overridden in Supabase taskhub_state.
+const DEFAULT_FIXED_BILLS = [
+  {
+    id: 'rent',
+    title: 'Czynsz',
+    dueDayDescription: 'Zawsze do 10. każdego miesiąca',
+    dueDay: 10,
+    reminderDay: 8,
+    category: 'home',
+    defaultAmount: 750,
+  },
+  {
+    id: 'electricity',
+    title: 'Prąd',
+    dueDayDescription: 'Do końca każdego miesiąca',
+    dueDay: -1,
+    reminderDay: 25,
+    category: 'utilities',
+  },
+  {
+    id: 'accounting',
+    title: 'Księgowość',
+    dueDayDescription: 'Zawsze do 10. każdego miesiąca',
+    dueDay: 10,
+    reminderDay: 9,
+    category: 'business',
+    defaultAmount: 343.17,
+  },
+  {
+    id: 'mortgage_installment',
+    title: 'Rata kredytu',
+    dueDayDescription: 'Ostatni dzień roboczy każdego miesiąca',
+    dueDay: -1,
+    reminderDay: -1,
+    category: 'finance',
+    defaultAmount: 3759.64,
+  },
+  {
+    id: 'mortgage_overpayment',
+    title: 'Dyspozycja',
+    dueDayDescription: 'W ostatni dzień każdego miesiąca',
+    dueDay: -1,
+    reminderDay: -1,
+    category: 'finance',
+  },
+  {
+    id: 'taxes_zus',
+    title: 'Podatki i ZUS',
+    dueDayDescription: 'Zazwyczaj do 20. każdego miesiąca',
+    dueDay: 20,
+    reminderDay: 18,
+    category: 'business',
+  },
+];
+
+function resolveFixedBills(rawFixedBills, mortgageConfig, monthEntries) {
+  const base =
+    Array.isArray(rawFixedBills) && rawFixedBills.length > 0
+      ? rawFixedBills.map((bill) => {
+          const def = DEFAULT_FIXED_BILLS.find((d) => d.id === bill.id);
+          return def && bill.defaultAmount === undefined && def.defaultAmount !== undefined
+            ? { ...bill, defaultAmount: def.defaultAmount }
+            : { ...bill };
+        })
+      : DEFAULT_FIXED_BILLS.map((b) => ({ ...b }));
+
+  const regularInstallment = Number(mortgageConfig?.regularInstallment);
+  if (regularInstallment > 0) {
+    const inst = base.find((b) => b.id === 'mortgage_installment');
+    if (inst) inst.defaultAmount = round2(regularInstallment);
+  }
+
+  const seen = new Set(base.map((b) => b.id));
+  for (const [id, entry] of Object.entries(monthEntries || {})) {
+    if (!seen.has(id) && entry && Number(entry.amount) > 0) {
+      base.push({
+        id,
+        title: id,
+        dueDayDescription: null,
+        dueDay: -1,
+        reminderDay: -1,
+        category: 'other',
+      });
+    }
+  }
+  return base;
+}
+
+function getEffectiveBillAmount(bill, entry) {
+  if (entry && typeof entry.amount === 'number' && !Number.isNaN(entry.amount)) {
+    return round2(entry.amount);
+  }
+  return round2(bill.defaultAmount || 0);
+}
+
 // --- Tool Definitions (strictly read-only Stage 1) ---
 
 const READ_ONLY_ANNOTATIONS = {
@@ -298,12 +394,14 @@ async function runGetFinancialSummary(args = {}) {
     'fixed_bills',
     'monthly_bills',
     'monthly_reports',
+    'mortgage_config',
   ]);
 
   const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks') : [];
   const costs = state.get('costs') && typeof state.get('costs') === 'object' ? state.get('costs') : { zus: 0, tax: 0 };
-  const fixedBills = Array.isArray(state.get('fixed_bills')) ? state.get('fixed_bills') : [];
   const monthlyBills = state.get('monthly_bills') || {};
+  const monthEntries = monthlyBills[targetYm] || {};
+  const fixedBills = resolveFixedBills(state.get('fixed_bills'), state.get('mortgage_config'), monthEntries);
   const monthlyReports = Array.isArray(state.get('monthly_reports')) ? state.get('monthly_reports') : [];
 
   const [targetYear, targetMonth] = targetYm.split('-').map(Number);
@@ -355,28 +453,40 @@ async function runGetFinancialSummary(args = {}) {
       .reduce((s, t) => s + (Number(t.price) || 0), 0)
   );
 
-  // Business costs (ZUS + tax)
-  const zus = targetYm === today.ym ? round2(costs.zus) : round2(archivedReport?.financials?.zus || 0);
-  const tax = targetYm === today.ym ? round2(costs.tax) : round2(archivedReport?.financials?.tax || 0);
-  const totalBusinessCosts = round2(zus + tax);
-
-  // Personal recurring bills for target month
-  const monthEntries = monthlyBills[targetYm] || {};
+  // Personal & business recurring bills for target month (matches FinancesView.tsx)
   let billsDeclared = 0;
   let billsPaid = 0;
   let billsPaidCount = 0;
+  let taxesZusFromBills = 0;
   for (const bill of fixedBills) {
     const entry = monthEntries[bill.id];
-    const amt =
-      entry && typeof entry.amount === 'number' && entry.amount > 0
-        ? entry.amount
-        : Number(bill.defaultAmount) || 0;
+    const amt = getEffectiveBillAmount(bill, entry);
     billsDeclared += amt;
+    if (bill.id === 'taxes_zus') {
+      taxesZusFromBills = amt;
+    }
     if (entry?.paid) {
       billsPaid += amt;
       billsPaidCount++;
     }
   }
+  billsDeclared = round2(billsDeclared);
+  billsPaid = round2(billsPaid);
+
+  // Business costs (ZUS + tax — prefer taxes_zus bill entry when legacy costs.zus/tax are 0)
+  const legacyZus = targetYm === today.ym ? round2(costs.zus) : round2(archivedReport?.financials?.zus || 0);
+  const legacyTax = targetYm === today.ym ? round2(costs.tax) : round2(archivedReport?.financials?.tax || 0);
+  const totalBusinessCosts = round2(
+    legacyZus + legacyTax > 0 ? legacyZus + legacyTax : taxesZusFromBills
+  );
+
+  // Total monthly costs matching FinancesView.tsx
+  const totalMonthlyCosts =
+    billsDeclared > 0
+      ? billsDeclared
+      : archivedReport?.financials?.totalCosts > 0
+      ? round2(archivedReport.financials.totalCosts)
+      : totalBusinessCosts;
 
   return {
     source: 'taskhub_internal_records',
@@ -394,18 +504,21 @@ async function runGetFinancialSummary(args = {}) {
       unpaidCompletedOrders: unpaidCompleted,
     },
     businessCosts: {
-      zus,
-      tax,
+      zus: legacyZus,
+      tax: legacyTax,
+      taxesAndZusCombinedBill: taxesZusFromBills,
       totalBusinessCosts,
     },
-    netAfterBusinessCosts: round2(paidRevenue - totalBusinessCosts),
     monthlyFixedBills: {
-      totalDeclared: round2(billsDeclared),
-      totalPaid: round2(billsPaid),
+      totalDeclared: billsDeclared,
+      totalPaid: billsPaid,
       totalUnpaid: round2(Math.max(0, billsDeclared - billsPaid)),
       paidCount: billsPaidCount,
       totalCount: fixedBills.length,
     },
+    totalMonthlyCosts,
+    netAfterAllMonthlyCosts: round2(paidRevenue - totalMonthlyCosts),
+    netAfterBusinessCosts: round2(paidRevenue - totalBusinessCosts),
     archivedMonthlyReport: archivedReport
       ? {
           monthName: archivedReport.monthName,
@@ -509,21 +622,18 @@ async function runGetCostsAndBillsSummary(args = {}) {
     throw new Error('Invalid "month" parameter. Expected YYYY-MM (e.g. "2026-12").');
   }
 
-  const state = await fetchTaskHubState(['costs', 'fixed_bills', 'monthly_bills']);
+  const state = await fetchTaskHubState(['costs', 'fixed_bills', 'monthly_bills', 'mortgage_config']);
   const costs = state.get('costs') && typeof state.get('costs') === 'object' ? state.get('costs') : { zus: 0, tax: 0 };
-  const fixedBills = Array.isArray(state.get('fixed_bills')) ? state.get('fixed_bills') : [];
   const monthlyBills = state.get('monthly_bills') || {};
   const monthEntries = monthlyBills[targetYm] || {};
+  const fixedBills = resolveFixedBills(state.get('fixed_bills'), state.get('mortgage_config'), monthEntries);
 
   const [y, m] = targetYm.split('-').map(Number);
   const daysInMonth = new Date(y, m, 0).getDate();
 
   const allBills = fixedBills.map((bill) => {
     const entry = monthEntries[bill.id];
-    const amount =
-      entry && typeof entry.amount === 'number' && entry.amount > 0
-        ? round2(entry.amount)
-        : round2(bill.defaultAmount || 0);
+    const amount = getEffectiveBillAmount(bill, entry);
     const paid = Boolean(entry?.paid);
     const dueDay = bill.dueDay === -1 ? daysInMonth : Math.min(bill.dueDay || daysInMonth, daysInMonth);
     let status = paid ? 'paid' : 'upcoming';
@@ -549,6 +659,8 @@ async function runGetCostsAndBillsSummary(args = {}) {
   const totalDeclared = round2(allBills.reduce((s, b) => s + b.amount, 0));
   const totalPaid = round2(allBills.filter((b) => b.paid).reduce((s, b) => s + b.amount, 0));
   const bills = onlyUnpaid ? allBills.filter((b) => !b.paid) : allBills;
+  const taxesZusBill = allBills.find((b) => b.id === 'taxes_zus')?.amount || 0;
+  const legacyBusinessTotal = round2((Number(costs.zus) || 0) + (Number(costs.tax) || 0));
 
   return {
     today: today.dateStr,
@@ -557,7 +669,8 @@ async function runGetCostsAndBillsSummary(args = {}) {
     businessCosts: {
       zus: round2(costs.zus),
       tax: round2(costs.tax),
-      total: round2((Number(costs.zus) || 0) + (Number(costs.tax) || 0)),
+      taxesAndZusCombinedBill: taxesZusBill,
+      total: legacyBusinessTotal > 0 ? legacyBusinessTotal : taxesZusBill,
     },
     totals: {
       totalDeclared,
