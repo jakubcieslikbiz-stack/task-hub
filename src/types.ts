@@ -65,10 +65,19 @@ export interface Task {
   isCarriedOver?: boolean; // Czy zlecenie przeszło automatycznie z poprzedniego miesiąca
   carriedOverFromMonth?: string; // np. "2026-11" (miesiąc bazowy, z którego zlecenie przeszło)
   originalDueDate?: string; // Pierwotny deadline przed automatycznym przeniesieniem
-  needsDetails?: boolean; // Zadanie utworzone z materiałów klienta — wymaga uzupełnienia ceny/terminu (np. głosowo)
+  needsDetails?: boolean; // Zadanie utworzone z materiałów klienta / maila — wymaga uzupełnienia ceny/terminu (np. głosowo)
+  clientName?: string; // Nazwa klienta (np. z formularza lub Gmaila przez MCP)
   clientEmail?: string; // Adres e-mail klienta z formularza materiałów
   driveFolderUrl?: string; // Link do folderu klienta na Dysku Google
   driveSubfolders?: ClientUploadDriveSubfolders; // Linki do 4 podfolderów
+  sourceKey?: string; // Unikalny klucz źródła (np. gmail:<accountEmail>:<threadId>) do idempotencji MCP
+  sourceMeta?: {
+    system: string;
+    accountEmail?: string | null;
+    threadId: string;
+    messageId: string;
+    subject?: string | null;
+  };
 }
 
 export function isTaskPaid(task: Task): boolean {

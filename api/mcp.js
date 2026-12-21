@@ -1,7 +1,9 @@
-// Vercel Serverless Function: Read-Only MCP (Model Context Protocol) Endpoint for TaskHub
+// Vercel Serverless Function: MCP (Model Context Protocol) Endpoint for TaskHub
 // Transport: Streamable HTTP (JSON-RPC 2.0 over HTTPS POST)
-// Auth: Authorization: Bearer <MCP_API_KEY> (supports comma-separated keys for zero-downtime rotation)
-// Stage 1: Strictly READ-ONLY tools (zero writes to Supabase; zero secrets ever logged).
+// Auth:
+//   - MCP_API_KEY       -> Read-only scope (5 read-only tools; write tools rejected with HTTP 403)
+//   - MCP_WRITE_API_KEY -> Write scope (must be distinct from MCP_API_KEY; enables Stage 2 create_task_from_email)
+//   Both support comma-separated keys for zero-downtime rotation. Zero secrets or email bodies ever logged.
 
 import crypto from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
@@ -12,7 +14,7 @@ const FALLBACK_SUPABASE_ANON_KEY =
 
 const SERVER_INFO = {
   name: 'taskhub-mcp',
-  version: '1.0.0',
+  version: '2.0.0',
 };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -54,10 +56,32 @@ function sha256Buf(str) {
   return crypto.createHash('sha256').update(String(str), 'utf8').digest();
 }
 
+function sha256Hex(str) {
+  return crypto.createHash('sha256').update(String(str), 'utf8').digest('hex');
+}
+
 function constantTimeEquals(a, b) {
   const bufA = sha256Buf(a);
   const bufB = sha256Buf(b);
   return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function parseKeyList(raw) {
+  return String(raw || '')
+    .trim()
+    .split(',')
+    .map((k) => k.trim())
+    .filter((k) => k.length >= 16);
+}
+
+function matchesAnyKey(presented, keyList) {
+  let matched = false;
+  for (const expected of keyList) {
+    if (constantTimeEquals(presented, expected)) {
+      matched = true;
+    }
+  }
+  return matched;
 }
 
 function verifyBearerAuth(req) {
@@ -65,13 +89,10 @@ function verifyBearerAuth(req) {
     return { ok: false, status: 503, message: 'MCP endpoint is currently disabled' };
   }
 
-  const rawEnvKeys = String(process.env.MCP_API_KEY || '').trim();
-  const allowedKeys = rawEnvKeys
-    .split(',')
-    .map((k) => k.trim())
-    .filter((k) => k.length >= 16);
+  const readKeys = parseKeyList(process.env.MCP_API_KEY);
+  const writeKeys = parseKeyList(process.env.MCP_WRITE_API_KEY);
 
-  if (allowedKeys.length === 0) {
+  if (readKeys.length === 0 && writeKeys.length === 0) {
     return {
       ok: false,
       status: 503,
@@ -86,12 +107,36 @@ function verifyBearerAuth(req) {
   }
 
   const presented = match[1].trim();
-  const valid = allowedKeys.some((expected) => constantTimeEquals(presented, expected));
-  if (!valid) {
+  const isReadKey = matchesAnyKey(presented, readKeys);
+  const isWriteKey = matchesAnyKey(presented, writeKeys);
+
+  if (!isReadKey && !isWriteKey) {
     return { ok: false, status: 401, message: 'Invalid Bearer token' };
   }
 
-  return { ok: true };
+  // Enforce strict separation: MCP_WRITE_API_KEY must be distinct from MCP_API_KEY
+  if (isWriteKey && isReadKey) {
+    return {
+      ok: true,
+      scope: 'read',
+      writeConfigured: writeKeys.length > 0,
+      writeMisconfiguredSameAsRead: true,
+    };
+  }
+
+  if (isWriteKey) {
+    return { ok: true, scope: 'write', writeConfigured: true, writeMisconfiguredSameAsRead: false };
+  }
+
+  return { ok: true, scope: 'read', writeConfigured: writeKeys.length > 0, writeMisconfiguredSameAsRead: false };
+}
+
+class McpValidationError extends Error {
+  constructor(message, details = []) {
+    super(message);
+    this.name = 'McpValidationError';
+    this.details = details;
+  }
 }
 
 function auditLog(entry) {
@@ -137,7 +182,7 @@ function round2(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
 
-async function fetchTaskHubState(keys) {
+function getSupabaseClient() {
   const supabaseUrl =
     process.env.VITE_SUPABASE_URL ||
     process.env.VITE_SUPABASE_PROJECT_URL ||
@@ -149,7 +194,11 @@ async function fetchTaskHubState(keys) {
     process.env.SUPABASE_ANON_KEY ||
     FALLBACK_SUPABASE_ANON_KEY;
 
-  const supabase = createClient(supabaseUrl, supabaseKey);
+  return createClient(supabaseUrl, supabaseKey);
+}
+
+async function fetchTaskHubState(keys) {
+  const supabase = getSupabaseClient();
   const { data, error } = await supabase
     .from('taskhub_state')
     .select('key, data')
@@ -270,6 +319,15 @@ const READ_ONLY_ANNOTATIONS = {
   openWorldHint: false,
 };
 
+const WRITE_IDEMPOTENT_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
+const WRITE_TOOLS = new Set(['create_task_from_email']);
+
 const MCP_TOOLS = [
   {
     name: 'get_financial_summary',
@@ -376,6 +434,52 @@ const MCP_TOOLS = [
       additionalProperties: false,
     },
     annotations: READ_ONLY_ANNOTATIONS,
+  },
+  {
+    name: 'create_task_from_email',
+    description:
+      'Creates a single TaskHub work order from confirmed Gmail thread details. Requires MCP_WRITE_API_KEY (read-only key is rejected with 403). Strictly create-only and idempotent by sourceKey (system:accountEmail:threadId) with database-level unique index enforcement, duplicate/conflict detection, and dryRun preview. Do not pass full email bodies — only thread metadata and a concise scope description.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        source: {
+          type: 'object',
+          properties: {
+            system: { type: 'string', enum: ['gmail'] },
+            accountEmail: { type: 'string', format: 'email' },
+            threadId: { type: 'string', minLength: 1, maxLength: 200 },
+            messageId: { type: 'string', minLength: 1, maxLength: 200 },
+            subject: { type: 'string', maxLength: 300 },
+          },
+          required: ['system', 'threadId', 'messageId'],
+          additionalProperties: false,
+        },
+        clientName: { type: 'string', minLength: 1, maxLength: 200 },
+        title: { type: 'string', minLength: 1, maxLength: 300 },
+        description: { type: 'string', maxLength: 5000 },
+        amountPln: { type: 'number', minimum: 0 },
+        deadline: {
+          type: 'string',
+          format: 'date',
+          pattern: '^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$',
+          description: 'Optional deadline date in YYYY-MM-DD format (Europe/Warsaw).',
+        },
+        priority: { type: 'string', enum: ['low', 'normal', 'high'], default: 'normal' },
+        needsDetails: {
+          type: 'boolean',
+          default: false,
+          description: 'Set true when amountPln and/or deadline were not specified in the email.',
+        },
+        dryRun: {
+          type: 'boolean',
+          default: false,
+          description: 'When true, validates and checks for duplicates/conflicts without writing anything.',
+        },
+      },
+      required: ['source', 'clientName', 'title'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_IDEMPOTENT_ANNOTATIONS,
   },
 ];
 
@@ -779,7 +883,441 @@ async function runGetMortgageAndGoalsSummary() {
   };
 }
 
-async function executeTool(name, args) {
+// --- Stage 2 Write Tool: create_task_from_email (Create-Only, Strictly Idempotent) ---
+
+const ALLOWED_CREATE_TOP_KEYS = new Set([
+  'source',
+  'clientName',
+  'title',
+  'description',
+  'amountPln',
+  'deadline',
+  'priority',
+  'needsDetails',
+  'dryRun',
+]);
+const ALLOWED_SOURCE_KEYS = new Set(['system', 'accountEmail', 'threadId', 'messageId', 'subject']);
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const ISO_DATE_RE = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+function isValidCalendarDate(dateStr) {
+  const m = ISO_DATE_RE.exec(dateStr);
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
+
+function mapExternalPriorityToInternal(p) {
+  if (p === 'low') return 'low';
+  if (p === 'high') return 'high';
+  return 'medium'; // 'normal' -> TaskHub 'medium'
+}
+
+function mapInternalPriorityToExternal(p) {
+  if (p === 'low') return 'low';
+  if (p === 'high' || p === 'urgent') return 'high';
+  return 'normal';
+}
+
+function validateCreateTaskFromEmailArgs(rawArgs) {
+  const errors = [];
+  if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
+    throw new McpValidationError('Arguments must be a JSON object.');
+  }
+
+  for (const key of Object.keys(rawArgs)) {
+    if (!ALLOWED_CREATE_TOP_KEYS.has(key)) {
+      errors.push(`Unknown property "${key}" is not allowed.`);
+    }
+  }
+
+  const src = rawArgs.source;
+  if (!src || typeof src !== 'object' || Array.isArray(src)) {
+    errors.push('"source" is required and must be an object.');
+  } else {
+    for (const key of Object.keys(src)) {
+      if (!ALLOWED_SOURCE_KEYS.has(key)) {
+        errors.push(`Unknown property "source.${key}" is not allowed.`);
+      }
+    }
+    if (src.system !== 'gmail') {
+      errors.push('"source.system" must be "gmail".');
+    }
+    if (typeof src.threadId !== 'string' || src.threadId.trim().length < 1 || src.threadId.trim().length > 200) {
+      errors.push('"source.threadId" must be a non-empty string (1-200 chars).');
+    }
+    if (typeof src.messageId !== 'string' || src.messageId.trim().length < 1 || src.messageId.trim().length > 200) {
+      errors.push('"source.messageId" must be a non-empty string (1-200 chars).');
+    }
+    if (src.accountEmail !== undefined) {
+      if (
+        typeof src.accountEmail !== 'string' ||
+        src.accountEmail.trim().length > 254 ||
+        !EMAIL_RE.test(src.accountEmail.trim())
+      ) {
+        errors.push('"source.accountEmail" must be a valid email address.');
+      }
+    }
+    if (src.subject !== undefined) {
+      if (typeof src.subject !== 'string' || src.subject.length > 300) {
+        errors.push('"source.subject" must be a string up to 300 characters.');
+      }
+    }
+  }
+
+  if (
+    typeof rawArgs.clientName !== 'string' ||
+    rawArgs.clientName.trim().length < 1 ||
+    rawArgs.clientName.trim().length > 200
+  ) {
+    errors.push('"clientName" is required and must be a non-empty string (1-200 chars).');
+  }
+
+  if (
+    typeof rawArgs.title !== 'string' ||
+    rawArgs.title.trim().length < 1 ||
+    rawArgs.title.trim().length > 300
+  ) {
+    errors.push('"title" is required and must be a non-empty string (1-300 chars).');
+  }
+
+  if (rawArgs.description !== undefined) {
+    if (typeof rawArgs.description !== 'string' || rawArgs.description.length > 5000) {
+      errors.push('"description" must be a string up to 5000 characters.');
+    }
+  }
+
+  if (rawArgs.amountPln !== undefined) {
+    if (typeof rawArgs.amountPln !== 'number' || !Number.isFinite(rawArgs.amountPln) || rawArgs.amountPln < 0) {
+      errors.push('"amountPln" must be a finite number >= 0.');
+    }
+  }
+
+  if (rawArgs.deadline !== undefined) {
+    if (typeof rawArgs.deadline !== 'string' || !isValidCalendarDate(rawArgs.deadline.trim())) {
+      errors.push('"deadline" must be a valid calendar date in YYYY-MM-DD format (Europe/Warsaw).');
+    }
+  }
+
+  if (rawArgs.priority !== undefined) {
+    if (!['low', 'normal', 'high'].includes(rawArgs.priority)) {
+      errors.push('"priority" must be one of: "low", "normal", "high".');
+    }
+  }
+
+  if (rawArgs.needsDetails !== undefined && typeof rawArgs.needsDetails !== 'boolean') {
+    errors.push('"needsDetails" must be a boolean.');
+  }
+
+  if (rawArgs.dryRun !== undefined && typeof rawArgs.dryRun !== 'boolean') {
+    errors.push('"dryRun" must be a boolean.');
+  }
+
+  if (errors.length > 0) {
+    throw new McpValidationError(`Invalid create_task_from_email arguments: ${errors.join(' ')}`, errors);
+  }
+
+  const system = src.system;
+  const accountEmail = src.accountEmail ? src.accountEmail.trim().toLowerCase() : '';
+  const threadId = src.threadId.trim();
+  const messageId = src.messageId.trim();
+  const subject = src.subject !== undefined ? src.subject.trim() : undefined;
+
+  return {
+    source: {
+      system,
+      accountEmail: accountEmail || undefined,
+      threadId,
+      messageId,
+      subject,
+    },
+    sourceKey: `${system}:${accountEmail}:${threadId}`,
+    clientName: rawArgs.clientName.trim(),
+    title: rawArgs.title.trim(),
+    description: rawArgs.description !== undefined ? rawArgs.description.trim() : undefined,
+    amountPln: rawArgs.amountPln !== undefined ? round2(rawArgs.amountPln) : undefined,
+    deadline: rawArgs.deadline !== undefined ? rawArgs.deadline.trim() : undefined,
+    priority: rawArgs.priority || 'normal',
+    needsDetails: rawArgs.needsDetails ?? false,
+    dryRun: rawArgs.dryRun ?? false,
+  };
+}
+
+function getDbSourceRowKey(sourceKey) {
+  if (sourceKey.length <= 180) {
+    return `mcp_task_source:${sourceKey}`;
+  }
+  return `mcp_task_source:sha256:${sha256Hex(sourceKey)}`;
+}
+
+function formatTaskForMcpResponse(task, fallbackRecord = null) {
+  const src = task || fallbackRecord?.snapshot || {};
+  return {
+    id: task?.id || fallbackRecord?.taskId || null,
+    clientName: task?.clientName || fallbackRecord?.clientName || src.clientName || null,
+    title: task?.title || src.title || null,
+    description: task?.description ?? src.description ?? null,
+    amountPln:
+      typeof task?.price === 'number'
+        ? round2(task.price)
+        : typeof src.amountPln === 'number'
+        ? round2(src.amountPln)
+        : null,
+    deadline: task?.dueDate || src.deadline || null,
+    priority: task?.priority
+      ? mapInternalPriorityToExternal(task.priority)
+      : src.priority || 'normal',
+    status: task?.status || src.status || 'in_progress',
+    needsDetails: Boolean(task ? task.needsDetails : src.needsDetails),
+    sourceKey: task?.sourceKey || fallbackRecord?.sourceKey || null,
+  };
+}
+
+function detectTaskConflicts(existingTask, incoming, sourceRecord) {
+  const current = formatTaskForMcpResponse(existingTask, sourceRecord);
+  const differences = [];
+
+  const compareField = (field, existingVal, incomingVal) => {
+    if (existingVal !== incomingVal) {
+      differences.push({ field, existing: existingVal, incoming: incomingVal });
+    }
+  };
+
+  compareField('clientName', current.clientName || '', incoming.clientName);
+  compareField('title', current.title || '', incoming.title);
+  compareField('description', current.description || '', incoming.description || '');
+  compareField('amountPln', current.amountPln, incoming.amountPln ?? null);
+  compareField('deadline', current.deadline, incoming.deadline ?? null);
+  compareField('priority', current.priority, incoming.priority);
+  compareField('needsDetails', Boolean(current.needsDetails), Boolean(incoming.needsDetails));
+
+  return differences;
+}
+
+function buildDuplicateOrConflictResponse(existingTask, sourceRecord, validated, startedAt) {
+  const differences = detectTaskConflicts(existingTask, validated, sourceRecord);
+  const formattedTask = formatTaskForMcpResponse(existingTask, sourceRecord);
+  const taskId = formattedTask.id;
+
+  if (differences.length > 0) {
+    const conflictingFields = differences.map((d) => d.field);
+    auditLog({
+      event: 'mcp_write_task',
+      tool: 'create_task_from_email',
+      sourceKey: validated.sourceKey,
+      taskId,
+      outcome: 'conflict',
+      conflictingFields,
+      dryRun: validated.dryRun,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      created: false,
+      duplicate: true,
+      conflict: true,
+      dryRun: validated.dryRun,
+      sourceKey: validated.sourceKey,
+      conflictingFields,
+      differences,
+      task: formattedTask,
+      ...(existingTask ? {} : { deletedFromTaskList: true }),
+    };
+  }
+
+  auditLog({
+    event: 'mcp_write_task',
+    tool: 'create_task_from_email',
+    sourceKey: validated.sourceKey,
+    taskId,
+    outcome: 'duplicate',
+    dryRun: validated.dryRun,
+    durationMs: Date.now() - startedAt,
+  });
+  return {
+    created: false,
+    duplicate: true,
+    conflict: false,
+    dryRun: validated.dryRun,
+    sourceKey: validated.sourceKey,
+    task: formattedTask,
+    ...(existingTask ? {} : { deletedFromTaskList: true }),
+  };
+}
+
+async function runCreateTaskFromEmail(rawArgs, startedAt) {
+  const validated = validateCreateTaskFromEmailArgs(rawArgs);
+  const dbSourceRowKey = getDbSourceRowKey(validated.sourceKey);
+  const today = getWarsawToday();
+  const nowIso = new Date().toISOString();
+
+  // 1. Check existing sourceKey (both unique DB index row and tasks list)
+  const initialState = await fetchTaskHubState([dbSourceRowKey, 'tasks']);
+  const existingSourceRecord = initialState.get(dbSourceRowKey) || null;
+  const currentTasks = Array.isArray(initialState.get('tasks')) ? initialState.get('tasks') : [];
+  const existingTask =
+    (existingSourceRecord?.taskId
+      ? currentTasks.find((t) => t && t.id === existingSourceRecord.taskId)
+      : null) || currentTasks.find((t) => t && t.sourceKey === validated.sourceKey) || null;
+
+  if (existingSourceRecord || existingTask) {
+    return buildDuplicateOrConflictResponse(existingTask, existingSourceRecord, validated, startedAt);
+  }
+
+  const newTaskId = `mcp-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const internalPriority = mapExternalPriorityToInternal(validated.priority);
+  const sourceNote = validated.source.subject
+    ? `Dodano przez MCP z Gmaila (${validated.source.subject})`
+    : 'Dodano przez MCP z Gmaila';
+
+  const newTask = {
+    id: newTaskId,
+    title: validated.title,
+    clientName: validated.clientName,
+    ...(validated.description ? { description: validated.description } : {}),
+    ...(validated.amountPln !== undefined ? { price: validated.amountPln } : {}),
+    startDate: today.dateStr,
+    ...(validated.deadline ? { dueDate: validated.deadline } : {}),
+    category: 'work',
+    priority: internalPriority,
+    status: 'in_progress',
+    ...(validated.needsDetails ? { needsDetails: true } : {}),
+    notes: sourceNote,
+    subtasks: [],
+    createdAt: nowIso,
+    remindByEmail: false,
+    isWaitingForFeedback: false,
+    sourceKey: validated.sourceKey,
+    sourceMeta: {
+      system: validated.source.system,
+      accountEmail: validated.source.accountEmail || null,
+      threadId: validated.source.threadId,
+      messageId: validated.source.messageId,
+      subject: validated.source.subject || null,
+    },
+  };
+
+  // 2. dryRun: zero writes to Supabase
+  if (validated.dryRun) {
+    auditLog({
+      event: 'mcp_write_task',
+      tool: 'create_task_from_email',
+      sourceKey: validated.sourceKey,
+      taskId: null,
+      outcome: 'dry_run',
+      dryRun: true,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      created: false,
+      duplicate: false,
+      conflict: false,
+      dryRun: true,
+      wouldCreate: true,
+      sourceKey: validated.sourceKey,
+      task: {
+        ...formatTaskForMcpResponse(newTask),
+        id: null,
+      },
+    };
+  }
+
+  // 3. Atomic DB-level uniqueness lock via PostgreSQL PRIMARY KEY (taskhub_state_pkey)
+  const supabase = getSupabaseClient();
+  const sourceIndexData = {
+    sourceKey: validated.sourceKey,
+    taskId: newTaskId,
+    system: validated.source.system,
+    accountEmail: validated.source.accountEmail || null,
+    threadId: validated.source.threadId,
+    messageId: validated.source.messageId,
+    subject: validated.source.subject || null,
+    clientName: validated.clientName,
+    createdAt: nowIso,
+    snapshot: {
+      clientName: validated.clientName,
+      title: validated.title,
+      description: validated.description || null,
+      amountPln: validated.amountPln ?? null,
+      deadline: validated.deadline || null,
+      priority: validated.priority,
+      status: 'in_progress',
+      needsDetails: Boolean(validated.needsDetails),
+    },
+  };
+
+  const { error: lockErr } = await supabase.from('taskhub_state').insert({
+    key: dbSourceRowKey,
+    data: sourceIndexData,
+    updated_at: nowIso,
+  });
+
+  if (lockErr) {
+    // 23505 = PostgreSQL unique_violation on taskhub_state_pkey (concurrent duplicate call)
+    if (lockErr.code === '23505') {
+      const freshState = await fetchTaskHubState([dbSourceRowKey, 'tasks']);
+      const freshSource = freshState.get(dbSourceRowKey) || null;
+      const freshTasks = Array.isArray(freshState.get('tasks')) ? freshState.get('tasks') : [];
+      const freshTask =
+        (freshSource?.taskId ? freshTasks.find((t) => t && t.id === freshSource.taskId) : null) ||
+        freshTasks.find((t) => t && t.sourceKey === validated.sourceKey) ||
+        null;
+      return buildDuplicateOrConflictResponse(freshTask, freshSource, validated, startedAt);
+    }
+    throw new Error(`Database sourceKey lock failed: ${lockErr.message}`);
+  }
+
+  // 4. Re-read latest tasks and append safely (rollback DB unique lock if write fails)
+  try {
+    const latestState = await fetchTaskHubState(['tasks']);
+    const latestTasks = Array.isArray(latestState.get('tasks')) ? latestState.get('tasks') : [];
+
+    const existingInLatest = latestTasks.find((t) => t && t.sourceKey === validated.sourceKey);
+    if (existingInLatest) {
+      return buildDuplicateOrConflictResponse(existingInLatest, sourceIndexData, validated, startedAt);
+    }
+
+    const updatedTasks = [newTask, ...latestTasks];
+    const { error: saveErr } = await supabase.from('taskhub_state').upsert(
+      {
+        key: 'tasks',
+        data: updatedTasks,
+        updated_at: nowIso,
+      },
+      { onConflict: 'key' }
+    );
+
+    if (saveErr) {
+      throw new Error(`Failed to save task to TaskHub: ${saveErr.message}`);
+    }
+  } catch (err) {
+    await supabase.from('taskhub_state').delete().eq('key', dbSourceRowKey);
+    throw err;
+  }
+
+  auditLog({
+    event: 'mcp_write_task',
+    tool: 'create_task_from_email',
+    sourceKey: validated.sourceKey,
+    taskId: newTaskId,
+    outcome: 'created',
+    dryRun: false,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return {
+    created: true,
+    duplicate: false,
+    conflict: false,
+    dryRun: false,
+    sourceKey: validated.sourceKey,
+    task: formatTaskForMcpResponse(newTask),
+  };
+}
+
+async function executeTool(name, args, startedAt) {
   switch (name) {
     case 'get_financial_summary':
       return runGetFinancialSummary(args);
@@ -791,17 +1329,22 @@ async function executeTool(name, args) {
       return runGetClientReviewsStatus(args);
     case 'get_mortgage_and_goals_summary':
       return runGetMortgageAndGoalsSummary();
+    case 'create_task_from_email':
+      return runCreateTaskFromEmail(args, startedAt);
     default:
       return null;
   }
 }
 
-async function handleJsonRpcMessage(msg) {
+async function handleJsonRpcMessage(msg, auth) {
   if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
     return {
-      jsonrpc: '2.0',
-      id: msg?.id ?? null,
-      error: { code: -32600, message: 'Invalid JSON-RPC 2.0 request' },
+      httpStatus: 200,
+      payload: {
+        jsonrpc: '2.0',
+        id: msg?.id ?? null,
+        error: { code: -32600, message: 'Invalid JSON-RPC 2.0 request' },
+      },
     };
   }
 
@@ -820,41 +1363,59 @@ async function handleJsonRpcMessage(msg) {
       ? requestedVersion
       : DEFAULT_PROTOCOL_VERSION;
 
-    auditLog({ event: 'mcp_initialize', protocolVersion, status: 'ok', durationMs: Date.now() - startedAt });
+    auditLog({
+      event: 'mcp_initialize',
+      protocolVersion,
+      scope: auth?.scope || 'read',
+      status: 'ok',
+      durationMs: Date.now() - startedAt,
+    });
     return {
-      jsonrpc: '2.0',
-      id,
-      result: {
-        protocolVersion,
-        capabilities: {
-          tools: { listChanged: false },
+      httpStatus: 200,
+      payload: {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion,
+          capabilities: {
+            tools: { listChanged: false },
+          },
+          serverInfo: SERVER_INFO,
+          instructions:
+            'TaskHub MCP server (Stage 2). Provides 5 read-only internal summary tools (MCP_API_KEY) and 1 idempotent create-only tool create_task_from_email (requires separate MCP_WRITE_API_KEY). Does not connect to any bank account.',
         },
-        serverInfo: SERVER_INFO,
-        instructions:
-          'TaskHub Read-Only MCP server. Provides internal project, financial, bills, client review, and mortgage summaries. Does not connect to any bank account.',
       },
     };
   }
 
   if (method === 'ping') {
-    return { jsonrpc: '2.0', id, result: {} };
+    return { httpStatus: 200, payload: { jsonrpc: '2.0', id, result: {} } };
   }
 
   if (method === 'tools/list') {
-    auditLog({ event: 'mcp_tools_list', toolCount: MCP_TOOLS.length, status: 'ok', durationMs: Date.now() - startedAt });
+    auditLog({
+      event: 'mcp_tools_list',
+      toolCount: MCP_TOOLS.length,
+      scope: auth?.scope || 'read',
+      status: 'ok',
+      durationMs: Date.now() - startedAt,
+    });
     return {
-      jsonrpc: '2.0',
-      id,
-      result: { tools: MCP_TOOLS },
+      httpStatus: 200,
+      payload: {
+        jsonrpc: '2.0',
+        id,
+        result: { tools: MCP_TOOLS },
+      },
     };
   }
 
   if (method === 'resources/list') {
-    return { jsonrpc: '2.0', id, result: { resources: [] } };
+    return { httpStatus: 200, payload: { jsonrpc: '2.0', id, result: { resources: [] } } };
   }
 
   if (method === 'prompts/list') {
-    return { jsonrpc: '2.0', id, result: { prompts: [] } };
+    return { httpStatus: 200, payload: { jsonrpc: '2.0', id, result: { prompts: [] } } };
   }
 
   if (method === 'tools/call') {
@@ -865,33 +1426,108 @@ async function handleJsonRpcMessage(msg) {
     if (!knownTool) {
       auditLog({ event: 'mcp_tool_call', tool: toolName || 'unknown', status: 'not_found', durationMs: Date.now() - startedAt });
       return {
-        jsonrpc: '2.0',
-        id,
-        error: { code: -32602, message: `Unknown tool: "${toolName}"` },
+        httpStatus: 200,
+        payload: {
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: `Unknown tool: "${toolName}"` },
+        },
+      };
+    }
+
+    // Strict write-key enforcement: read-only MCP_API_KEY MUST receive HTTP 403 on write tools
+    if (WRITE_TOOLS.has(toolName) && auth?.scope !== 'write') {
+      const reason = auth?.writeMisconfiguredSameAsRead
+        ? 'write_key_equals_read_key'
+        : 'read_only_key_forbidden';
+      const safeSourceKey =
+        toolArgs?.source && typeof toolArgs.source === 'object' && toolArgs.source.threadId
+          ? `${String(toolArgs.source.system || 'unknown')}:${String(toolArgs.source.accountEmail || '').toLowerCase()}:${String(toolArgs.source.threadId).trim()}`
+          : null;
+      auditLog({
+        event: 'mcp_write_task',
+        tool: toolName,
+        sourceKey: safeSourceKey,
+        taskId: null,
+        outcome: 'rejected',
+        reason,
+        status: 403,
+        durationMs: Date.now() - startedAt,
+      });
+      return {
+        httpStatus: 403,
+        payload: {
+          jsonrpc: '2.0',
+          id,
+          error: {
+            code: -32003,
+            message: auth?.writeMisconfiguredSameAsRead
+              ? 'Forbidden: MCP_WRITE_API_KEY must be distinct from MCP_API_KEY.'
+              : 'Forbidden: write tool requires MCP_WRITE_API_KEY (read-only MCP_API_KEY is rejected).',
+          },
+        },
       };
     }
 
     try {
-      const result = await executeTool(toolName, toolArgs);
-      auditLog({ event: 'mcp_tool_call', tool: toolName, status: 'ok', durationMs: Date.now() - startedAt });
+      const result = await executeTool(toolName, toolArgs, startedAt);
+      if (!WRITE_TOOLS.has(toolName)) {
+        auditLog({ event: 'mcp_tool_call', tool: toolName, status: 'ok', durationMs: Date.now() - startedAt });
+      }
       return {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-          structuredContent: result,
-          isError: false,
+        httpStatus: 200,
+        payload: {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+            structuredContent: result,
+            isError: false,
+          },
         },
       };
     } catch (err) {
+      if (err instanceof McpValidationError) {
+        auditLog({
+          event: WRITE_TOOLS.has(toolName) ? 'mcp_write_task' : 'mcp_tool_call',
+          tool: toolName,
+          sourceKey: null,
+          taskId: null,
+          outcome: 'rejected',
+          reason: 'validation_error',
+          durationMs: Date.now() - startedAt,
+        });
+        return {
+          httpStatus: 200,
+          payload: {
+            jsonrpc: '2.0',
+            id,
+            error: {
+              code: -32602,
+              message: err.message,
+              data: { validationErrors: err.details },
+            },
+          },
+        };
+      }
+
       const errMessage = err?.message || 'Tool execution failed';
-      auditLog({ event: 'mcp_tool_call', tool: toolName, status: 'error', durationMs: Date.now() - startedAt });
+      auditLog({
+        event: WRITE_TOOLS.has(toolName) ? 'mcp_write_task' : 'mcp_tool_call',
+        tool: toolName,
+        outcome: 'error',
+        status: 'error',
+        durationMs: Date.now() - startedAt,
+      });
       return {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          content: [{ type: 'text', text: JSON.stringify({ error: errMessage }) }],
-          isError: true,
+        httpStatus: 200,
+        payload: {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify({ error: errMessage }) }],
+            isError: true,
+          },
         },
       };
     }
@@ -901,9 +1537,12 @@ async function handleJsonRpcMessage(msg) {
 
   auditLog({ event: 'mcp_unknown_method', method, status: 'method_not_found', durationMs: Date.now() - startedAt });
   return {
-    jsonrpc: '2.0',
-    id,
-    error: { code: -32601, message: `Method not found: "${method}"` },
+    httpStatus: 200,
+    payload: {
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32601, message: `Method not found: "${method}"` },
+    },
   };
 }
 
@@ -948,7 +1587,7 @@ export default async function handler(req, res) {
     });
   }
 
-  // 2. Bearer API Key Authentication (stored strictly in Vercel env MCP_API_KEY)
+  // 2. Bearer API Key Authentication (MCP_API_KEY read-only / MCP_WRITE_API_KEY write)
   const auth = verifyBearerAuth(req);
   if (!auth.ok) {
     if (auth.status === 401) {
@@ -981,16 +1620,17 @@ export default async function handler(req, res) {
           error: { code: -32600, message: 'Batch size must be between 1 and 20 requests' },
         });
       }
-      const results = (await Promise.all(body.map((item) => handleJsonRpcMessage(item)))).filter(Boolean);
-      if (results.length === 0) return res.status(202).end();
-      return res.status(200).json(results);
+      const handled = (await Promise.all(body.map((item) => handleJsonRpcMessage(item, auth)))).filter(Boolean);
+      if (handled.length === 0) return res.status(202).end();
+      const hasForbidden = handled.some((h) => h.httpStatus === 403);
+      return res.status(hasForbidden ? 403 : 200).json(handled.map((h) => h.payload));
     }
 
-    const result = await handleJsonRpcMessage(body);
-    if (!result) {
+    const handled = await handleJsonRpcMessage(body, auth);
+    if (!handled) {
       return res.status(202).end();
     }
-    return res.status(200).json(result);
+    return res.status(handled.httpStatus || 200).json(handled.payload);
   } catch (err) {
     auditLog({ event: 'mcp_unhandled_error', status: 500 });
     return res.status(500).json({
