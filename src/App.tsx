@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import type { Task, Note, ViewMode, Status, MonthlyCosts, PortfolioProject, MonthlyReport, TaskRecurrence, ClientReviewIndexItem } from './types';
+import type { Task, Note, ViewMode, Status, MonthlyCosts, PortfolioProject, MonthlyReport, TaskRecurrence, ClientReviewIndexItem, SalesInvoice } from './types';
 import confetti from 'canvas-confetti';
 import { isTaskPaid } from './types';
 import { INITIAL_TASKS, INITIAL_NOTES } from './data/initialData';
@@ -365,6 +365,16 @@ export function App() {
   // Mortgage / Kredyt state (do dwukierunkowej synchronizacji z Moimi Sprawami)
   const [mortgageConfig, setMortgageConfig] = useState<MortgageConfig>(() => getStoredMortgageConfig());
   const [mortgagePayments, setMortgagePayments] = useState<MortgagePaymentRecord[]>(() => getStoredMortgagePayments());
+
+  // Sales Invoices (inFakt via MCP / FinancesView)
+  const [invoices, setInvoices] = useState<SalesInvoice[]>(() => {
+    try {
+      const saved = localStorage.getItem('taskhub_invoices');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
 
   // UWAGA: Wyrównywanie nadpłat kredytu i domyślnych kwot rachunków odbywa się WYŁĄCZNIE po pobraniu danych z chmury (w loadRemoteData),
   // aby świeże urządzenie / ekran blokady NIGDY nie nadpisało opłaconych rachunków w Supabase pustym localStorage!
@@ -942,6 +952,11 @@ export function App() {
           const monthlyReportsRow = data.find((r) => r.key === 'monthly_reports');
           const clientReviewsRow = data.find((r) => r.key === CLIENT_REVIEWS_INDEX_KEY);
           const clientUploadsRow = data.find((r) => r.key === CLIENT_UPLOADS_INDEX_KEY);
+          const invoicesRow = data.find((r) => r.key === 'invoices');
+          if (invoicesRow && Array.isArray(invoicesRow.data)) {
+            setInvoices(invoicesRow.data);
+            try { localStorage.setItem('taskhub_invoices', JSON.stringify(invoicesRow.data)); } catch {}
+          }
           const emailSettingsRow = data.find((r) => r.key === 'email_settings');
           const mortgageConfigRow = data.find((r) => r.key === 'mortgage_config');
           const mortgagePaymentsRow = data.find((r) => r.key === 'mortgage_payments');
@@ -1203,6 +1218,10 @@ export function App() {
           if (payload.new && payload.new.key === 'mortgage_payments' && Array.isArray(payload.new.data)) {
             setMortgagePayments(payload.new.data);
             saveStoredMortgagePayments(payload.new.data);
+          }
+          if (payload.new && payload.new.key === 'invoices' && Array.isArray(payload.new.data)) {
+            setInvoices(payload.new.data);
+            try { localStorage.setItem('taskhub_invoices', JSON.stringify(payload.new.data)); } catch {}
           }
         }
       )
@@ -3538,6 +3557,39 @@ export function App() {
               costs={costs}
               fixedBills={fixedBills}
               monthlyBills={monthlyBills}
+              invoices={invoices}
+              onToggleInvoicePaid={async (invoiceId: string) => {
+                const nowIso = new Date().toISOString();
+                const target = invoices.find((i) => i.id === invoiceId);
+                if (!target) return;
+                const nextPaid = target.status !== 'paid';
+                const updatedInvoices: SalesInvoice[] = invoices.map((inv) =>
+                  inv.id === invoiceId
+                    ? {
+                        ...inv,
+                        status: nextPaid ? 'paid' : 'issued',
+                        paidAmountPln: nextPaid ? inv.grossAmountPln : 0,
+                        paidAt: nextPaid ? nowIso : null,
+                        updatedAt: nowIso,
+                      }
+                    : inv
+                );
+                setInvoices(updatedInvoices);
+                try { localStorage.setItem('taskhub_invoices', JSON.stringify(updatedInvoices)); } catch {}
+                if (supabase) {
+                  await supabase.from('taskhub_state').upsert({
+                    key: 'invoices',
+                    data: updatedInvoices,
+                    updated_at: nowIso,
+                  }, { onConflict: 'key' });
+                }
+                if (nextPaid && target.taskId) {
+                  const linked = tasks.find((t) => t.id === target.taskId);
+                  if (linked && !linked.isPaid) {
+                    handleTogglePaid(target.taskId);
+                  }
+                }
+              }}
               onSaveCosts={handleSaveCosts}
               onCloseMonth={handleCloseMonth}
               onTogglePaid={handleTogglePaid}

@@ -359,6 +359,34 @@ export interface ClientUploadIndexItem {
   lastUploadAt?: string;
 }
 
+export type InvoiceStatus = 'issued' | 'partially_paid' | 'paid' | 'overdue' | 'cancelled';
+
+export interface SalesInvoice {
+  id: string;
+  taskId?: string | null;
+  invoiceNumber: string;
+  source: 'infakt_email' | 'manual';
+  sourceMessageId?: string | null;
+  sourceThreadId?: string | null;
+  clientName?: string | null;
+  clientEmail?: string | null;
+  clientTaxId?: string | null;
+  issueDate?: string | null;
+  saleDate?: string | null;
+  paymentDueDate: string;
+  netAmountPln?: number | null;
+  vatAmountPln?: number | null;
+  grossAmountPln: number;
+  currency: string;
+  status: InvoiceStatus;
+  paidAmountPln: number;
+  paidAt?: string | null;
+  pdfUrl?: string | null;
+  notes?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DriveBridgeSettings {
   webAppUrl: string;
   secret: string;

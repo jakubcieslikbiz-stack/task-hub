@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import type { Task, MonthlyCosts, MonthlyReport, MonthlyBillsData, FixedBillItem } from '../types';
+import type { Task, MonthlyCosts, MonthlyReport, MonthlyBillsData, FixedBillItem, SalesInvoice } from '../types';
 import { DEFAULT_FIXED_BILLS, calculateMonthlyBillsSummary, getEffectiveBillAmount } from '../data/fixedBills';
 import { useAnimatedCounter } from '../hooks/useAnimatedCounter';
 import {
@@ -78,6 +78,8 @@ interface FinancesViewProps {
   costs: MonthlyCosts;
   fixedBills?: FixedBillItem[];
   monthlyBills?: MonthlyBillsData;
+  invoices?: SalesInvoice[];
+  onToggleInvoicePaid?: (invoiceId: string) => void;
   onSaveCosts?: (costs: MonthlyCosts) => void;
   onCloseMonth?: (year: number, month: number) => Promise<MonthlyReport | null> | MonthlyReport | null;
   onTogglePaid?: (taskId: string) => void;
@@ -92,6 +94,8 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
   costs,
   fixedBills = DEFAULT_FIXED_BILLS,
   monthlyBills,
+  invoices = [],
+  onToggleInvoicePaid,
   onSaveCosts: _onSaveCosts,
   onCloseMonth,
   onTogglePaid,
@@ -1063,6 +1067,114 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* --- Faktury sprzedażowe (inFakt) --- */}
+      {(() => {
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const sortedInvoices = [...invoices].sort((a, b) =>
+          String(a.paymentDueDate || '9999-12-31').localeCompare(String(b.paymentDueDate || '9999-12-31'))
+        );
+        const unpaidInvoices = sortedInvoices.filter((i) => i.status !== 'paid' && i.status !== 'cancelled');
+        const overdueInvoices = unpaidInvoices.filter((i) => i.status === 'overdue' || (i.paymentDueDate && i.paymentDueDate < todayStr));
+        const unpaidSum = Math.round(unpaidInvoices.reduce((s, i) => s + Math.max(0, (i.grossAmountPln || 0) - (i.paidAmountPln || 0)), 0) * 100) / 100;
+        const overdueSum = Math.round(overdueInvoices.reduce((s, i) => s + Math.max(0, (i.grossAmountPln || 0) - (i.paidAmountPln || 0)), 0) * 100) / 100;
+
+        return (
+          <div className="bg-[#1a1410] border border-[#2e231c] rounded-2xl p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-[#d99b5a]" />
+                  <h3 className="text-sm font-semibold text-[#f5ede4] uppercase tracking-wider">
+                    Faktury sprzedażowe (inFakt)
+                  </h3>
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#241c16] text-[#9e8f82] border border-[#32261e]">
+                    {sortedInvoices.length}
+                  </span>
+                </div>
+                <p className="text-xs text-[#9e8f82] mt-1">
+                  Osobne terminy płatności faktur (niezależne od terminu realizacji zlecenia) — synchronizowane przez MCP.
+                </p>
+              </div>
+              <div className="flex items-center gap-3 text-xs font-mono">
+                <div className="px-3 py-1.5 rounded-xl bg-[#140f0c] border border-[#2c211a]">
+                  <span className="text-[#9e8f82] mr-1.5">Należności:</span>
+                  <span className="text-[#d99b5a] font-semibold privacy-mask">{unpaidSum.toLocaleString('pl-PL')} zł</span>
+                </div>
+                {overdueSum > 0 && (
+                  <div className="px-3 py-1.5 rounded-xl bg-[#2a1513] border border-[#5a2923]">
+                    <span className="text-[#e07a68] mr-1.5">Po terminie:</span>
+                    <span className="text-[#ff9c8a] font-semibold privacy-mask">{overdueSum.toLocaleString('pl-PL')} zł</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {sortedInvoices.length === 0 ? (
+              <div className="text-xs text-[#8a7c70] bg-[#140f0c] border border-[#261d17] rounded-xl px-4 py-3">
+                Brak zapisanych faktur z inFakta. Gdy wyślesz kopię faktury na swojego maila, Muse automatycznie zapisze tu numer faktury, kwotę i osobny termin płatności.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {sortedInvoices.map((inv) => {
+                  const linkedTask = inv.taskId ? tasks.find((t) => t.id === inv.taskId) : null;
+                  const isPaid = inv.status === 'paid';
+                  const isCancelled = inv.status === 'cancelled';
+                  const isOverdue = !isPaid && !isCancelled && (inv.status === 'overdue' || (inv.paymentDueDate && inv.paymentDueDate < todayStr));
+                  return (
+                    <div
+                      key={inv.id}
+                      className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#140f0c] border border-[#261d17]"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-mono font-semibold text-[#f5ede4]">{inv.invoiceNumber}</span>
+                          <span className="text-xs text-[#c7b9ab] truncate">
+                            {inv.clientName || linkedTask?.title || inv.clientEmail || 'Klient'}
+                          </span>
+                          {linkedTask && (
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#221914] text-[#9e8f82] border border-[#32261e]">
+                              Zlecenie: {linkedTask.title}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-mono text-[#8a7c70] mt-0.5 flex flex-wrap gap-3">
+                          <span>Termin płatności: <strong className={isOverdue ? 'text-[#e07a68]' : 'text-[#d9cbbd]'}>{inv.paymentDueDate}</strong></span>
+                          {inv.issueDate && <span>Wystawiono: {inv.issueDate}</span>}
+                          {inv.clientTaxId && <span>NIP: {inv.clientTaxId}</span>}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="text-right font-mono">
+                          <div className="text-xs font-semibold text-[#f5ede4] privacy-mask">
+                            {inv.grossAmountPln.toLocaleString('pl-PL')} {inv.currency || 'PLN'}
+                          </div>
+                          <div className={`text-[10px] uppercase ${isPaid ? 'text-[#7ec29a]' : isOverdue ? 'text-[#e07a68]' : isCancelled ? 'text-[#6d5e53]' : 'text-[#d99b5a]'}`}>
+                            {isPaid ? 'Opłacona' : isOverdue ? 'Po terminie' : inv.status === 'partially_paid' ? `Częściowo (${inv.paidAmountPln} zł)` : isCancelled ? 'Anulowana' : 'Wystawiona'}
+                          </div>
+                        </div>
+                        {onToggleInvoicePaid && !isCancelled && (
+                          <button
+                            onClick={() => onToggleInvoicePaid(inv.id)}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                              isPaid
+                                ? 'bg-[#17281e] text-[#7ec29a] border-[#2d4e3b] hover:bg-[#1f3528]'
+                                : 'bg-[#241c16] text-[#d9cbbd] border-[#382b22] hover:border-[#7ec29a] hover:text-[#7ec29a]'
+                            }`}
+                            title={isPaid ? 'Cofnij status opłacenia' : 'Oznacz fakturę jako opłaconą'}
+                          >
+                            {isPaid ? '✓ Opłacona' : 'Oznacz opłaconą'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Monthly Report Full Details & Print Modal */}
       <MonthlyReportModal
