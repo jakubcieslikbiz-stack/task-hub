@@ -170,6 +170,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       return true;
     }
   });
+  const [uploadEmailEnabled, setUploadEmailEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('taskhub_upload_email_enabled') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [reviewFeedbackEmailEnabled, setReviewFeedbackEmailEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('taskhub_review_feedback_email_enabled') !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [emailStatus, setEmailStatus] = useState<{ type: 'success' | 'error' | null; message: string }>({
     type: null,
     message: '',
@@ -366,6 +380,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       resendKeyInput.trim() || undefined,
       recipientEmailInput.trim() || undefined,
       enabled
+    );
+  };
+
+  const handleToggleUploadEmail = (enabled: boolean) => {
+    setUploadEmailEnabled(enabled);
+    try {
+      localStorage.setItem('taskhub_upload_email_enabled', String(enabled));
+    } catch {}
+    syncEmailSettingsToCloud(
+      resendKeyInput.trim() || undefined,
+      recipientEmailInput.trim() || undefined,
+      morningBriefEnabled,
+      { uploadEmailEnabled: enabled, reviewFeedbackEmailEnabled }
+    );
+  };
+
+  const handleToggleReviewFeedbackEmail = (enabled: boolean) => {
+    setReviewFeedbackEmailEnabled(enabled);
+    try {
+      localStorage.setItem('taskhub_review_feedback_email_enabled', String(enabled));
+    } catch {}
+    syncEmailSettingsToCloud(
+      resendKeyInput.trim() || undefined,
+      recipientEmailInput.trim() || undefined,
+      morningBriefEnabled,
+      { uploadEmailEnabled, reviewFeedbackEmailEnabled: enabled }
     );
   };
 
@@ -1021,7 +1061,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         ? 'bg-[#7ec29a] border-[#7ec29a]'
                         : 'bg-[#251b14] border-[#3d2f24]'
                     }`}
-                    title={morningBriefEnabled ? 'Wyłącz Poranny Briefing' : 'Włącz Poranny Briefing'}
+                    title={morningBriefEnabled ? 'Wyłącz Poranny Briefing e-mail' : 'Włącz Poranny Briefing e-mail'}
                   >
                     <span
                       className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition mt-[2px] ${
@@ -1030,6 +1070,71 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     />
                   </button>
                 </div>
+              </div>
+
+              {/* Przełączniki wyciszania maili (gdy powiadomienia przejmuje Meta Muse) */}
+              <div className="pt-3 mt-3 border-t border-[#261d17] space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <span className="block text-[11px] font-mono text-[#c9baa9] uppercase">
+                      📂 Maile o materiałach (/upload)
+                    </span>
+                    <p className="text-[11px] text-[#7a6b5e] mt-0.5">
+                      {uploadEmailEnabled
+                        ? 'Wysyła e-mail po wrzuceniu plików przez klienta'
+                        : 'Wyciszone — obsługuje Meta Muse przez list_events'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleUploadEmail(!uploadEmailEnabled)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 transition-colors ${
+                      uploadEmailEnabled
+                        ? 'bg-[#7ec29a] border-[#7ec29a]'
+                        : 'bg-[#251b14] border-[#3d2f24]'
+                    }`}
+                    title={uploadEmailEnabled ? 'Wycisz maile o materiałach' : 'Włącz maile o materiałach'}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition mt-[2px] ${
+                        uploadEmailEnabled ? 'translate-x-5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <span className="block text-[11px] font-mono text-[#c9baa9] uppercase">
+                      💬 Maile o uwagach i akceptacjach (Panel Korekt)
+                    </span>
+                    <p className="text-[11px] text-[#7a6b5e] mt-0.5">
+                      {reviewFeedbackEmailEnabled
+                        ? 'Wysyła e-mail po uwagach lub akceptacji klienta'
+                        : 'Wyciszone — obsługuje Meta Muse przez list_events'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleReviewFeedbackEmail(!reviewFeedbackEmailEnabled)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 transition-colors ${
+                      reviewFeedbackEmailEnabled
+                        ? 'bg-[#7ec29a] border-[#7ec29a]'
+                        : 'bg-[#251b14] border-[#3d2f24]'
+                    }`}
+                    title={reviewFeedbackEmailEnabled ? 'Wycisz maile z Panelu Korekt' : 'Włącz maile z Panelu Korekt'}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition mt-[2px] ${
+                        reviewFeedbackEmailEnabled ? 'translate-x-5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <p className="text-[10px] text-[#6d5e53] leading-relaxed">
+                  Wyciszenie dotyczy wyłącznie duplikujących maili do Ciebie — zdarzenia MCP (<code className="text-[#9e8f82]">list_events</code>) dla Muse oraz miesięczny backup nadal działają normalnie.
+                </p>
               </div>
             </div>
           </div>

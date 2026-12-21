@@ -6,7 +6,11 @@ export const DEFAULT_RECIPIENT_EMAIL = 'jakub.cieslik.biz@gmail.com';
 export function syncEmailSettingsToCloud(
   resendApiKey?: string,
   recipientEmail?: string,
-  morningBriefEnabled?: boolean
+  morningBriefEnabled?: boolean,
+  extraToggles?: {
+    uploadEmailEnabled?: boolean;
+    reviewFeedbackEmailEnabled?: boolean;
+  }
 ): void {
   if (!supabase) return;
   const keyToSave = (resendApiKey ?? localStorage.getItem('resend_api_key') ?? '').trim();
@@ -19,6 +23,14 @@ export function syncEmailSettingsToCloud(
     morningBriefEnabled !== undefined
       ? morningBriefEnabled
       : localStorage.getItem('taskhub_morning_brief_enabled') !== 'false';
+  const storedUploadEmail =
+    extraToggles?.uploadEmailEnabled !== undefined
+      ? extraToggles.uploadEmailEnabled
+      : localStorage.getItem('taskhub_upload_email_enabled') !== 'false';
+  const storedReviewEmail =
+    extraToggles?.reviewFeedbackEmailEnabled !== undefined
+      ? extraToggles.reviewFeedbackEmailEnabled
+      : localStorage.getItem('taskhub_review_feedback_email_enabled') !== 'false';
 
   Promise.resolve(
     supabase
@@ -40,6 +52,8 @@ export function syncEmailSettingsToCloud(
             resendApiKey: finalKey,
             recipientEmail: emailToSave || existing.recipientEmail || DEFAULT_RECIPIENT_EMAIL,
             morningBriefEnabled: storedBrief,
+            uploadEmailEnabled: storedUploadEmail,
+            reviewFeedbackEmailEnabled: storedReviewEmail,
           },
           updated_at: new Date().toISOString(),
         },

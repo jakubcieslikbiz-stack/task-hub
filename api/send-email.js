@@ -57,8 +57,22 @@ export default async function handler(req, res) {
   try {
     const { to, subject, html, apiKey: clientApiKey, scheduled_at, attachments, eventMeta } = req.body || {};
 
+    let cloudSettings = null;
     if (eventMeta && typeof eventMeta === 'object' && eventMeta.type) {
       await emitTaskHubEvent(eventMeta);
+      if (
+        eventMeta.type === 'client_review_feedback' ||
+        eventMeta.type === 'client_review_approved'
+      ) {
+        cloudSettings = await getCloudEmailSettings();
+        if (cloudSettings?.reviewFeedbackEmailEnabled === false) {
+          return res.status(200).json({
+            ok: true,
+            skipped: true,
+            reason: 'muted_for_muse',
+          });
+        }
+      }
     }
 
     let apiKey =
@@ -66,9 +80,8 @@ export default async function handler(req, res) {
       (typeof process.env.VITE_RESEND_API_KEY === 'string' ? process.env.VITE_RESEND_API_KEY : '') ||
       '';
 
-    let cloudSettings = null;
     if (!apiKey) {
-      cloudSettings = await getCloudEmailSettings();
+      cloudSettings = cloudSettings || (await getCloudEmailSettings());
       if (cloudSettings?.resendApiKey && typeof cloudSettings.resendApiKey === 'string') {
         apiKey = cloudSettings.resendApiKey.trim();
       }

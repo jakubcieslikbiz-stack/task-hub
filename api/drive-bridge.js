@@ -376,6 +376,9 @@ async function sendUploadNotificationEmail({
 }) {
   try {
     const emailSettings = await readStateKey('email_settings');
+    if (emailSettings?.uploadEmailEnabled === false) {
+      return { sent: false, reason: 'muted_for_muse' };
+    }
     const apiKey =
       process.env.RESEND_API_KEY ||
       (typeof process.env.VITE_RESEND_API_KEY === 'string' ? process.env.VITE_RESEND_API_KEY : '') ||
