@@ -881,6 +881,10 @@ export async function sendClientReviewNotificationEmail(params: {
   `;
 
   try {
+    const openCommentsCount = pool.reduce(
+      (sum, shot) => sum + shot.comments.filter((c) => c.author === 'client' && !c.resolved).length,
+      0
+    );
     const res = await fetch('/api/send-email', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -889,6 +893,23 @@ export async function sendClientReviewNotificationEmail(params: {
         subject,
         html,
         apiKey,
+        eventMeta: {
+          type: isApproved ? 'client_review_approved' : 'client_review_feedback',
+          taskId: review.taskId,
+          projectTitle: review.projectTitle,
+          clientName: clientLabel,
+          reviewToken: review.token,
+          round: review.currentRound,
+          clientReviewUrl: reviewUrl,
+          summary: isApproved
+            ? `Klient zaakceptował ujęcia (${approvedCount}/${pool.length}, Runda ${review.currentRound})`
+            : `Klient wysłał uwagi (${openCommentsCount} otwartych uwag, Runda ${review.currentRound})`,
+          meta: {
+            approvedShotsCount: approvedCount,
+            totalShotsCount: pool.length,
+            openCommentsCount,
+          },
+        },
       }),
     });
 

@@ -2,6 +2,8 @@
 // Verifies client upload tokens in Supabase and communicates with Jakub's private Google Apps Script Web App
 // so client files stream directly into a dedicated Google Drive folder (supporting large DWG/PDF/SKP/ZIP files).
 
+import { emitTaskHubEvent } from './_lib/events.js';
+
 const FALLBACK_SUPABASE_URL = 'https://uaqmfuvqqmlkhjyufvyq.supabase.co';
 const FALLBACK_SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhcW1mdXZxcW1sa2hqeXVmdnlxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5OTUzNTcsImV4cCI6MjEwOTU3MTM1N30.3DnRobGK1NRZE7MCOnONRlnL-Zp0qlCgMe_ZcEV-WqA';
@@ -187,6 +189,23 @@ async function syncShotsIntoClientReview({
     ].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
 
     await upsertStateKey(CLIENT_REVIEWS_INDEX_KEY, nextIndex);
+
+    await emitTaskHubEvent({
+      type: 'renders_imported',
+      taskId: updatedReview.taskId,
+      projectTitle: updatedReview.projectTitle,
+      clientName: updatedReview.clientName || task?.clientName || null,
+      reviewToken: updatedReview.token,
+      round: updatedReview.currentRound,
+      clientReviewUrl: `https://task-hub-pied-delta.vercel.app/review/${updatedReview.token}`,
+      driveFolderUrl: task?.driveFolderUrl || null,
+      finalsUrl: task?.driveSubfolders?.ujeciaFinalne || null,
+      summary: createdNewReview
+        ? `Utworzono Panel Korekt (Runda ${updatedReview.currentRound}, ${addedCount} ujęć)`
+        : `Zaimportowano ${addedCount} nowych ujęć do Panelu Korekt (Runda ${updatedReview.currentRound})`,
+      meta: { createdNewReview, addedCount, previewAdded, revisionAdded, shotsCount: summary.shotsCount },
+    });
+
     return {
       review: updatedReview,
       index: nextIndex,
@@ -987,12 +1006,51 @@ export default async function handler(req, res) {
         if (driveFolderUrl) noteLines.push(`Dysk Google: ${driveFolderUrl}`);
         const builtNotes = noteLines.join('\n');
 
-        const existingTaskIdx = linkedTaskId
+        let existingTaskIdx = linkedTaskId
           ? tasksList.findIndex((t) => t && t.id === linkedTaskId)
           : -1;
 
+        // Priority 2 #5: Auto-link Drive folder to an existing task with the same clientEmail (even via universal /upload)
+        if (existingTaskIdx < 0 && clientEmail) {
+          const normEmail = clientEmail.trim().toLowerCase();
+          existingTaskIdx = tasksList.findIndex(
+            (t) =>
+              t &&
+              t.category !== 'personal' &&
+              t.status !== 'done' &&
+              typeof t.clientEmail === 'string' &&
+              t.clientEmail.trim().toLowerCase() === normEmail
+          );
+          if (existingTaskIdx < 0) {
+            existingTaskIdx = tasksList.findIndex(
+              (t) =>
+                t &&
+                t.category !== 'personal' &&
+                typeof t.clientEmail === 'string' &&
+                t.clientEmail.trim().toLowerCase() === normEmail
+            );
+          }
+        }
+
+        // Secondary fallback: match an active task without driveFolderUrl by exact clientName/title or email prefix
+        if (existingTaskIdx < 0 && (clientName || clientEmail)) {
+          const normClient = (clientName || '').trim().toLowerCase();
+          const emailPrefixNorm = extractEmailPrefix(clientEmail || '').toLowerCase();
+          existingTaskIdx = tasksList.findIndex((t) => {
+            if (!t || t.category === 'personal' || t.status === 'done' || t.driveFolderUrl) return false;
+            const tTitle = String(t.title || '').trim().toLowerCase();
+            const tClient = String(t.clientName || '').trim().toLowerCase();
+            if (normClient && (tTitle === normClient || tClient === normClient)) return true;
+            if (emailPrefixNorm && emailPrefixNorm.length >= 4 && tTitle.replace(/\s+/g, '') === emailPrefixNorm.replace(/[._-]+/g, '')) {
+              return true;
+            }
+            return false;
+          });
+        }
+
         if (existingTaskIdx >= 0) {
           const prevTask = tasksList[existingTaskIdx];
+          linkedTaskId = prevTask.id;
           const combinedNotes = prevTask.notes
             ? prevTask.notes.includes(driveFolderUrl || '###')
               ? prevTask.notes
@@ -1000,6 +1058,7 @@ export default async function handler(req, res) {
             : builtNotes;
           tasksList[existingTaskIdx] = {
             ...prevTask,
+            clientName: prevTask.clientName || clientName || undefined,
             clientEmail: clientEmail || prevTask.clientEmail,
             driveFolderUrl: driveFolderUrl || prevTask.driveFolderUrl,
             driveSubfolders: driveSubfolders || prevTask.driveSubfolders,
@@ -1013,6 +1072,7 @@ export default async function handler(req, res) {
           const newTask = {
             id: newTaskId,
             title: resolvedProjectTitle,
+            clientName: clientName || undefined,
             category: 'work',
             priority: 'high',
             status: 'in_progress',
@@ -1084,6 +1144,21 @@ export default async function handler(req, res) {
         driveFolderName,
         driveSubfolders,
         publicUrl,
+      });
+
+      await emitTaskHubEvent({
+        type: 'materials_uploaded',
+        taskId: linkedTaskId,
+        projectTitle: updatedRecord.projectTitle,
+        clientName: updatedRecord.clientName || null,
+        driveFolderUrl: driveFolderUrl || null,
+        finalsUrl: driveSubfolders?.ujeciaFinalne || null,
+        summary: `Klient przesłał materiały (${mergedFiles.length} ${mergedFiles.length === 1 ? 'plik' : 'plików'})${createdNewTask ? ' — utworzono zadanie' : ' — podpięto do istniejącego zadania'}`,
+        meta: {
+          uploadToken: effectiveToken,
+          filesCount: mergedFiles.length,
+          createdNewTask,
+        },
       });
 
       return res.status(200).json({

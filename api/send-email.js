@@ -1,5 +1,7 @@
 // Vercel Serverless Function to dispatch emails via Resend
 
+import { emitTaskHubEvent } from './_lib/events.js';
+
 const FALLBACK_SUPABASE_URL = 'https://uaqmfuvqqmlkhjyufvyq.supabase.co';
 const FALLBACK_SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhcW1mdXZxcW1sa2hqeXVmdnlxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5OTUzNTcsImV4cCI6MjEwOTU3MTM1N30.3DnRobGK1NRZE7MCOnONRlnL-Zp0qlCgMe_ZcEV-WqA';
@@ -53,7 +55,11 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { to, subject, html, apiKey: clientApiKey, scheduled_at, attachments } = req.body || {};
+    const { to, subject, html, apiKey: clientApiKey, scheduled_at, attachments, eventMeta } = req.body || {};
+
+    if (eventMeta && typeof eventMeta === 'object' && eventMeta.type) {
+      await emitTaskHubEvent(eventMeta);
+    }
 
     let apiKey =
       process.env.RESEND_API_KEY ||

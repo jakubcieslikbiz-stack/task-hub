@@ -7,6 +7,23 @@
 
 import crypto from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
+import { emitTaskHubEvent, MCP_EVENTS_KEY, VALID_EVENT_TYPES } from './_lib/events.js';
+import {
+  CLIENT_REVIEW_KEY_PREFIX,
+  CLIENT_REVIEWS_INDEX_KEY,
+  CLIENT_UPLOADS_INDEX_KEY,
+  DEFAULT_ROOT_FOLDER,
+  DRIVE_SETTINGS_KEY,
+  UNIVERSAL_UPLOAD_URL,
+  callAppsScriptJson,
+  computeReviewStatusServer,
+  extractEmailPrefix,
+  extractFolderIdFromUrl,
+  getClientReviewPublicUrl,
+  getClientUploadPublicUrl,
+  syncShotsIntoClientReview,
+} from './_lib/driveReviewSync.js';
+import { buildTaskEmailContent, sendClientGmailEmail } from './_lib/clientGmailSender.js';
 
 const FALLBACK_SUPABASE_URL = 'https://uaqmfuvqqmlkhjyufvyq.supabase.co';
 const FALLBACK_SUPABASE_ANON_KEY =
@@ -14,7 +31,7 @@ const FALLBACK_SUPABASE_ANON_KEY =
 
 const SERVER_INFO = {
   name: 'taskhub-mcp',
-  version: '3.0.0',
+  version: '4.0.0',
 };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -349,6 +366,8 @@ const WRITE_TOOLS = new Set([
   'add_mortgage_payment',
   'manage_note',
   'update_goal_2027',
+  'create_or_refresh_client_review',
+  'send_task_email',
 ]);
 
 const MCP_TOOLS = [
@@ -478,6 +497,12 @@ const MCP_TOOLS = [
           additionalProperties: false,
         },
         clientName: { type: 'string', minLength: 1, maxLength: 200 },
+        clientEmail: {
+          type: 'string',
+          format: 'email',
+          maxLength: 254,
+          description: 'Optional client email address saved directly to task.clientEmail.',
+        },
         title: { type: 'string', minLength: 1, maxLength: 300 },
         description: { type: 'string', maxLength: 5000 },
         amountPln: { type: 'number', minimum: 0 },
@@ -783,6 +808,99 @@ const MCP_TOOLS = [
     },
     annotations: WRITE_NON_DESTRUCTIVE_ANNOTATIONS,
   },
+  {
+    name: 'get_client_review',
+    description:
+      'Read-only. Returns the active Client Review page details for a specific task (by taskId, taskTitle, or reviewToken), including clientReviewUrl, status, currentRound, shotsCount, approvedShotsCount, openCommentsCount, lastClientActivityAt, and per-shot open client comments.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', minLength: 1, maxLength: 120 },
+        taskTitle: { type: 'string', minLength: 1, maxLength: 300 },
+        reviewToken: { type: 'string', minLength: 1, maxLength: 80 },
+      },
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY_ANNOTATIONS,
+  },
+  {
+    name: 'create_or_refresh_client_review',
+    description:
+      'Creates or idempotently refreshes the Client Review page for an existing TaskHub task by importing renders from its linked Google Drive folder ("Ujęcia wstępne" = Round 1, "Korekty" = Round 2+). Never duplicates an existing review or shot. Also captures finalsUrl ("Ujęcia finalne"). Requires MCP_WRITE_API_KEY. Supports dryRun.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', minLength: 1, maxLength: 120 },
+        taskTitle: { type: 'string', minLength: 1, maxLength: 300 },
+        roundType: {
+          type: 'string',
+          enum: ['auto', 'initial', 'revision'],
+          default: 'auto',
+          description: 'auto (import both initial & revision), initial (Ujęcia wstępne -> Round 1), revision (Korekty -> Round 2+).',
+        },
+        dryRun: { type: 'boolean', default: false },
+      },
+      additionalProperties: false,
+    },
+    annotations: WRITE_IDEMPOTENT_ANNOTATIONS,
+  },
+  {
+    name: 'send_task_email',
+    description:
+      'Sends a polished client email directly from jc.visualization.studio@gmail.com with hidden clickable link and official JC Studio HTML signature. Types: materials_upload (universal/project upload link), client_review (active Client Review link), finals (Google Drive Ujęcia finalne 4K link). Protected against duplicate sends per (taskId, type, round) unless forceResend: true or testTo is set. Requires MCP_WRITE_API_KEY. Supports dryRun.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', minLength: 1, maxLength: 120 },
+        taskTitle: { type: 'string', minLength: 1, maxLength: 300 },
+        type: { type: 'string', enum: ['materials_upload', 'client_review', 'finals'] },
+        testTo: {
+          type: 'string',
+          format: 'email',
+          maxLength: 254,
+          description: 'Optional override recipient for safe test delivery (does not mark production send as alreadySent).',
+        },
+        customSubject: { type: 'string', minLength: 1, maxLength: 200 },
+        customIntro: { type: 'string', minLength: 1, maxLength: 2000 },
+        forceResend: { type: 'boolean', default: false },
+        dryRun: { type: 'boolean', default: false },
+      },
+      required: ['type'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_IDEMPOTENT_ANNOTATIONS,
+  },
+  {
+    name: 'list_events',
+    description:
+      'Read-only. Returns recent TaskHub workflow events (materials_uploaded, renders_imported, client_review_feedback, client_review_approved, finals_ready, task_email_sent) with cursor support (afterEventId or since) so the assistant does not need to poll Gmail/Drive/Tasks separately.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        afterEventId: { type: 'string', minLength: 1, maxLength: 80, description: 'Return only events newer than this event ID.' },
+        since: { type: 'string', description: 'Optional ISO-8601 timestamp lower bound.' },
+        types: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: [
+              'materials_uploaded',
+              'renders_imported',
+              'client_review_feedback',
+              'client_review_approved',
+              'finals_ready',
+              'task_email_sent',
+            ],
+          },
+          maxItems: 10,
+        },
+        taskId: { type: 'string', minLength: 1, maxLength: 120 },
+        limit: { type: 'integer', minimum: 1, maximum: 100, default: 30 },
+      },
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY_ANNOTATIONS,
+  },
 ];
 
 // --- Tool Implementations (100% read-only) ---
@@ -935,6 +1053,56 @@ async function runGetFinancialSummary(args = {}) {
   };
 }
 
+function resolveTaskLinks(task, reviewsIndex = [], uploadsIndex = []) {
+  const reviewEntry =
+    task?.id && Array.isArray(reviewsIndex)
+      ? reviewsIndex.find((r) => r && r.taskId === task.id && r.token)
+      : null;
+  const uploadEntry =
+    task?.id && Array.isArray(uploadsIndex)
+      ? uploadsIndex.find((u) => u && u.taskId === task.id && u.token)
+      : null;
+
+  return {
+    clientReviewUrl: reviewEntry ? getClientReviewPublicUrl(reviewEntry.token) : null,
+    uploadUrl: uploadEntry ? getClientUploadPublicUrl(uploadEntry.token) : UNIVERSAL_UPLOAD_URL,
+    finalsUrl: task?.driveSubfolders?.ujeciaFinalne || null,
+    driveFolderUrl: task?.driveFolderUrl || null,
+  };
+}
+
+function findTaskByIdOrTitle(tasks, taskId, taskTitle) {
+  if (taskId) {
+    const idNeedle = String(taskId).trim();
+    const idx = tasks.findIndex((t) => t && t.id === idNeedle);
+    if (idx < 0) throw new McpValidationError(`Task with id "${idNeedle}" not found.`);
+    return { task: tasks[idx], index: idx };
+  }
+  if (!taskTitle) {
+    throw new McpValidationError('Either "taskId" or "taskTitle" is required.');
+  }
+  const titleNeedle = String(taskTitle).trim().toLowerCase();
+  const exactMatches = tasks
+    .map((t, idx) => ({ t, idx }))
+    .filter(({ t }) => t && String(t.title || '').trim().toLowerCase() === titleNeedle);
+  if (exactMatches.length === 1) return { task: exactMatches[0].t, index: exactMatches[0].idx };
+  if (exactMatches.length > 1) {
+    throw new McpValidationError(
+      `Multiple tasks match exact title "${taskTitle}". Specify taskId instead: ${exactMatches.map((m) => `${m.t.id} (${m.t.title})`).join(', ')}`
+    );
+  }
+  const partialMatches = tasks
+    .map((t, idx) => ({ t, idx }))
+    .filter(({ t }) => t && String(t.title || '').toLowerCase().includes(titleNeedle));
+  if (partialMatches.length === 1) return { task: partialMatches[0].t, index: partialMatches[0].idx };
+  if (partialMatches.length > 1) {
+    throw new McpValidationError(
+      `Multiple tasks match "${taskTitle}". Specify taskId instead: ${partialMatches.map((m) => `${m.t.id} (${m.t.title})`).join(', ')}`
+    );
+  }
+  throw new McpValidationError(`No task found matching title "${taskTitle}".`);
+}
+
 async function runListTasksAndDeadlines(args = {}) {
   const today = getWarsawToday();
   const scope = args.scope || 'active';
@@ -947,8 +1115,10 @@ async function runListTasksAndDeadlines(args = {}) {
     throw new Error(`Invalid "scope". Allowed values: ${validScopes.join(', ')}`);
   }
 
-  const state = await fetchTaskHubState(['tasks']);
+  const state = await fetchTaskHubState(['tasks', CLIENT_REVIEWS_INDEX_KEY, CLIENT_UPLOADS_INDEX_KEY]);
   const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks') : [];
+  const reviewsIndex = Array.isArray(state.get(CLIENT_REVIEWS_INDEX_KEY)) ? state.get(CLIENT_REVIEWS_INDEX_KEY) : [];
+  const uploadsIndex = Array.isArray(state.get(CLIENT_UPLOADS_INDEX_KEY)) ? state.get(CLIENT_UPLOADS_INDEX_KEY) : [];
   const isPaidTask = (t) => Boolean(t.isPaid || t.status === 'paid');
 
   let filtered = tasks.filter(Boolean);
@@ -983,6 +1153,7 @@ async function runListTasksAndDeadlines(args = {}) {
   const mapped = filtered.slice(0, limit).map((t) => {
     const subtasks = Array.isArray(t.subtasks) ? t.subtasks : [];
     const daysToDeadline = t.dueDate ? diffDays(t.dueDate, today.dateStr) : null;
+    const links = resolveTaskLinks(t, reviewsIndex, uploadsIndex);
     const item = {
       id: t.id,
       title: t.title,
@@ -1000,7 +1171,10 @@ async function runListTasksAndDeadlines(args = {}) {
       isWaitingForFeedback: Boolean(t.isWaitingForFeedback),
       needsDetails: Boolean(t.needsDetails),
       hasDriveFolder: Boolean(t.driveFolderUrl),
-      driveFolderUrl: t.driveFolderUrl || null,
+      driveFolderUrl: links.driveFolderUrl,
+      clientReviewUrl: links.clientReviewUrl,
+      uploadUrl: links.uploadUrl,
+      finalsUrl: links.finalsUrl,
       completedSubtasks: subtasks.filter((s) => s.completed).length,
       totalSubtasks: subtasks.length,
       notes: t.notes ? String(t.notes).slice(0, 300) : null,
@@ -1112,6 +1286,9 @@ async function runGetClientReviewsStatus(args = {}) {
     approvedCount: index.filter((r) => r?.status === 'approved').length,
     waitingClientCount: index.filter((r) => r?.status === 'waiting_client').length,
     reviews: filtered.map((r) => ({
+      taskId: r.taskId || null,
+      reviewToken: r.token || null,
+      clientReviewUrl: getClientReviewPublicUrl(r.token),
       projectTitle: r.projectTitle,
       clientName: r.clientName || null,
       currentRound: r.currentRound || 1,
@@ -1193,6 +1370,7 @@ async function runGetMortgageAndGoalsSummary() {
 const ALLOWED_CREATE_TOP_KEYS = new Set([
   'source',
   'clientName',
+  'clientEmail',
   'title',
   'description',
   'amountPln',
@@ -1281,6 +1459,16 @@ function validateCreateTaskFromEmailArgs(rawArgs) {
     errors.push('"clientName" is required and must be a non-empty string (1-200 chars).');
   }
 
+  if (rawArgs.clientEmail !== undefined) {
+    if (
+      typeof rawArgs.clientEmail !== 'string' ||
+      rawArgs.clientEmail.trim().length > 254 ||
+      !EMAIL_RE.test(rawArgs.clientEmail.trim())
+    ) {
+      errors.push('"clientEmail" must be a valid email address.');
+    }
+  }
+
   if (
     typeof rawArgs.title !== 'string' ||
     rawArgs.title.trim().length < 1 ||
@@ -1341,6 +1529,7 @@ function validateCreateTaskFromEmailArgs(rawArgs) {
     },
     sourceKey: `${system}:${accountEmail}:${threadId}`,
     clientName: rawArgs.clientName.trim(),
+    clientEmail: rawArgs.clientEmail !== undefined ? rawArgs.clientEmail.trim().toLowerCase() : undefined,
     title: rawArgs.title.trim(),
     description: rawArgs.description !== undefined ? rawArgs.description.trim() : undefined,
     amountPln: rawArgs.amountPln !== undefined ? round2(rawArgs.amountPln) : undefined,
@@ -1358,11 +1547,13 @@ function getDbSourceRowKey(sourceKey) {
   return `mcp_task_source:sha256:${sha256Hex(sourceKey)}`;
 }
 
-function formatTaskForMcpResponse(task, fallbackRecord = null) {
+function formatTaskForMcpResponse(task, fallbackRecord = null, reviewsIndex = [], uploadsIndex = []) {
   const src = task || fallbackRecord?.snapshot || {};
+  const links = resolveTaskLinks(task || {}, reviewsIndex, uploadsIndex);
   return {
     id: task?.id || fallbackRecord?.taskId || null,
     clientName: task?.clientName || fallbackRecord?.clientName || src.clientName || null,
+    clientEmail: task?.clientEmail || fallbackRecord?.clientEmail || src.clientEmail || null,
     title: task?.title || src.title || null,
     description: task?.description ?? src.description ?? null,
     amountPln:
@@ -1378,6 +1569,10 @@ function formatTaskForMcpResponse(task, fallbackRecord = null) {
     status: task?.status || src.status || 'in_progress',
     needsDetails: Boolean(task ? task.needsDetails : src.needsDetails),
     sourceKey: task?.sourceKey || fallbackRecord?.sourceKey || null,
+    driveFolderUrl: links.driveFolderUrl,
+    clientReviewUrl: links.clientReviewUrl,
+    uploadUrl: links.uploadUrl,
+    finalsUrl: links.finalsUrl,
   };
 }
 
@@ -1392,6 +1587,9 @@ function detectTaskConflicts(existingTask, incoming, sourceRecord) {
   };
 
   compareField('clientName', current.clientName || '', incoming.clientName);
+  if (incoming.clientEmail !== undefined || current.clientEmail) {
+    compareField('clientEmail', current.clientEmail || null, incoming.clientEmail || null);
+  }
   compareField('title', current.title || '', incoming.title);
   compareField('description', current.description || '', incoming.description || '');
   compareField('amountPln', current.amountPln, incoming.amountPln ?? null);
@@ -1481,6 +1679,7 @@ async function runCreateTaskFromEmail(rawArgs, startedAt) {
     id: newTaskId,
     title: validated.title,
     clientName: validated.clientName,
+    ...(validated.clientEmail ? { clientEmail: validated.clientEmail } : {}),
     ...(validated.description ? { description: validated.description } : {}),
     ...(validated.amountPln !== undefined ? { price: validated.amountPln } : {}),
     startDate: today.dateStr,
@@ -1540,9 +1739,11 @@ async function runCreateTaskFromEmail(rawArgs, startedAt) {
     messageId: validated.source.messageId,
     subject: validated.source.subject || null,
     clientName: validated.clientName,
+    clientEmail: validated.clientEmail || null,
     createdAt: nowIso,
     snapshot: {
       clientName: validated.clientName,
+      clientEmail: validated.clientEmail || null,
       title: validated.title,
       description: validated.description || null,
       amountPln: validated.amountPln ?? null,
@@ -1634,8 +1835,9 @@ function normalizeAnyPriorityToInternal(p) {
   return 'medium'; // 'normal' or 'medium'
 }
 
-function formatFullTaskOutput(t) {
+function formatFullTaskOutput(t, reviewsIndex = [], uploadsIndex = []) {
   const subtasks = Array.isArray(t.subtasks) ? t.subtasks : [];
+  const links = resolveTaskLinks(t, reviewsIndex, uploadsIndex);
   return {
     id: t.id,
     title: t.title,
@@ -1657,7 +1859,10 @@ function formatFullTaskOutput(t) {
     completedAt: t.completedAt || null,
     isWaitingForFeedback: Boolean(t.isWaitingForFeedback),
     needsDetails: Boolean(t.needsDetails),
-    driveFolderUrl: t.driveFolderUrl || null,
+    driveFolderUrl: links.driveFolderUrl,
+    clientReviewUrl: links.clientReviewUrl,
+    uploadUrl: links.uploadUrl,
+    finalsUrl: links.finalsUrl,
     recurrence: t.recurrence || null,
     sourceKey: t.sourceKey || null,
     subtasks: subtasks.map((s) => ({
@@ -2013,8 +2218,10 @@ async function runUpdateTask(args = {}, startedAt) {
     throw new McpValidationError(`Invalid update_task arguments: ${errors.join(' ')}`, errors);
   }
 
-  const state = await fetchTaskHubState(['tasks']);
+  const state = await fetchTaskHubState(['tasks', CLIENT_REVIEWS_INDEX_KEY, CLIENT_UPLOADS_INDEX_KEY]);
   const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks') : [];
+  const reviewsIndex = Array.isArray(state.get(CLIENT_REVIEWS_INDEX_KEY)) ? state.get(CLIENT_REVIEWS_INDEX_KEY) : [];
+  const uploadsIndex = Array.isArray(state.get(CLIENT_UPLOADS_INDEX_KEY)) ? state.get(CLIENT_UPLOADS_INDEX_KEY) : [];
 
   let targetIdx = -1;
   if (args.taskId) {
@@ -2244,7 +2451,7 @@ async function runUpdateTask(args = {}, startedAt) {
       dryRun: true,
       wouldUpdate: changedFields.length > 0,
       changedFields,
-      task: formatFullTaskOutput(updated),
+      task: formatFullTaskOutput(updated, reviewsIndex, uploadsIndex),
     };
   }
 
@@ -2262,7 +2469,7 @@ async function runUpdateTask(args = {}, startedAt) {
       updated: false,
       dryRun: false,
       changedFields: [],
-      task: formatFullTaskOutput(updated),
+      task: formatFullTaskOutput(updated, reviewsIndex, uploadsIndex),
     };
   }
 
@@ -2289,7 +2496,7 @@ async function runUpdateTask(args = {}, startedAt) {
     updated: true,
     dryRun: false,
     changedFields,
-    task: formatFullTaskOutput(updated),
+    task: formatFullTaskOutput(updated, reviewsIndex, uploadsIndex),
   };
 }
 
@@ -2310,8 +2517,10 @@ async function runDeleteTask(args = {}, startedAt) {
   }
 
   const idNeedle = args.taskId.trim();
-  const state = await fetchTaskHubState(['tasks']);
+  const state = await fetchTaskHubState(['tasks', CLIENT_REVIEWS_INDEX_KEY, CLIENT_UPLOADS_INDEX_KEY]);
   const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks') : [];
+  const reviewsIndex = Array.isArray(state.get(CLIENT_REVIEWS_INDEX_KEY)) ? state.get(CLIENT_REVIEWS_INDEX_KEY) : [];
+  const uploadsIndex = Array.isArray(state.get(CLIENT_UPLOADS_INDEX_KEY)) ? state.get(CLIENT_UPLOADS_INDEX_KEY) : [];
   const target = tasks.find((t) => t && t.id === idNeedle);
   if (!target) {
     throw new McpValidationError(`Task with id "${idNeedle}" not found.`);
@@ -2847,6 +3056,527 @@ async function runUpdateGoal2027(args = {}, startedAt) {
   return { updated: true, dryRun: false, tracker };
 }
 
+// --- Stage 4 Tools: Client Review Management, Direct Task Emails & Workflow Events ---
+
+async function runGetClientReview(args = {}) {
+  assertAllowedKeys(args, new Set(['taskId', 'taskTitle', 'reviewToken']), 'get_client_review arguments');
+  if (!args.taskId && !args.taskTitle && !args.reviewToken) {
+    throw new McpValidationError('Provide at least one of: "taskId", "taskTitle", or "reviewToken".');
+  }
+
+  const state = await fetchTaskHubState(['tasks', CLIENT_REVIEWS_INDEX_KEY, CLIENT_UPLOADS_INDEX_KEY]);
+  const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks') : [];
+  const reviewsIndex = Array.isArray(state.get(CLIENT_REVIEWS_INDEX_KEY)) ? state.get(CLIENT_REVIEWS_INDEX_KEY) : [];
+  const uploadsIndex = Array.isArray(state.get(CLIENT_UPLOADS_INDEX_KEY)) ? state.get(CLIENT_UPLOADS_INDEX_KEY) : [];
+
+  let matchedTask = null;
+  if (args.taskId || args.taskTitle) {
+    matchedTask = findTaskByIdOrTitle(tasks, args.taskId, args.taskTitle).task;
+  }
+
+  let token = args.reviewToken ? String(args.reviewToken).trim() : '';
+  if (!token && matchedTask?.id) {
+    const idxEntry = reviewsIndex.find((r) => r && r.taskId === matchedTask.id);
+    if (idxEntry?.token) token = idxEntry.token;
+  }
+
+  if (!token) {
+    const links = matchedTask ? resolveTaskLinks(matchedTask, reviewsIndex, uploadsIndex) : null;
+    return {
+      found: false,
+      active: false,
+      taskId: matchedTask?.id || null,
+      projectTitle: matchedTask?.title || null,
+      reviewToken: null,
+      clientReviewUrl: null,
+      finalsUrl: links?.finalsUrl || null,
+      driveFolderUrl: links?.driveFolderUrl || null,
+      status: null,
+      currentRound: null,
+      shotsCount: 0,
+      approvedShotsCount: 0,
+      openCommentsCount: 0,
+      lastClientActivityAt: null,
+      shots: [],
+    };
+  }
+
+  const reviewState = await fetchTaskHubState([`${CLIENT_REVIEW_KEY_PREFIX}${token}`]);
+  const review = reviewState.get(`${CLIENT_REVIEW_KEY_PREFIX}${token}`) || null;
+  if (!review) {
+    return {
+      found: false,
+      active: false,
+      taskId: matchedTask?.id || null,
+      reviewToken: token,
+      clientReviewUrl: null,
+      status: null,
+      currentRound: null,
+      shotsCount: 0,
+      approvedShotsCount: 0,
+      openCommentsCount: 0,
+      lastClientActivityAt: null,
+      shots: [],
+    };
+  }
+
+  if (!matchedTask && review.taskId) {
+    matchedTask = tasks.find((t) => t && t.id === review.taskId) || null;
+  }
+  const links = matchedTask ? resolveTaskLinks(matchedTask, reviewsIndex, uploadsIndex) : null;
+
+  const currentRound = Number(review.currentRound) || 1;
+  const allShots = Array.isArray(review.shots) ? review.shots : [];
+  const activeShots = allShots.filter((s) => s.round === currentRound);
+  const pool = activeShots.length > 0 ? activeShots : allShots;
+  const approvedShotsCount = pool.filter((s) => s.status === 'approved').length;
+  const openCommentsCount = pool.reduce(
+    (sum, shot) =>
+      sum +
+      (Array.isArray(shot.comments)
+        ? shot.comments.filter((c) => c.author === 'client' && !c.resolved).length
+        : 0),
+    0
+  );
+
+  return {
+    found: true,
+    active: true,
+    taskId: review.taskId || matchedTask?.id || null,
+    reviewToken: review.token,
+    clientReviewUrl: getClientReviewPublicUrl(review.token),
+    finalsUrl: links?.finalsUrl || null,
+    driveFolderUrl: links?.driveFolderUrl || null,
+    projectTitle: review.projectTitle || matchedTask?.title || null,
+    clientName: review.clientName || matchedTask?.clientName || null,
+    status: computeReviewStatusServer(review),
+    currentRound,
+    shotsCount: pool.length,
+    totalShotsAllRounds: allShots.length,
+    approvedShotsCount,
+    openCommentsCount,
+    updatedAt: review.updatedAt || null,
+    lastClientActivityAt: review.lastClientActivityAt || null,
+    shots: pool.map((s) => ({
+      id: s.id,
+      title: s.title,
+      round: s.round,
+      status: s.status,
+      openComments: Array.isArray(s.comments)
+        ? s.comments
+            .filter((c) => c.author === 'client' && !c.resolved)
+            .map((c) => ({
+              authorName: c.authorName || null,
+              text: String(c.text || '').slice(0, 500),
+              createdAt: c.createdAt || null,
+            }))
+        : [],
+    })),
+  };
+}
+
+async function runCreateOrRefreshClientReview(args = {}, startedAt) {
+  assertAllowedKeys(
+    args,
+    new Set(['taskId', 'taskTitle', 'roundType', 'dryRun']),
+    'create_or_refresh_client_review arguments'
+  );
+  const roundType = args.roundType || 'auto';
+  if (!['auto', 'initial', 'revision'].includes(roundType)) {
+    throw new McpValidationError('"roundType" must be one of: auto, initial, revision.');
+  }
+  if (args.dryRun !== undefined && typeof args.dryRun !== 'boolean') {
+    throw new McpValidationError('"dryRun" must be a boolean.');
+  }
+  const dryRun = Boolean(args.dryRun);
+
+  const state = await fetchTaskHubState(['tasks', DRIVE_SETTINGS_KEY, CLIENT_UPLOADS_INDEX_KEY]);
+  const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks') : [];
+  const uploadsIndex = Array.isArray(state.get(CLIENT_UPLOADS_INDEX_KEY)) ? state.get(CLIENT_UPLOADS_INDEX_KEY) : [];
+  const driveSettings = state.get(DRIVE_SETTINGS_KEY) || null;
+  const { task, index: taskIdx } = findTaskByIdOrTitle(tasks, args.taskId, args.taskTitle);
+
+  let folderId = extractFolderIdFromUrl(task.driveFolderUrl || '');
+  let folderName = task.clientEmail ? extractEmailPrefix(task.clientEmail) : '';
+  if (!folderId) {
+    const matchedUpload = uploadsIndex.find((u) => u && u.taskId === task.id && u.driveFolderUrl);
+    if (matchedUpload?.driveFolderUrl) {
+      folderId = extractFolderIdFromUrl(matchedUpload.driveFolderUrl);
+    }
+  }
+
+  let previewFiles = [];
+  let revisionFiles = [];
+  let discoveredFinalUrl = task.driveSubfolders?.ujeciaFinalne || null;
+  let driveSynced = false;
+  let driveNote = null;
+
+  if (driveSettings?.webAppUrl && driveSettings?.secret && (folderId || folderName)) {
+    const listRes = await callAppsScriptJson(driveSettings.webAppUrl, {
+      secret: driveSettings.secret,
+      action: 'list_project_shots',
+      rootFolderName: driveSettings.rootFolderName || DEFAULT_ROOT_FOLDER,
+      folderId,
+      folderName,
+    });
+    previewFiles = Array.isArray(listRes.previewFiles) ? listRes.previewFiles : [];
+    revisionFiles = Array.isArray(listRes.revisionFiles) ? listRes.revisionFiles : [];
+    if (listRes.finalFolderUrl) {
+      discoveredFinalUrl = listRes.finalFolderUrl;
+    }
+    driveSynced = true;
+  } else {
+    driveNote = 'Task has no linked Google Drive folder yet (or Drive bridge not configured); created/returned review shell without Drive import.';
+  }
+
+  const syncRes = await syncShotsIntoClientReview({
+    task,
+    previewFiles,
+    revisionFiles,
+    roundType,
+    dryRun,
+  });
+
+  // Persist newly discovered finalsUrl onto task.driveSubfolders so future reads return finalsUrl immediately
+  if (!dryRun && discoveredFinalUrl && task.driveSubfolders?.ujeciaFinalne !== discoveredFinalUrl) {
+    const nextTasks = tasks.slice();
+    nextTasks[taskIdx] = {
+      ...task,
+      driveSubfolders: {
+        ...(task.driveSubfolders || {}),
+        ujeciaFinalne: discoveredFinalUrl,
+      },
+    };
+    const supabase = getSupabaseClient();
+    await supabase.from('taskhub_state').upsert(
+      { key: 'tasks', data: nextTasks, updated_at: new Date().toISOString() },
+      { onConflict: 'key' }
+    );
+  }
+
+  auditLog({
+    event: 'mcp_write_action',
+    tool: 'create_or_refresh_client_review',
+    targetId: task.id,
+    reviewToken: syncRes.review?.token || null,
+    roundType,
+    createdNewReview: syncRes.createdNewReview,
+    addedCount: syncRes.addedCount,
+    outcome: dryRun ? 'dry_run' : syncRes.createdNewReview ? 'created' : syncRes.addedCount > 0 ? 'refreshed' : 'no_change',
+    dryRun,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return {
+    dryRun,
+    taskId: task.id,
+    projectTitle: task.title,
+    roundType,
+    driveSynced,
+    ...(driveNote ? { note: driveNote } : {}),
+    createdNewReview: syncRes.createdNewReview,
+    addedCount: syncRes.addedCount,
+    previewAdded: syncRes.previewAdded,
+    revisionAdded: syncRes.revisionAdded,
+    reviewToken: syncRes.review?.token || null,
+    clientReviewUrl: syncRes.clientReviewUrl,
+    finalsUrl: discoveredFinalUrl,
+    status: syncRes.summary?.status || syncRes.review?.status || 'draft',
+    currentRound: syncRes.summary?.currentRound || syncRes.review?.currentRound || 1,
+    shotsCount: syncRes.summary?.shotsCount || 0,
+    approvedShotsCount: syncRes.summary?.approvedShotsCount || 0,
+    openCommentsCount: syncRes.summary?.openCommentsCount || 0,
+  };
+}
+
+async function runSendTaskEmail(args = {}, startedAt) {
+  assertAllowedKeys(
+    args,
+    new Set(['taskId', 'taskTitle', 'type', 'testTo', 'customSubject', 'customIntro', 'forceResend', 'dryRun']),
+    'send_task_email arguments'
+  );
+  const validTypes = ['materials_upload', 'client_review', 'finals'];
+  if (!validTypes.includes(args.type)) {
+    throw new McpValidationError(`"type" must be one of: ${validTypes.join(', ')}.`);
+  }
+  if (args.testTo !== undefined && (typeof args.testTo !== 'string' || !EMAIL_RE.test(args.testTo.trim()))) {
+    throw new McpValidationError('"testTo" must be a valid email address.');
+  }
+  if (args.customSubject !== undefined && (typeof args.customSubject !== 'string' || !args.customSubject.trim() || args.customSubject.length > 200)) {
+    throw new McpValidationError('"customSubject" must be 1-200 chars.');
+  }
+  if (args.customIntro !== undefined && (typeof args.customIntro !== 'string' || !args.customIntro.trim() || args.customIntro.length > 2000)) {
+    throw new McpValidationError('"customIntro" must be 1-2000 chars.');
+  }
+  for (const boolKey of ['forceResend', 'dryRun']) {
+    if (args[boolKey] !== undefined && typeof args[boolKey] !== 'boolean') {
+      throw new McpValidationError(`"${boolKey}" must be a boolean.`);
+    }
+  }
+
+  const dryRun = Boolean(args.dryRun);
+  const forceResend = Boolean(args.forceResend);
+  const isTestMode = Boolean(args.testTo);
+
+  const state = await fetchTaskHubState(['tasks', CLIENT_REVIEWS_INDEX_KEY, CLIENT_UPLOADS_INDEX_KEY]);
+  const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks') : [];
+  const reviewsIndex = Array.isArray(state.get(CLIENT_REVIEWS_INDEX_KEY)) ? state.get(CLIENT_REVIEWS_INDEX_KEY) : [];
+  const uploadsIndex = Array.isArray(state.get(CLIENT_UPLOADS_INDEX_KEY)) ? state.get(CLIENT_UPLOADS_INDEX_KEY) : [];
+
+  const { task } = findTaskByIdOrTitle(tasks, args.taskId, args.taskTitle);
+  const links = resolveTaskLinks(task, reviewsIndex, uploadsIndex);
+  const reviewEntry = reviewsIndex.find((r) => r && r.taskId === task.id) || null;
+  const round = args.type === 'client_review' ? Number(reviewEntry?.currentRound) || 1 : 0;
+
+  const recipient = isTestMode ? args.testTo.trim().toLowerCase() : (task.clientEmail || '').trim().toLowerCase();
+  if (!recipient || !EMAIL_RE.test(recipient)) {
+    throw new McpValidationError(
+      `Task "${task.title}" has no valid clientEmail assigned. Set clientEmail via update_task (or pass testTo for testing).`
+    );
+  }
+
+  let targetUrl = null;
+  if (args.type === 'materials_upload') {
+    targetUrl = links.uploadUrl;
+  } else if (args.type === 'client_review') {
+    if (!links.clientReviewUrl) {
+      throw new McpValidationError(
+        `Task "${task.title}" has no active Client Review yet. Run create_or_refresh_client_review first.`
+      );
+    }
+    targetUrl = links.clientReviewUrl;
+  } else {
+    if (!links.finalsUrl) {
+      throw new McpValidationError(
+        `Task "${task.title}" has no finalsUrl ("Ujęcia finalne") linked yet. Link the Google Drive folder or run create_or_refresh_client_review first.`
+      );
+    }
+    targetUrl = links.finalsUrl;
+  }
+
+  const emailContent = buildTaskEmailContent({
+    type: args.type,
+    task,
+    targetUrl,
+    round: round || 1,
+    customSubject: args.customSubject?.trim(),
+    customIntro: args.customIntro?.trim(),
+  });
+
+  // Duplicate-send guard key per (taskId, type, round)
+  const sendGuardKey = `mcp_email_sent:${task.id}:${args.type}:r${round}`;
+  const guardState = await fetchTaskHubState([sendGuardKey]);
+  const existingSendRecord = guardState.get(sendGuardKey) || null;
+
+  if (!isTestMode && existingSendRecord && !forceResend) {
+    auditLog({
+      event: 'mcp_write_action',
+      tool: 'send_task_email',
+      targetId: task.id,
+      emailType: args.type,
+      round,
+      outcome: 'already_sent_blocked',
+      dryRun,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      sent: false,
+      alreadySent: true,
+      dryRun,
+      taskId: task.id,
+      type: args.type,
+      round: round || null,
+      to: recipient,
+      subject: emailContent.subject,
+      linkLabel: emailContent.linkLabel,
+      targetUrl,
+      previousSentAt: existingSendRecord.sentAt || null,
+    };
+  }
+
+  if (dryRun) {
+    auditLog({
+      event: 'mcp_write_action',
+      tool: 'send_task_email',
+      targetId: task.id,
+      emailType: args.type,
+      round,
+      isTestMode,
+      outcome: 'dry_run',
+      dryRun: true,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      sent: false,
+      alreadySent: Boolean(existingSendRecord),
+      dryRun: true,
+      wouldSend: true,
+      isTestMode,
+      taskId: task.id,
+      type: args.type,
+      round: round || null,
+      to: recipient,
+      subject: emailContent.subject,
+      linkLabel: emailContent.linkLabel,
+      targetUrl,
+    };
+  }
+
+  // Atomic DB lock before sending to production recipient (prevents duplicate concurrent sends!)
+  const supabase = getSupabaseClient();
+  const nowIso = new Date().toISOString();
+  if (!isTestMode && !forceResend) {
+    const { error: lockErr } = await supabase.from('taskhub_state').insert({
+      key: sendGuardKey,
+      data: {
+        taskId: task.id,
+        type: args.type,
+        round,
+        sentAt: nowIso,
+        status: 'sending',
+      },
+      updated_at: nowIso,
+    });
+    if (lockErr) {
+      if (lockErr.code === '23505') {
+        const fresh = await fetchTaskHubState([sendGuardKey]);
+        const prev = fresh.get(sendGuardKey) || {};
+        return {
+          sent: false,
+          alreadySent: true,
+          dryRun: false,
+          taskId: task.id,
+          type: args.type,
+          round: round || null,
+          to: recipient,
+          subject: emailContent.subject,
+          linkLabel: emailContent.linkLabel,
+          targetUrl,
+          previousSentAt: prev.sentAt || null,
+        };
+      }
+      throw new Error(`Email duplicate-send lock failed: ${lockErr.message}`);
+    }
+  }
+
+  let sendResult;
+  try {
+    sendResult = await sendClientGmailEmail({
+      to: recipient,
+      subject: emailContent.subject,
+      htmlBody: emailContent.htmlBody,
+      textBody: emailContent.textBody,
+    });
+  } catch (err) {
+    if (!isTestMode && !forceResend) {
+      await supabase.from('taskhub_state').delete().eq('key', sendGuardKey);
+    }
+    throw err;
+  }
+
+  if (!isTestMode) {
+    await supabase.from('taskhub_state').upsert(
+      {
+        key: sendGuardKey,
+        data: {
+          taskId: task.id,
+          type: args.type,
+          round,
+          sentAt: sendResult.sentAt,
+          sender: sendResult.sender,
+          status: 'sent',
+        },
+        updated_at: sendResult.sentAt,
+      },
+      { onConflict: 'key' }
+    );
+
+    await emitTaskHubEvent({
+      type: args.type === 'finals' ? 'finals_ready' : 'task_email_sent',
+      taskId: task.id,
+      projectTitle: task.title,
+      clientName: task.clientName || null,
+      reviewToken: reviewEntry?.token || null,
+      round: round || null,
+      clientReviewUrl: links.clientReviewUrl,
+      driveFolderUrl: links.driveFolderUrl,
+      finalsUrl: links.finalsUrl,
+      summary: `Wysłano e-mail (${args.type}) dla projektu „${task.title}”`,
+      meta: { emailType: args.type, round: round || null },
+    });
+  }
+
+  auditLog({
+    event: 'mcp_write_action',
+    tool: 'send_task_email',
+    targetId: task.id,
+    emailType: args.type,
+    round,
+    isTestMode,
+    outcome: 'sent',
+    dryRun: false,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return {
+    sent: true,
+    alreadySent: false,
+    dryRun: false,
+    isTestMode,
+    taskId: task.id,
+    type: args.type,
+    round: round || null,
+    sender: sendResult.sender,
+    to: recipient,
+    subject: emailContent.subject,
+    linkLabel: emailContent.linkLabel,
+    targetUrl,
+    sentAt: sendResult.sentAt,
+  };
+}
+
+async function runListEvents(args = {}) {
+  assertAllowedKeys(args, new Set(['afterEventId', 'since', 'types', 'taskId', 'limit']), 'list_events arguments');
+  const limit = Number.isInteger(args.limit) ? Math.min(100, Math.max(1, args.limit)) : 30;
+  if (args.types !== undefined) {
+    if (!Array.isArray(args.types) || args.types.some((t) => !VALID_EVENT_TYPES.includes(t))) {
+      throw new McpValidationError(`"types" must be an array of: ${VALID_EVENT_TYPES.join(', ')}.`);
+    }
+  }
+
+  const state = await fetchTaskHubState([MCP_EVENTS_KEY]);
+  const allEvents = Array.isArray(state.get(MCP_EVENTS_KEY)) ? state.get(MCP_EVENTS_KEY) : [];
+
+  let filtered = allEvents;
+  if (args.afterEventId) {
+    const idx = filtered.findIndex((e) => e && e.id === String(args.afterEventId).trim());
+    if (idx >= 0) {
+      filtered = filtered.slice(0, idx);
+    }
+  }
+  if (args.since) {
+    const sinceIso = String(args.since).trim();
+    filtered = filtered.filter((e) => e && String(e.ts || '') > sinceIso);
+  }
+  if (Array.isArray(args.types) && args.types.length > 0) {
+    const typeSet = new Set(args.types);
+    filtered = filtered.filter((e) => e && typeSet.has(e.type));
+  }
+  if (args.taskId) {
+    const tid = String(args.taskId).trim();
+    filtered = filtered.filter((e) => e && e.taskId === tid);
+  }
+
+  const returned = filtered.slice(0, limit);
+  return {
+    totalAvailable: allEvents.length,
+    returnedCount: returned.length,
+    latestEventId: allEvents[0]?.id || null,
+    webhookConfigured: Boolean(String(process.env.MCP_WEBHOOK_URL || '').trim()),
+    events: returned,
+  };
+}
+
 async function executeTool(name, args, startedAt) {
   switch (name) {
     case 'get_financial_summary':
@@ -2861,6 +3591,10 @@ async function executeTool(name, args, startedAt) {
       return runGetMortgageAndGoalsSummary();
     case 'list_notes':
       return runListNotes(args);
+    case 'get_client_review':
+      return runGetClientReview(args);
+    case 'list_events':
+      return runListEvents(args);
     case 'create_task_from_email':
       return runCreateTaskFromEmail(args, startedAt);
     case 'create_task':
@@ -2877,6 +3611,10 @@ async function executeTool(name, args, startedAt) {
       return runManageNote(args, startedAt);
     case 'update_goal_2027':
       return runUpdateGoal2027(args, startedAt);
+    case 'create_or_refresh_client_review':
+      return runCreateOrRefreshClientReview(args, startedAt);
+    case 'send_task_email':
+      return runSendTaskEmail(args, startedAt);
     default:
       return null;
   }
@@ -2928,7 +3666,7 @@ async function handleJsonRpcMessage(msg, auth) {
           },
           serverInfo: SERVER_INFO,
           instructions:
-            'TaskHub MCP server v3.0.0. Provides 6 read-only tools (MCP_API_KEY) and 8 write tools (create_task_from_email, create_task, update_task, delete_task, update_monthly_bill, add_mortgage_payment, manage_note, update_goal_2027) strictly requiring separate MCP_WRITE_API_KEY. Never modifies app code, auth, or credentials. Does not connect to any bank account.',
+            'TaskHub MCP server v4.0.0. Provides 8 read-only tools (MCP_API_KEY) including get_client_review and list_events, plus 10 write tools (create_task_from_email, create_task, update_task, delete_task, update_monthly_bill, add_mortgage_payment, manage_note, update_goal_2027, create_or_refresh_client_review, send_task_email) strictly requiring separate MCP_WRITE_API_KEY. Never modifies app code, auth, or credentials. Does not connect to any bank account.',
         },
       },
     };
