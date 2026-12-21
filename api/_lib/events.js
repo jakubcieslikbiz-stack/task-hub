@@ -20,6 +20,9 @@ export const VALID_EVENT_TYPES = [
   'task_email_sent',
   'invoice_upserted',
   'invoice_paid',
+  'client_created',
+  'client_updated',
+  'client_merged',
 ];
 
 function getSupabaseConfig() {

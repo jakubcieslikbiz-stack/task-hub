@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import type { Task, Note, ViewMode, Status, MonthlyCosts, PortfolioProject, MonthlyReport, TaskRecurrence, ClientReviewIndexItem, SalesInvoice } from './types';
+import type { Task, Note, ViewMode, Status, MonthlyCosts, PortfolioProject, MonthlyReport, TaskRecurrence, ClientReviewIndexItem, SalesInvoice, ClientRecord } from './types';
 import confetti from 'canvas-confetti';
 import { isTaskPaid } from './types';
 import { INITIAL_TASKS, INITIAL_NOTES } from './data/initialData';
@@ -11,6 +11,7 @@ import { TaskCard } from './components/TaskCard';
 import { TaskTable } from './components/TaskTable';
 import { TimelineView } from './components/TimelineView';
 import { FinancesView } from './components/FinancesView';
+import { ClientsView } from './components/ClientsView';
 import { ImageConverterView } from './components/ImageConverterView';
 import { DwgConverterView } from './components/DwgConverterView';
 import { EmailOfferDrafterView } from './components/EmailOfferDrafterView';
@@ -376,6 +377,16 @@ export function App() {
     }
   });
 
+  // Clients CRM database (auto-built from inFakt invoices + manual/MCP edits)
+  const [clients, setClients] = useState<ClientRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem('taskhub_clients');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
   // UWAGA: Wyrównywanie nadpłat kredytu i domyślnych kwot rachunków odbywa się WYŁĄCZNIE po pobraniu danych z chmury (w loadRemoteData),
   // aby świeże urządzenie / ekran blokady NIGDY nie nadpisało opłaconych rachunków w Supabase pustym localStorage!
 
@@ -416,6 +427,7 @@ export function App() {
         'pomodoro',
         'timeline',
         'finances',
+        'clients',
         'converter',
         'dwg_converter',
         'offers',
@@ -957,6 +969,11 @@ export function App() {
             setInvoices(invoicesRow.data);
             try { localStorage.setItem('taskhub_invoices', JSON.stringify(invoicesRow.data)); } catch {}
           }
+          const clientsRow = data.find((r) => r.key === 'clients');
+          if (clientsRow && Array.isArray(clientsRow.data)) {
+            setClients(clientsRow.data);
+            try { localStorage.setItem('taskhub_clients', JSON.stringify(clientsRow.data)); } catch {}
+          }
           const emailSettingsRow = data.find((r) => r.key === 'email_settings');
           const mortgageConfigRow = data.find((r) => r.key === 'mortgage_config');
           const mortgagePaymentsRow = data.find((r) => r.key === 'mortgage_payments');
@@ -1222,6 +1239,10 @@ export function App() {
           if (payload.new && payload.new.key === 'invoices' && Array.isArray(payload.new.data)) {
             setInvoices(payload.new.data);
             try { localStorage.setItem('taskhub_invoices', JSON.stringify(payload.new.data)); } catch {}
+          }
+          if (payload.new && payload.new.key === 'clients' && Array.isArray(payload.new.data)) {
+            setClients(payload.new.data);
+            try { localStorage.setItem('taskhub_clients', JSON.stringify(payload.new.data)); } catch {}
           }
         }
       )
@@ -3597,6 +3618,106 @@ export function App() {
               ikeUnitPrice={goals2027Tracker.ikeLastPrice || 311.6}
               ikeCheckedMonths={goals2027Tracker.ikeCheckedMonths}
               cushionCheckedMonths={goals2027Tracker.cushionCheckedMonths}
+            />
+          ) : currentView === 'clients' ? (
+            <ClientsView
+              clients={clients}
+              invoices={invoices}
+              tasks={tasks}
+              clientReviewsIndex={clientReviewsIndex}
+              onSaveClients={async (nextClients) => {
+                const nowIso = new Date().toISOString();
+                setClients(nextClients);
+                try { localStorage.setItem('taskhub_clients', JSON.stringify(nextClients)); } catch {}
+                if (supabase) {
+                  await supabase.from('taskhub_state').upsert(
+                    { key: 'clients', data: nextClients, updated_at: nowIso },
+                    { onConflict: 'key' }
+                  );
+                }
+              }}
+              onMergeClients={async (sourceClientId, targetClientId) => {
+                const nowIso = new Date().toISOString();
+                const source = clients.find((c) => c.id === sourceClientId);
+                const target = clients.find((c) => c.id === targetClientId);
+                if (!source || !target || sourceClientId === targetClientId) return;
+
+                const mergedNotes = [target.notes, source.notes]
+                  .filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+                  .join('\n---\n');
+                const updatedTarget: ClientRecord = {
+                  ...target,
+                  taxId: target.taxId || source.taxId || null,
+                  email: target.email || source.email || null,
+                  phone: target.phone || source.phone || null,
+                  address: target.address || source.address || null,
+                  notes: mergedNotes || null,
+                  mergedFromIds: Array.from(
+                    new Set([...(target.mergedFromIds || []), ...(source.mergedFromIds || []), source.id])
+                  ),
+                  updatedAt: nowIso,
+                };
+                const nextClients = clients
+                  .filter((c) => c.id !== sourceClientId)
+                  .map((c) => (c.id === targetClientId ? updatedTarget : c));
+                const nextInvoices = invoices.map((inv) =>
+                  inv.clientId === sourceClientId
+                    ? { ...inv, clientId: targetClientId, needsClientAssignment: false, updatedAt: nowIso }
+                    : inv
+                );
+                const nextTasks = tasks.map((t) =>
+                  t.clientId === sourceClientId ? { ...t, clientId: targetClientId } : t
+                );
+
+                setClients(nextClients);
+                setInvoices(nextInvoices);
+                setTasks(nextTasks);
+                try {
+                  localStorage.setItem('taskhub_clients', JSON.stringify(nextClients));
+                  localStorage.setItem('taskhub_invoices', JSON.stringify(nextInvoices));
+                } catch {}
+                if (supabase) {
+                  await supabase.from('taskhub_state').upsert(
+                    [
+                      { key: 'clients', data: nextClients, updated_at: nowIso },
+                      { key: 'invoices', data: nextInvoices, updated_at: nowIso },
+                      { key: 'tasks', data: nextTasks, updated_at: nowIso },
+                    ],
+                    { onConflict: 'key' }
+                  );
+                }
+              }}
+              onToggleInvoicePaid={async (invoiceId: string) => {
+                const nowIso = new Date().toISOString();
+                const target = invoices.find((i) => i.id === invoiceId);
+                if (!target) return;
+                const nextPaid = target.status !== 'paid';
+                const updatedInvoices: SalesInvoice[] = invoices.map((inv) =>
+                  inv.id === invoiceId
+                    ? {
+                        ...inv,
+                        status: nextPaid ? 'paid' : 'issued',
+                        paidAmountPln: nextPaid ? inv.grossAmountPln : 0,
+                        paidAt: nextPaid ? nowIso : null,
+                        updatedAt: nowIso,
+                      }
+                    : inv
+                );
+                setInvoices(updatedInvoices);
+                try { localStorage.setItem('taskhub_invoices', JSON.stringify(updatedInvoices)); } catch {}
+                if (supabase) {
+                  await supabase.from('taskhub_state').upsert(
+                    { key: 'invoices', data: updatedInvoices, updated_at: nowIso },
+                    { onConflict: 'key' }
+                  );
+                }
+                if (nextPaid && target.taskId) {
+                  const linked = tasks.find((t) => t.id === target.taskId);
+                  if (linked && !linked.isPaid) {
+                    handleTogglePaid(target.taskId);
+                  }
+                }
+              }}
             />
           ) : currentView === 'mortgage' ? (
             <MortgageView

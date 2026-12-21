@@ -24,6 +24,18 @@ import {
   syncShotsIntoClientReview,
 } from './_lib/driveReviewSync.js';
 import { buildTaskEmailContent, sendClientGmailEmail } from './_lib/clientGmailSender.js';
+import {
+  CLIENTS_KEY,
+  VALID_CLIENT_SOURCES,
+  computeClientStats,
+  matchClientRecord,
+  mergeClientRecords,
+  normalizeClientName,
+  normalizeEmail,
+  normalizeTaxId,
+  planClientUpsert,
+  summarizeClientBrief,
+} from './_lib/clients.js';
 
 const FALLBACK_SUPABASE_URL = 'https://uaqmfuvqqmlkhjyufvyq.supabase.co';
 const FALLBACK_SUPABASE_ANON_KEY =
@@ -31,7 +43,7 @@ const FALLBACK_SUPABASE_ANON_KEY =
 
 const SERVER_INFO = {
   name: 'taskhub-mcp',
-  version: '5.0.0',
+  version: '6.0.0',
 };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -371,6 +383,10 @@ const WRITE_TOOLS = new Set([
   'upsert_invoice',
   'update_invoice_payment',
   'delete_invoice',
+  'upsert_client',
+  'update_client',
+  'merge_clients',
+  'delete_client',
 ]);
 
 const MCP_TOOLS = [
@@ -499,6 +515,7 @@ const MCP_TOOLS = [
           required: ['system', 'threadId', 'messageId'],
           additionalProperties: false,
         },
+        clientId: { type: 'string', minLength: 1, maxLength: 120, description: 'Optional existing TaskHub client ID.' },
         clientName: { type: 'string', minLength: 1, maxLength: 200 },
         clientEmail: {
           type: 'string',
@@ -558,6 +575,7 @@ const MCP_TOOLS = [
       properties: {
         title: { type: 'string', minLength: 1, maxLength: 300 },
         category: { type: 'string', enum: ['work', 'personal'], default: 'work' },
+        clientId: { type: 'string', minLength: 1, maxLength: 120, description: 'Optional existing TaskHub client ID.' },
         clientName: { type: 'string', minLength: 1, maxLength: 200 },
         clientEmail: { type: 'string', format: 'email' },
         description: { type: 'string', maxLength: 5000 },
@@ -629,6 +647,7 @@ const MCP_TOOLS = [
         },
         title: { type: 'string', minLength: 1, maxLength: 300 },
         category: { type: 'string', enum: ['work', 'personal'] },
+        clientId: { type: ['string', 'null'], maxLength: 120, description: 'Link to an existing client ID (or null to unlink).' },
         clientName: { type: ['string', 'null'], maxLength: 200 },
         clientEmail: { type: ['string', 'null'], maxLength: 254, description: 'Client email address (or null to clear).' },
         description: { type: ['string', 'null'], maxLength: 5000 },
@@ -895,6 +914,9 @@ const MCP_TOOLS = [
               'task_email_sent',
               'invoice_upserted',
               'invoice_paid',
+              'client_created',
+              'client_updated',
+              'client_merged',
             ],
           },
           maxItems: 10,
@@ -919,6 +941,7 @@ const MCP_TOOLS = [
           default: 'all',
         },
         taskId: { type: 'string', minLength: 1, maxLength: 120 },
+        clientId: { type: 'string', minLength: 1, maxLength: 120 },
         clientEmail: { type: 'string', format: 'email', maxLength: 254 },
         dueBefore: {
           type: 'string',
@@ -950,9 +973,12 @@ const MCP_TOOLS = [
         source: { type: 'string', enum: ['infakt_email', 'manual'], default: 'infakt_email' },
         sourceMessageId: { type: 'string', minLength: 1, maxLength: 200 },
         sourceThreadId: { type: 'string', minLength: 1, maxLength: 200 },
+        clientId: { type: 'string', minLength: 1, maxLength: 120, description: 'Optional known TaskHub client ID.' },
         clientName: { type: 'string', minLength: 1, maxLength: 200 },
         clientEmail: { type: 'string', format: 'email', maxLength: 254 },
         clientTaxId: { type: 'string', maxLength: 40, description: 'Client NIP / Tax ID if present.' },
+        clientPhone: { type: 'string', maxLength: 50, description: 'Optional client phone number.' },
+        clientAddress: { type: 'string', maxLength: 500, description: 'Optional client address from invoice.' },
         issueDate: {
           type: 'string',
           format: 'date',
@@ -1031,6 +1057,122 @@ const MCP_TOOLS = [
         dryRun: { type: 'boolean', default: false },
       },
       required: ['confirm'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_DESTRUCTIVE_ANNOTATIONS,
+  },
+  {
+    name: 'list_clients',
+    description:
+      'Read-only. Lists TaskHub clients with search by name/NIP/email, archived filter, sorting, and live dynamically computed financial statistics (invoicesCount, totalGrossPln, paidTotalPln, unpaidTotalPln, overdueTotalPln, lastInvoiceDate, nearestUnpaidPaymentDueDate, tasksCount).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', maxLength: 200, description: 'Search substring across client name, normalized NIP, and email.' },
+        includeArchived: { type: 'boolean', default: false },
+        onlyWithReceivables: { type: 'boolean', default: false },
+        sortBy: {
+          type: 'string',
+          enum: ['name', 'lastInvoiceDate', 'totalGrossPln', 'unpaidTotalPln', 'overdueTotalPln', 'invoicesCount', 'updatedAt'],
+          default: 'lastInvoiceDate',
+        },
+        sortOrder: { type: 'string', enum: ['asc', 'desc'], default: 'desc' },
+        limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
+      },
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY_ANNOTATIONS,
+  },
+  {
+    name: 'get_client',
+    description:
+      'Read-only. Fetches one client by clientId, NIP (taxId), email, or unambiguous name — returning contact details, live statistics, full invoice history, and linked tasks (including clientReviewUrl, driveFolderUrl, and finalsUrl).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        clientId: { type: 'string', minLength: 1, maxLength: 120 },
+        taxId: { type: 'string', minLength: 3, maxLength: 40 },
+        email: { type: 'string', format: 'email', maxLength: 254 },
+        name: { type: 'string', minLength: 1, maxLength: 200 },
+      },
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY_ANNOTATIONS,
+  },
+  {
+    name: 'upsert_client',
+    description:
+      'Creates or updates a client record with strict deduplication by NIP -> email -> Polish-aware name and conflict protection (never auto-merges conflicting NIP/email). Requires MCP_WRITE_API_KEY. Supports dryRun.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        clientId: { type: 'string', minLength: 1, maxLength: 120 },
+        name: { type: 'string', minLength: 1, maxLength: 200 },
+        taxId: { type: 'string', maxLength: 40 },
+        email: { type: 'string', format: 'email', maxLength: 254 },
+        phone: { type: 'string', maxLength: 50 },
+        address: { type: 'string', maxLength: 500 },
+        notes: { type: 'string', maxLength: 5000 },
+        source: { type: 'string', enum: ['infakt_invoice', 'task', 'manual'], default: 'manual' },
+        dryRun: { type: 'boolean', default: false },
+      },
+      required: ['name'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_IDEMPOTENT_ANNOTATIONS,
+  },
+  {
+    name: 'update_client',
+    description:
+      'Updates an existing client by exact clientId (name, taxId, email, phone, address, notes, appendNote, isArchived). Validates against NIP/email conflicts with other clients. Requires MCP_WRITE_API_KEY. Supports dryRun.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        clientId: { type: 'string', minLength: 1, maxLength: 120 },
+        name: { type: 'string', minLength: 1, maxLength: 200 },
+        taxId: { type: ['string', 'null'], maxLength: 40 },
+        email: { type: ['string', 'null'], maxLength: 254 },
+        phone: { type: ['string', 'null'], maxLength: 50 },
+        address: { type: ['string', 'null'], maxLength: 500 },
+        notes: { type: ['string', 'null'], maxLength: 5000 },
+        appendNote: { type: 'string', minLength: 1, maxLength: 2000 },
+        isArchived: { type: 'boolean' },
+        dryRun: { type: 'boolean', default: false },
+      },
+      required: ['clientId'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_IDEMPOTENT_ANNOTATIONS,
+  },
+  {
+    name: 'merge_clients',
+    description:
+      'Merges duplicate client sourceClientId into targetClientId: transfers all invoices and tasks to target, merges contact fields & notes, records mergedFromIds audit trail, and recomputes stats. Requires MCP_WRITE_API_KEY and explicit confirm: true. Supports dryRun.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sourceClientId: { type: 'string', minLength: 1, maxLength: 120 },
+        targetClientId: { type: 'string', minLength: 1, maxLength: 120 },
+        confirm: { type: 'boolean', description: 'Must be true to execute merge (unless dryRun is true).' },
+        dryRun: { type: 'boolean', default: false },
+      },
+      required: ['sourceClientId', 'targetClientId', 'confirm'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_DESTRUCTIVE_ANNOTATIONS,
+  },
+  {
+    name: 'delete_client',
+    description:
+      'Deletes a client record ONLY when it has 0 invoices and 0 tasks. If the client has history, rejects and recommends archiving via update_client({ isArchived: true }). Requires MCP_WRITE_API_KEY and explicit confirm: true. Supports dryRun.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        clientId: { type: 'string', minLength: 1, maxLength: 120 },
+        confirm: { type: 'boolean', description: 'Must be true to delete (unless dryRun is true).' },
+        dryRun: { type: 'boolean', default: false },
+      },
+      required: ['clientId', 'confirm'],
       additionalProperties: false,
     },
     annotations: WRITE_DESTRUCTIVE_ANNOTATIONS,
@@ -1143,10 +1285,12 @@ async function runGetFinancialSummary(args = {}) {
     'monthly_reports',
     'mortgage_config',
     INVOICES_KEY,
+    CLIENTS_KEY,
   ]);
 
   const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks') : [];
   const invoices = Array.isArray(state.get(INVOICES_KEY)) ? state.get(INVOICES_KEY) : [];
+  const clients = Array.isArray(state.get(CLIENTS_KEY)) ? state.get(CLIENTS_KEY).filter(Boolean) : [];
   const costs = state.get('costs') && typeof state.get('costs') === 'object' ? state.get('costs') : { zus: 0, tax: 0 };
   const monthlyBills = state.get('monthly_bills') || {};
   const monthEntries = monthlyBills[targetYm] || {};
@@ -1297,6 +1441,28 @@ async function runGetFinancialSummary(args = {}) {
       paidInvoicesMonthPln,
       upcomingPaymentDueDates,
     },
+    clientsSummary: (() => {
+      const statsList = clients.map((c) => ({
+        client: c,
+        stats: computeClientStats(c, invoices, tasks, today.dateStr),
+      }));
+      const withRec = statsList
+        .filter(({ stats }) => stats.unpaidTotalPln > 0)
+        .sort((a, b) => b.stats.unpaidTotalPln - a.stats.unpaidTotalPln);
+      return {
+        totalClients: clients.length,
+        activeClients: clients.filter((c) => !c.isArchived).length,
+        archivedClients: clients.filter((c) => Boolean(c.isArchived)).length,
+        clientsWithReceivablesCount: withRec.length,
+        topReceivables: withRec.slice(0, 5).map(({ client, stats }) => ({
+          clientId: client.id,
+          name: client.name,
+          unpaidTotalPln: stats.unpaidTotalPln,
+          overdueTotalPln: stats.overdueTotalPln,
+          nearestUnpaidPaymentDueDate: stats.nearestUnpaidPaymentDueDate,
+        })),
+      };
+    })(),
     businessCosts: {
       zus: legacyZus,
       tax: legacyTax,
@@ -1429,6 +1595,7 @@ async function runListTasksAndDeadlines(args = {}) {
     const item = {
       id: t.id,
       title: t.title,
+      clientId: t.clientId || null,
       clientName: t.clientName || null,
       clientEmail: t.clientEmail || null,
       category: t.category || 'work',
@@ -1644,6 +1811,7 @@ async function runGetMortgageAndGoalsSummary() {
 
 const ALLOWED_CREATE_TOP_KEYS = new Set([
   'source',
+  'clientId',
   'clientName',
   'clientEmail',
   'title',
@@ -1803,6 +1971,7 @@ function validateCreateTaskFromEmailArgs(rawArgs) {
       subject,
     },
     sourceKey: `${system}:${accountEmail}:${threadId}`,
+    clientId: typeof rawArgs.clientId === 'string' && rawArgs.clientId.trim() ? rawArgs.clientId.trim() : undefined,
     clientName: rawArgs.clientName.trim(),
     clientEmail: rawArgs.clientEmail !== undefined ? rawArgs.clientEmail.trim().toLowerCase() : undefined,
     title: rawArgs.title.trim(),
@@ -1828,6 +1997,7 @@ function formatTaskForMcpResponse(task, fallbackRecord = null, reviewsIndex = []
   const invSummary = summarizeTaskInvoices(task?.id || fallbackRecord?.taskId || null, invoices, getWarsawToday().dateStr);
   return {
     id: task?.id || fallbackRecord?.taskId || null,
+    clientId: task?.clientId || fallbackRecord?.clientId || src.clientId || null,
     clientName: task?.clientName || fallbackRecord?.clientName || src.clientName || null,
     clientEmail: task?.clientEmail || fallbackRecord?.clientEmail || src.clientEmail || null,
     title: task?.title || src.title || null,
@@ -1935,10 +2105,11 @@ async function runCreateTaskFromEmail(rawArgs, startedAt) {
   const today = getWarsawToday();
   const nowIso = new Date().toISOString();
 
-  // 1. Check existing sourceKey (both unique DB index row and tasks list)
-  const initialState = await fetchTaskHubState([dbSourceRowKey, 'tasks']);
+  // 1. Check existing sourceKey (both unique DB index row and tasks list) + clients for auto-matching
+  const initialState = await fetchTaskHubState([dbSourceRowKey, 'tasks', CLIENTS_KEY]);
   const existingSourceRecord = initialState.get(dbSourceRowKey) || null;
   const currentTasks = Array.isArray(initialState.get('tasks')) ? initialState.get('tasks') : [];
+  const existingClients = Array.isArray(initialState.get(CLIENTS_KEY)) ? initialState.get(CLIENTS_KEY).filter(Boolean) : [];
   const existingTask =
     (existingSourceRecord?.taskId
       ? currentTasks.find((t) => t && t.id === existingSourceRecord.taskId)
@@ -1946,6 +2117,22 @@ async function runCreateTaskFromEmail(rawArgs, startedAt) {
 
   if (existingSourceRecord || existingTask) {
     return buildDuplicateOrConflictResponse(existingTask, existingSourceRecord, validated, startedAt);
+  }
+
+  let resolvedClientId = null;
+  if (validated.clientId) {
+    if (!existingClients.some((c) => c.id === validated.clientId)) {
+      throw new McpValidationError(`Client with id "${validated.clientId}" not found.`);
+    }
+    resolvedClientId = validated.clientId;
+  } else if (existingClients.length > 0) {
+    const autoMatch = matchClientRecord(existingClients, {
+      email: validated.clientEmail,
+      name: validated.clientName,
+    });
+    if (autoMatch.status === 'matched' && autoMatch.client) {
+      resolvedClientId = autoMatch.client.id;
+    }
   }
 
   const newTaskId = `mcp-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
@@ -1957,6 +2144,7 @@ async function runCreateTaskFromEmail(rawArgs, startedAt) {
   const newTask = {
     id: newTaskId,
     title: validated.title,
+    ...(resolvedClientId ? { clientId: resolvedClientId } : {}),
     clientName: validated.clientName,
     ...(validated.clientEmail ? { clientEmail: validated.clientEmail } : {}),
     ...(validated.description ? { description: validated.description } : {}),
@@ -2122,6 +2310,7 @@ function formatFullTaskOutput(t, reviewsIndex = [], uploadsIndex = [], invoices 
     id: t.id,
     title: t.title,
     category: t.category || 'work',
+    clientId: t.clientId || null,
     clientName: t.clientName || null,
     clientEmail: t.clientEmail || null,
     description: t.description || null,
@@ -2211,6 +2400,7 @@ async function runListNotes(args = {}) {
 const CREATE_TASK_KEYS = new Set([
   'title',
   'category',
+  'clientId',
   'clientName',
   'clientEmail',
   'description',
@@ -2310,12 +2500,34 @@ async function runCreateTask(args = {}, startedAt) {
       }))
     : [];
 
+  const preState = await fetchTaskHubState([CLIENTS_KEY]);
+  const existingClients = Array.isArray(preState.get(CLIENTS_KEY)) ? preState.get(CLIENTS_KEY).filter(Boolean) : [];
+  let resolvedClientId = null;
+  if (args.clientId !== undefined) {
+    if (typeof args.clientId !== 'string' || !args.clientId.trim()) {
+      throw new McpValidationError('"clientId" must be a non-empty string.');
+    }
+    if (!existingClients.some((c) => c.id === args.clientId.trim())) {
+      throw new McpValidationError(`Client with id "${args.clientId.trim()}" not found.`);
+    }
+    resolvedClientId = args.clientId.trim();
+  } else if (category !== 'personal' && existingClients.length > 0 && (args.clientEmail || args.clientName)) {
+    const autoMatch = matchClientRecord(existingClients, {
+      email: args.clientEmail,
+      name: args.clientName || args.title,
+    });
+    if (autoMatch.status === 'matched' && autoMatch.client) {
+      resolvedClientId = autoMatch.client.id;
+    }
+  }
+
   const newTask = {
     id: newTaskId,
     title: args.title.trim(),
     category,
     priority: normalizeAnyPriorityToInternal(args.priority || 'normal'),
     status: status === 'paid' ? 'done' : status,
+    ...(resolvedClientId ? { clientId: resolvedClientId } : {}),
     ...(args.clientName ? { clientName: args.clientName.trim() } : {}),
     ...(args.clientEmail ? { clientEmail: args.clientEmail.trim().toLowerCase() } : {}),
     ...(args.description !== undefined && args.description.trim() ? { description: args.description.trim() } : {}),
@@ -2384,6 +2596,7 @@ const UPDATE_TASK_KEYS = new Set([
   'taskTitle',
   'title',
   'category',
+  'clientId',
   'clientName',
   'clientEmail',
   'description',
@@ -2558,6 +2771,27 @@ async function runUpdateTask(args = {}, startedAt) {
   if (args.category !== undefined && args.category !== (updated.category || 'work')) {
     updated.category = args.category;
     markChange('category');
+  }
+  if (args.clientId !== undefined) {
+    if (args.clientId === null || (typeof args.clientId === 'string' && !args.clientId.trim())) {
+      if (updated.clientId) {
+        delete updated.clientId;
+        markChange('clientId');
+      }
+    } else if (typeof args.clientId === 'string') {
+      const targetCid = args.clientId.trim();
+      const cState = await fetchTaskHubState([CLIENTS_KEY]);
+      const allClients = Array.isArray(cState.get(CLIENTS_KEY)) ? cState.get(CLIENTS_KEY).filter(Boolean) : [];
+      if (!allClients.some((c) => c.id === targetCid)) {
+        throw new McpValidationError(`Client with id "${targetCid}" not found.`);
+      }
+      if (updated.clientId !== targetCid) {
+        updated.clientId = targetCid;
+        markChange('clientId');
+      }
+    } else {
+      throw new McpValidationError('"clientId" must be a string or null.');
+    }
   }
   if (args.clientName !== undefined) {
     const nextVal = args.clientName === null || !args.clientName.trim() ? undefined : args.clientName.trim();
@@ -3866,20 +4100,26 @@ async function runListEvents(args = {}) {
 
 // --- Stage 5 Tools: inFakt Sales Invoices (Separate paymentDueDate, Idempotent Upsert, Payment Sync) ---
 
-function formatInvoiceOutput(inv, tasksById, todayDateStr) {
+function formatInvoiceOutput(inv, tasksById, todayDateStr, clientsById = null) {
   const m = computeInvoiceMetrics(inv, todayDateStr);
   const linkedTask = inv.taskId && tasksById ? tasksById.get(inv.taskId) || null : null;
+  const linkedClient = inv.clientId && clientsById ? clientsById.get(inv.clientId) || null : null;
   return {
     id: inv.id,
     taskId: inv.taskId || null,
     taskTitle: linkedTask?.title || null,
+    clientId: inv.clientId || null,
+    needsClientAssignment: Boolean(inv.needsClientAssignment),
+    clientSummary: linkedClient ? summarizeClientBrief(linkedClient) : null,
     invoiceNumber: inv.invoiceNumber,
     source: inv.source || 'infakt_email',
     sourceMessageId: inv.sourceMessageId || null,
     sourceThreadId: inv.sourceThreadId || null,
-    clientName: inv.clientName || linkedTask?.clientName || null,
-    clientEmail: inv.clientEmail || linkedTask?.clientEmail || null,
-    clientTaxId: inv.clientTaxId || null,
+    clientName: inv.clientName || linkedClient?.name || linkedTask?.clientName || null,
+    clientEmail: inv.clientEmail || linkedClient?.email || linkedTask?.clientEmail || null,
+    clientTaxId: inv.clientTaxId || linkedClient?.taxId || null,
+    clientPhone: inv.clientPhone || linkedClient?.phone || null,
+    clientAddress: inv.clientAddress || linkedClient?.address || null,
     issueDate: inv.issueDate || null,
     saleDate: inv.saleDate || null,
     paymentDueDate: inv.paymentDueDate,
@@ -3904,7 +4144,7 @@ function formatInvoiceOutput(inv, tasksById, todayDateStr) {
 async function runListInvoices(args = {}) {
   assertAllowedKeys(
     args,
-    new Set(['status', 'taskId', 'clientEmail', 'dueBefore', 'dueAfter', 'onlyUnpaid', 'limit']),
+    new Set(['status', 'taskId', 'clientId', 'clientEmail', 'dueBefore', 'dueAfter', 'onlyUnpaid', 'limit']),
     'list_invoices arguments'
   );
   const statusFilter = args.status || 'all';
@@ -3921,12 +4161,14 @@ async function runListInvoices(args = {}) {
   const onlyUnpaid = Boolean(args.onlyUnpaid);
   const today = getWarsawToday();
 
-  const state = await fetchTaskHubState([INVOICES_KEY, 'tasks']);
+  const state = await fetchTaskHubState([INVOICES_KEY, 'tasks', CLIENTS_KEY]);
   const invoices = Array.isArray(state.get(INVOICES_KEY)) ? state.get(INVOICES_KEY).filter(Boolean) : [];
   const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks').filter(Boolean) : [];
+  const clients = Array.isArray(state.get(CLIENTS_KEY)) ? state.get(CLIENTS_KEY).filter(Boolean) : [];
   const tasksById = new Map(tasks.map((t) => [t.id, t]));
+  const clientsById = new Map(clients.map((c) => [c.id, c]));
 
-  const formattedAll = invoices.map((inv) => formatInvoiceOutput(inv, tasksById, today.dateStr));
+  const formattedAll = invoices.map((inv) => formatInvoiceOutput(inv, tasksById, today.dateStr, clientsById));
   let filtered = formattedAll;
 
   if (statusFilter !== 'all') {
@@ -3938,6 +4180,10 @@ async function runListInvoices(args = {}) {
   if (args.taskId) {
     const tid = String(args.taskId).trim();
     filtered = filtered.filter((i) => i.taskId === tid);
+  }
+  if (args.clientId) {
+    const cid = String(args.clientId).trim();
+    filtered = filtered.filter((i) => i.clientId === cid);
   }
   if (args.clientEmail) {
     const ce = String(args.clientEmail).trim().toLowerCase();
@@ -3977,6 +4223,7 @@ async function runListInvoices(args = {}) {
 const UPSERT_INVOICE_KEYS = new Set([
   'taskId',
   'taskTitle',
+  'clientId',
   'invoiceNumber',
   'source',
   'sourceMessageId',
@@ -3984,6 +4231,8 @@ const UPSERT_INVOICE_KEYS = new Set([
   'clientName',
   'clientEmail',
   'clientTaxId',
+  'clientPhone',
+  'clientAddress',
   'issueDate',
   'saleDate',
   'paymentDueDate',
@@ -4034,8 +4283,17 @@ async function runUpsertInvoice(args = {}, startedAt) {
   if (args.status !== undefined && !VALID_INVOICE_STATUSES.includes(args.status)) {
     errors.push(`"status" must be one of: ${VALID_INVOICE_STATUSES.join(', ')}.`);
   }
+  if (args.clientId !== undefined && (typeof args.clientId !== 'string' || !args.clientId.trim())) {
+    errors.push('"clientId" must be a non-empty string.');
+  }
   if (args.clientEmail !== undefined && (typeof args.clientEmail !== 'string' || !EMAIL_RE.test(args.clientEmail.trim()))) {
     errors.push('"clientEmail" must be a valid email address.');
+  }
+  if (args.clientPhone !== undefined && (typeof args.clientPhone !== 'string' || args.clientPhone.length > 50)) {
+    errors.push('"clientPhone" must be a string up to 50 chars.');
+  }
+  if (args.clientAddress !== undefined && (typeof args.clientAddress !== 'string' || args.clientAddress.length > 500)) {
+    errors.push('"clientAddress" must be a string up to 500 chars.');
   }
   if (args.pdfUrl !== undefined && (typeof args.pdfUrl !== 'string' || args.pdfUrl.length > 1000)) {
     errors.push('"pdfUrl" must be a string up to 1000 chars.');
@@ -4061,10 +4319,12 @@ async function runUpsertInvoice(args = {}, startedAt) {
   const sourceMessageId = args.sourceMessageId ? args.sourceMessageId.trim() : null;
   const sourceThreadId = args.sourceThreadId ? args.sourceThreadId.trim() : null;
 
-  const state = await fetchTaskHubState([INVOICES_KEY, 'tasks']);
+  const state = await fetchTaskHubState([INVOICES_KEY, 'tasks', CLIENTS_KEY]);
   const invoices = Array.isArray(state.get(INVOICES_KEY)) ? state.get(INVOICES_KEY).filter(Boolean).map((i) => ({ ...i })) : [];
-  const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks').filter(Boolean) : [];
+  const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks').filter(Boolean).map((t) => ({ ...t })) : [];
+  const clients = Array.isArray(state.get(CLIENTS_KEY)) ? state.get(CLIENTS_KEY).filter(Boolean).map((c) => ({ ...c })) : [];
   const tasksById = new Map(tasks.map((t) => [t.id, t]));
+  const clientsById = new Map(clients.map((c) => [c.id, c]));
 
   // Resolve optional taskId/taskTitle strictly (never guess!)
   let resolvedTaskId = undefined;
@@ -4081,7 +4341,6 @@ async function runUpsertInvoice(args = {}, startedAt) {
     ? invoices.findIndex((i) => i.sourceMessageId && String(i.sourceMessageId).trim() === sourceMessageId)
     : -1;
 
-  // Cross-conflict: invoiceNumber points to invoice A, sourceMessageId points to DIFFERENT invoice B
   if (idxByNum >= 0 && idxByMsg >= 0 && idxByNum !== idxByMsg) {
     const existing = invoices[idxByNum];
     auditLog({
@@ -4101,11 +4360,14 @@ async function runUpsertInvoice(args = {}, startedAt) {
       conflict: true,
       conflictingFields: ['invoiceNumber', 'sourceMessageId'],
       dryRun,
-      invoice: formatInvoiceOutput(existing, tasksById, today.dateStr),
+      clientId: existing.clientId || null,
+      clientCreated: false,
+      clientUpdated: false,
+      clientConflict: null,
+      invoice: formatInvoiceOutput(existing, tasksById, today.dateStr, clientsById),
     };
   }
 
-  // Matched by sourceMessageId only, but incoming invoiceNumber is DIFFERENT -> conflict!
   if (idxByNum < 0 && idxByMsg >= 0) {
     const existing = invoices[idxByMsg];
     auditLog({
@@ -4125,13 +4387,97 @@ async function runUpsertInvoice(args = {}, startedAt) {
       conflict: true,
       conflictingFields: ['invoiceNumber'],
       dryRun,
-      invoice: formatInvoiceOutput(existing, tasksById, today.dateStr),
+      clientId: existing.clientId || null,
+      clientCreated: false,
+      clientUpdated: false,
+      clientConflict: null,
+      invoice: formatInvoiceOutput(existing, tasksById, today.dateStr, clientsById),
     };
   }
 
   const existingIdx = idxByNum >= 0 ? idxByNum : idxByMsg;
+  const existingInv = existingIdx >= 0 ? invoices[existingIdx] : null;
+  const effectiveTaskId = resolvedTaskId !== undefined ? resolvedTaskId : existingInv?.taskId ?? null;
+  const linkedTaskForFallback = effectiveTaskId ? tasksById.get(effectiveTaskId) || null : null;
+
+  // Plan automatic client upsert/match from invoice data (NIP -> email -> name)
+  const effectiveClientIdInput = args.clientId
+    ? args.clientId.trim()
+    : existingInv?.clientId && !args.clientTaxId && !args.clientEmail && !args.clientName
+    ? existingInv.clientId
+    : undefined;
+  const effectiveClientName =
+    args.clientName !== undefined
+      ? args.clientName.trim()
+      : existingInv?.clientName || linkedTaskForFallback?.clientName || undefined;
+  const effectiveClientEmail =
+    args.clientEmail !== undefined
+      ? args.clientEmail.trim().toLowerCase()
+      : existingInv?.clientEmail || linkedTaskForFallback?.clientEmail || undefined;
+  const effectiveClientTaxId =
+    args.clientTaxId !== undefined
+      ? args.clientTaxId.trim() || undefined
+      : existingInv?.clientTaxId || undefined;
+  const effectiveClientPhone =
+    args.clientPhone !== undefined
+      ? args.clientPhone.trim() || undefined
+      : existingInv?.clientPhone || undefined;
+  const effectiveClientAddress =
+    args.clientAddress !== undefined
+      ? args.clientAddress.trim() || undefined
+      : existingInv?.clientAddress || undefined;
+
+  const clientPlan = planClientUpsert(
+    clients,
+    {
+      clientId: effectiveClientIdInput,
+      name: effectiveClientName,
+      email: effectiveClientEmail,
+      taxId: effectiveClientTaxId,
+      phone: effectiveClientPhone,
+      address: effectiveClientAddress,
+      source: 'infakt_invoice',
+      overwriteExisting: false,
+    },
+    nowIso
+  );
+
+  const hasClientConflict = clientPlan.action === 'conflict';
+  const resolvedClient = hasClientConflict ? null : clientPlan.client;
+  const resolvedClientId = resolvedClient ? resolvedClient.id : null;
+  const needsClientAssignment = hasClientConflict || !resolvedClientId;
+  const nextClientsList = hasClientConflict ? clients : clientPlan.nextClients;
+  const nextClientsById = new Map(nextClientsList.map((c) => [c.id, c]));
   const supabase = getSupabaseClient();
 
+  const buildClientResponseFields = (projectedInvoices, projectedTasks, isDry) => {
+    const clientCreated = !isDry && clientPlan.action === 'create';
+    const clientUpdated = !isDry && clientPlan.action === 'update';
+    const clientObj = resolvedClient
+      ? {
+          ...summarizeClientBrief(resolvedClient),
+          stats: computeClientStats(resolvedClient, projectedInvoices, projectedTasks, today.dateStr),
+        }
+      : null;
+    return {
+      clientId: resolvedClientId,
+      clientCreated,
+      clientUpdated,
+      ...(isDry
+        ? {
+            wouldCreateClient: clientPlan.action === 'create',
+            wouldUpdateClient: clientPlan.action === 'update',
+          }
+        : {}),
+      clientMatchStatus: clientPlan.action,
+      clientMatchedBy: clientPlan.matchedBy || null,
+      needsClientAssignment,
+      client: clientObj,
+      clientConflict: clientPlan.conflict || null,
+    };
+  };
+
+  // --- Case A: Existing Invoice (Update / No-op) ---
   if (existingIdx >= 0) {
     const existing = invoices[existingIdx];
     const updated = { ...existing };
@@ -4145,11 +4491,17 @@ async function runUpsertInvoice(args = {}, startedAt) {
     };
 
     if (resolvedTaskId !== undefined) setIfChanged('taskId', resolvedTaskId);
+    if (resolvedClientId !== (updated.clientId || null)) setIfChanged('clientId', resolvedClientId);
+    if (Boolean(needsClientAssignment) !== Boolean(updated.needsClientAssignment)) {
+      setIfChanged('needsClientAssignment', Boolean(needsClientAssignment));
+    }
     if (sourceMessageId !== null) setIfChanged('sourceMessageId', sourceMessageId);
     if (sourceThreadId !== null) setIfChanged('sourceThreadId', sourceThreadId);
     if (args.clientName !== undefined) setIfChanged('clientName', args.clientName.trim());
     if (args.clientEmail !== undefined) setIfChanged('clientEmail', args.clientEmail.trim().toLowerCase());
     if (args.clientTaxId !== undefined) setIfChanged('clientTaxId', args.clientTaxId.trim() || null);
+    if (args.clientPhone !== undefined) setIfChanged('clientPhone', args.clientPhone.trim() || null);
+    if (args.clientAddress !== undefined) setIfChanged('clientAddress', args.clientAddress.trim() || null);
     if (args.issueDate !== undefined) setIfChanged('issueDate', args.issueDate.trim());
     if (args.saleDate !== undefined) setIfChanged('saleDate', args.saleDate.trim());
     setIfChanged('paymentDueDate', args.paymentDueDate.trim());
@@ -4170,13 +4522,18 @@ async function runUpsertInvoice(args = {}, startedAt) {
       if (!updated.paidAt) updated.paidAt = nowIso;
     }
 
-    if (changedFields.length === 0) {
+    const clientNeedsSave = clientPlan.action === 'create' || clientPlan.action === 'update';
+    const projectedInvoices = invoices.slice();
+    projectedInvoices[existingIdx] = updated;
+
+    if (changedFields.length === 0 && !clientNeedsSave) {
       auditLog({
         event: 'mcp_write_action',
         tool: 'upsert_invoice',
         targetId: existing.id,
         invoiceNumber: existing.invoiceNumber,
-        outcome: 'duplicate',
+        clientId: resolvedClientId,
+        outcome: hasClientConflict ? 'duplicate_with_client_conflict' : 'duplicate',
         dryRun,
         durationMs: Date.now() - startedAt,
       });
@@ -4184,10 +4541,11 @@ async function runUpsertInvoice(args = {}, startedAt) {
         created: false,
         updated: false,
         duplicate: true,
-        conflict: false,
-        conflictingFields: [],
+        conflict: hasClientConflict,
+        conflictingFields: hasClientConflict ? clientPlan.conflict.conflictingFields : [],
         dryRun,
-        invoice: formatInvoiceOutput(existing, tasksById, today.dateStr),
+        ...buildClientResponseFields(invoices, tasks, dryRun),
+        invoice: formatInvoiceOutput(existing, tasksById, today.dateStr, nextClientsById),
       };
     }
 
@@ -4208,30 +4566,64 @@ async function runUpsertInvoice(args = {}, startedAt) {
         updated: false,
         wouldUpdate: true,
         duplicate: true,
-        conflict: false,
-        conflictingFields: changedFields,
+        conflict: hasClientConflict,
+        conflictingFields: hasClientConflict ? clientPlan.conflict.conflictingFields : changedFields,
         changedFields,
         dryRun: true,
-        invoice: formatInvoiceOutput(updated, tasksById, today.dateStr),
+        ...buildClientResponseFields(projectedInvoices, tasks, true),
+        invoice: formatInvoiceOutput(updated, tasksById, today.dateStr, nextClientsById),
       };
     }
 
     invoices[existingIdx] = updated;
     const upserts = [{ key: INVOICES_KEY, data: invoices, updated_at: nowIso }];
-    let taskSyncedPaid = false;
+    if (clientNeedsSave) {
+      upserts.push({ key: CLIENTS_KEY, data: nextClientsList, updated_at: nowIso });
+    }
 
-    if (syncTaskPaid && updated.status === 'paid' && updated.taskId) {
+    let taskSyncedPaid = false;
+    let taskLinkedClient = false;
+    let nextTasks = tasks;
+    if (updated.taskId) {
       const tIdx = tasks.findIndex((t) => t.id === updated.taskId);
-      if (tIdx >= 0 && !tasks[tIdx].isPaid) {
-        const nextTasks = tasks.slice();
-        nextTasks[tIdx] = { ...tasks[tIdx], isPaid: true, paidAt: updated.paidAt || nowIso };
-        upserts.push({ key: 'tasks', data: nextTasks, updated_at: nowIso });
-        taskSyncedPaid = true;
+      if (tIdx >= 0) {
+        const prevTask = tasks[tIdx];
+        const taskPatch = { ...prevTask };
+        let taskDirty = false;
+        if (resolvedClientId && prevTask.clientId !== resolvedClientId) {
+          taskPatch.clientId = resolvedClientId;
+          taskDirty = true;
+          taskLinkedClient = true;
+        }
+        if (syncTaskPaid && updated.status === 'paid' && !prevTask.isPaid) {
+          taskPatch.isPaid = true;
+          taskPatch.paidAt = updated.paidAt || nowIso;
+          taskDirty = true;
+          taskSyncedPaid = true;
+        }
+        if (taskDirty) {
+          nextTasks = tasks.slice();
+          nextTasks[tIdx] = taskPatch;
+          upserts.push({ key: 'tasks', data: nextTasks, updated_at: nowIso });
+        }
       }
     }
 
     const { error: saveErr } = await supabase.from('taskhub_state').upsert(upserts, { onConflict: 'key' });
     if (saveErr) throw new Error(`Failed to update invoice: ${saveErr.message}`);
+
+    if (clientPlan.action === 'create' || clientPlan.action === 'update') {
+      await emitTaskHubEvent({
+        type: clientPlan.action === 'create' ? 'client_created' : 'client_updated',
+        taskId: updated.taskId || null,
+        clientName: resolvedClient.name,
+        summary:
+          clientPlan.action === 'create'
+            ? `Utworzono klienta „${resolvedClient.name}” na podstawie faktury ${updated.invoiceNumber}`
+            : `Zaktualizowano klienta „${resolvedClient.name}” na podstawie faktury ${updated.invoiceNumber}`,
+        meta: { clientId: resolvedClient.id, invoiceNumber: updated.invoiceNumber, changedFields: clientPlan.changedFields },
+      });
+    }
 
     await emitTaskHubEvent({
       type: updated.status === 'paid' ? 'invoice_paid' : 'invoice_upserted',
@@ -4239,7 +4631,7 @@ async function runUpsertInvoice(args = {}, startedAt) {
       projectTitle: updated.taskId ? tasksById.get(updated.taskId)?.title || null : null,
       clientName: updated.clientName || null,
       summary: `Zaktualizowano fakturę ${updated.invoiceNumber} (${updated.grossAmountPln} ${updated.currency}, termin ${updated.paymentDueDate})`,
-      meta: { invoiceId: updated.id, invoiceNumber: updated.invoiceNumber, status: updated.status, changedFields },
+      meta: { invoiceId: updated.id, invoiceNumber: updated.invoiceNumber, clientId: resolvedClientId, status: updated.status, changedFields },
     });
 
     auditLog({
@@ -4247,6 +4639,7 @@ async function runUpsertInvoice(args = {}, startedAt) {
       tool: 'upsert_invoice',
       targetId: updated.id,
       invoiceNumber: updated.invoiceNumber,
+      clientId: resolvedClientId,
       changedFields,
       outcome: 'updated',
       dryRun: false,
@@ -4257,16 +4650,18 @@ async function runUpsertInvoice(args = {}, startedAt) {
       created: false,
       updated: true,
       duplicate: true,
-      conflict: false,
-      conflictingFields: changedFields,
+      conflict: hasClientConflict,
+      conflictingFields: hasClientConflict ? clientPlan.conflict.conflictingFields : changedFields,
       changedFields,
       taskSyncedPaid,
+      taskLinkedClient,
       dryRun: false,
-      invoice: formatInvoiceOutput(updated, tasksById, today.dateStr),
+      ...buildClientResponseFields(invoices, nextTasks, false),
+      invoice: formatInvoiceOutput(updated, tasksById, today.dateStr, nextClientsById),
     };
   }
 
-  // Create new invoice
+  // --- Case B: Create New Invoice ---
   const newId = `inv-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
   const status = args.status || 'issued';
   const grossAmountPln = round2(args.grossAmountPln);
@@ -4278,17 +4673,17 @@ async function runUpsertInvoice(args = {}, startedAt) {
   const newInvoice = {
     id: newId,
     taskId: resolvedTaskId ?? null,
+    clientId: resolvedClientId,
+    needsClientAssignment,
     invoiceNumber,
     source: args.source || 'infakt_email',
     sourceMessageId,
     sourceThreadId,
-    clientName: args.clientName ? args.clientName.trim() : resolvedTaskId ? tasksById.get(resolvedTaskId)?.clientName || null : null,
-    clientEmail: args.clientEmail
-      ? args.clientEmail.trim().toLowerCase()
-      : resolvedTaskId
-      ? tasksById.get(resolvedTaskId)?.clientEmail || null
-      : null,
-    clientTaxId: args.clientTaxId ? args.clientTaxId.trim() : null,
+    clientName: effectiveClientName || null,
+    clientEmail: effectiveClientEmail || null,
+    clientTaxId: effectiveClientTaxId || null,
+    clientPhone: effectiveClientPhone || null,
+    clientAddress: effectiveClientAddress || null,
     issueDate: args.issueDate ? args.issueDate.trim() : null,
     saleDate: args.saleDate ? args.saleDate.trim() : null,
     paymentDueDate: args.paymentDueDate.trim(),
@@ -4311,19 +4706,22 @@ async function runUpsertInvoice(args = {}, startedAt) {
       tool: 'upsert_invoice',
       targetId: null,
       invoiceNumber,
+      clientMatchStatus: clientPlan.action,
       outcome: 'dry_run',
       dryRun: true,
       durationMs: Date.now() - startedAt,
     });
+    const projectedInvoices = [newInvoice, ...invoices];
     return {
       created: false,
       updated: false,
       wouldCreate: true,
       duplicate: false,
-      conflict: false,
-      conflictingFields: [],
+      conflict: hasClientConflict,
+      conflictingFields: hasClientConflict ? clientPlan.conflict.conflictingFields : [],
       dryRun: true,
-      invoice: { ...formatInvoiceOutput(newInvoice, tasksById, today.dateStr), id: null },
+      ...buildClientResponseFields(projectedInvoices, tasks, true),
+      invoice: { ...formatInvoiceOutput(newInvoice, tasksById, today.dateStr, nextClientsById), id: null },
     };
   }
 
@@ -4346,7 +4744,11 @@ async function runUpsertInvoice(args = {}, startedAt) {
         conflict: true,
         conflictingFields: ['invoiceNumber'],
         dryRun: false,
-        invoice: formatInvoiceOutput(newInvoice, tasksById, today.dateStr),
+        clientId: resolvedClientId,
+        clientCreated: false,
+        clientUpdated: false,
+        clientConflict: null,
+        invoice: formatInvoiceOutput(newInvoice, tasksById, today.dateStr, nextClientsById),
       };
     }
     throw new Error(`Invoice uniqueness lock failed: ${numLockErr.message}`);
@@ -4369,7 +4771,11 @@ async function runUpsertInvoice(args = {}, startedAt) {
           conflict: true,
           conflictingFields: ['sourceMessageId'],
           dryRun: false,
-          invoice: formatInvoiceOutput(newInvoice, tasksById, today.dateStr),
+          clientId: resolvedClientId,
+          clientCreated: false,
+          clientUpdated: false,
+          clientConflict: null,
+          invoice: formatInvoiceOutput(newInvoice, tasksById, today.dateStr, nextClientsById),
         };
       }
       throw new Error(`Invoice message lock failed: ${msgLockErr.message}`);
@@ -4378,19 +4784,43 @@ async function runUpsertInvoice(args = {}, startedAt) {
   }
 
   let taskSyncedPaid = false;
+  let taskLinkedClient = false;
+  let savedInvoices = [];
+  let savedTasks = [];
   try {
-    const freshState = await fetchTaskHubState([INVOICES_KEY, 'tasks']);
+    const freshState = await fetchTaskHubState([INVOICES_KEY, 'tasks', CLIENTS_KEY]);
     const freshInvoices = Array.isArray(freshState.get(INVOICES_KEY)) ? freshState.get(INVOICES_KEY).filter(Boolean) : [];
     const freshTasks = Array.isArray(freshState.get('tasks')) ? freshState.get('tasks').filter(Boolean) : [];
-    const upserts = [{ key: INVOICES_KEY, data: [newInvoice, ...freshInvoices], updated_at: nowIso }];
+    savedInvoices = [newInvoice, ...freshInvoices];
+    savedTasks = freshTasks;
 
-    if (syncTaskPaid && newInvoice.status === 'paid' && newInvoice.taskId) {
+    const upserts = [{ key: INVOICES_KEY, data: savedInvoices, updated_at: nowIso }];
+    if (clientPlan.action === 'create' || clientPlan.action === 'update') {
+      upserts.push({ key: CLIENTS_KEY, data: nextClientsList, updated_at: nowIso });
+    }
+
+    if (newInvoice.taskId) {
       const tIdx = freshTasks.findIndex((t) => t.id === newInvoice.taskId);
-      if (tIdx >= 0 && !freshTasks[tIdx].isPaid) {
-        const nextTasks = freshTasks.slice();
-        nextTasks[tIdx] = { ...freshTasks[tIdx], isPaid: true, paidAt: newInvoice.paidAt || nowIso };
-        upserts.push({ key: 'tasks', data: nextTasks, updated_at: nowIso });
-        taskSyncedPaid = true;
+      if (tIdx >= 0) {
+        const prevTask = freshTasks[tIdx];
+        const taskPatch = { ...prevTask };
+        let taskDirty = false;
+        if (resolvedClientId && prevTask.clientId !== resolvedClientId) {
+          taskPatch.clientId = resolvedClientId;
+          taskDirty = true;
+          taskLinkedClient = true;
+        }
+        if (syncTaskPaid && newInvoice.status === 'paid' && !prevTask.isPaid) {
+          taskPatch.isPaid = true;
+          taskPatch.paidAt = newInvoice.paidAt || nowIso;
+          taskDirty = true;
+          taskSyncedPaid = true;
+        }
+        if (taskDirty) {
+          savedTasks = freshTasks.slice();
+          savedTasks[tIdx] = taskPatch;
+          upserts.push({ key: 'tasks', data: savedTasks, updated_at: nowIso });
+        }
       }
     }
 
@@ -4401,13 +4831,26 @@ async function runUpsertInvoice(args = {}, startedAt) {
     throw err;
   }
 
+  if (clientPlan.action === 'create' || clientPlan.action === 'update') {
+    await emitTaskHubEvent({
+      type: clientPlan.action === 'create' ? 'client_created' : 'client_updated',
+      taskId: newInvoice.taskId || null,
+      clientName: resolvedClient.name,
+      summary:
+        clientPlan.action === 'create'
+          ? `Utworzono klienta „${resolvedClient.name}” na podstawie faktury ${newInvoice.invoiceNumber}`
+          : `Zaktualizowano klienta „${resolvedClient.name}” na podstawie faktury ${newInvoice.invoiceNumber}`,
+      meta: { clientId: resolvedClient.id, invoiceNumber: newInvoice.invoiceNumber, changedFields: clientPlan.changedFields },
+    });
+  }
+
   await emitTaskHubEvent({
     type: newInvoice.status === 'paid' ? 'invoice_paid' : 'invoice_upserted',
     taskId: newInvoice.taskId || null,
     projectTitle: newInvoice.taskId ? tasksById.get(newInvoice.taskId)?.title || null : null,
     clientName: newInvoice.clientName || null,
     summary: `Dodano fakturę ${newInvoice.invoiceNumber} (${newInvoice.grossAmountPln} ${newInvoice.currency}, termin płatności ${newInvoice.paymentDueDate})`,
-    meta: { invoiceId: newId, invoiceNumber: newInvoice.invoiceNumber, status: newInvoice.status },
+    meta: { invoiceId: newId, invoiceNumber: newInvoice.invoiceNumber, clientId: resolvedClientId, status: newInvoice.status },
   });
 
   auditLog({
@@ -4415,6 +4858,8 @@ async function runUpsertInvoice(args = {}, startedAt) {
     tool: 'upsert_invoice',
     targetId: newId,
     invoiceNumber: newInvoice.invoiceNumber,
+    clientId: resolvedClientId,
+    clientMatchStatus: clientPlan.action,
     outcome: 'created',
     dryRun: false,
     durationMs: Date.now() - startedAt,
@@ -4424,11 +4869,13 @@ async function runUpsertInvoice(args = {}, startedAt) {
     created: true,
     updated: false,
     duplicate: false,
-    conflict: false,
-    conflictingFields: [],
+    conflict: hasClientConflict,
+    conflictingFields: hasClientConflict ? clientPlan.conflict.conflictingFields : [],
     taskSyncedPaid,
+    taskLinkedClient,
     dryRun: false,
-    invoice: formatInvoiceOutput(newInvoice, tasksById, today.dateStr),
+    ...buildClientResponseFields(savedInvoices, savedTasks, false),
+    invoice: formatInvoiceOutput(newInvoice, tasksById, today.dateStr, nextClientsById),
   };
 }
 
@@ -4458,10 +4905,12 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
   const today = getWarsawToday();
   const nowIso = new Date().toISOString();
 
-  const state = await fetchTaskHubState([INVOICES_KEY, 'tasks']);
+  const state = await fetchTaskHubState([INVOICES_KEY, 'tasks', CLIENTS_KEY]);
   const invoices = Array.isArray(state.get(INVOICES_KEY)) ? state.get(INVOICES_KEY).filter(Boolean).map((i) => ({ ...i })) : [];
   const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks').filter(Boolean) : [];
+  const clients = Array.isArray(state.get(CLIENTS_KEY)) ? state.get(CLIENTS_KEY).filter(Boolean) : [];
   const tasksById = new Map(tasks.map((t) => [t.id, t]));
+  const clientsById = new Map(clients.map((c) => [c.id, c]));
 
   const idx = args.invoiceId
     ? invoices.findIndex((i) => i.id === String(args.invoiceId).trim())
@@ -4490,6 +4939,9 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
   const willSyncTaskPaid = Boolean(
     syncTaskPaid && updated.status === 'paid' && linkedTaskIdx >= 0 && !tasks[linkedTaskIdx].isPaid
   );
+  const linkedClient = updated.clientId ? clientsById.get(updated.clientId) || null : null;
+  const projectedInvoices = invoices.slice();
+  projectedInvoices[idx] = updated;
 
   if (dryRun) {
     auditLog({
@@ -4507,14 +4959,16 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
       wouldUpdate: true,
       wouldSyncTaskPaid: willSyncTaskPaid,
       dryRun: true,
-      invoice: formatInvoiceOutput(updated, tasksById, today.dateStr),
+      clientStats: linkedClient ? computeClientStats(linkedClient, projectedInvoices, tasks, today.dateStr) : null,
+      invoice: formatInvoiceOutput(updated, tasksById, today.dateStr, clientsById),
     };
   }
 
   invoices[idx] = updated;
   const upserts = [{ key: INVOICES_KEY, data: invoices, updated_at: nowIso }];
+  let nextTasks = tasks;
   if (willSyncTaskPaid) {
-    const nextTasks = tasks.slice();
+    nextTasks = tasks.slice();
     // Strictly set isPaid = true WITHOUT modifying task.status
     nextTasks[linkedTaskIdx] = {
       ...tasks[linkedTaskIdx],
@@ -4535,7 +4989,7 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
       projectTitle: updated.taskId ? tasksById.get(updated.taskId)?.title || null : null,
       clientName: updated.clientName || null,
       summary: `Faktura ${updated.invoiceNumber} oznaczona jako opłacona (${updated.paidAmountPln} ${updated.currency})`,
-      meta: { invoiceId: updated.id, invoiceNumber: updated.invoiceNumber, taskSyncedPaid: willSyncTaskPaid },
+      meta: { invoiceId: updated.id, invoiceNumber: updated.invoiceNumber, clientId: updated.clientId || null, taskSyncedPaid: willSyncTaskPaid },
     });
   }
 
@@ -4555,7 +5009,8 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
     updated: true,
     taskSyncedPaid: willSyncTaskPaid,
     dryRun: false,
-    invoice: formatInvoiceOutput(updated, tasksById, today.dateStr),
+    clientStats: linkedClient ? computeClientStats(linkedClient, invoices, nextTasks, today.dateStr) : null,
+    invoice: formatInvoiceOutput(updated, tasksById, today.dateStr, clientsById),
   };
 }
 
@@ -4573,10 +5028,12 @@ async function runDeleteInvoice(args = {}, startedAt) {
   }
 
   const today = getWarsawToday();
-  const state = await fetchTaskHubState([INVOICES_KEY, 'tasks']);
+  const state = await fetchTaskHubState([INVOICES_KEY, 'tasks', CLIENTS_KEY]);
   const invoices = Array.isArray(state.get(INVOICES_KEY)) ? state.get(INVOICES_KEY).filter(Boolean) : [];
   const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks').filter(Boolean) : [];
+  const clients = Array.isArray(state.get(CLIENTS_KEY)) ? state.get(CLIENTS_KEY).filter(Boolean) : [];
   const tasksById = new Map(tasks.map((t) => [t.id, t]));
+  const clientsById = new Map(clients.map((c) => [c.id, c]));
 
   const target = args.invoiceId
     ? invoices.find((i) => i.id === String(args.invoiceId).trim())
@@ -4586,16 +5043,20 @@ async function runDeleteInvoice(args = {}, startedAt) {
     throw new McpValidationError(`Invoice not found (${args.invoiceId || args.invoiceNumber}).`);
   }
 
+  const nextInvoices = invoices.filter((i) => i.id !== target.id);
+  const linkedClient = target.clientId ? clientsById.get(target.clientId) || null : null;
+
   if (dryRun) {
     return {
       deleted: false,
       wouldDelete: true,
       dryRun: true,
-      invoice: formatInvoiceOutput(target, tasksById, today.dateStr),
+      clientPreserved: Boolean(linkedClient),
+      projectedClientStats: linkedClient ? computeClientStats(linkedClient, nextInvoices, tasks, today.dateStr) : null,
+      invoice: formatInvoiceOutput(target, tasksById, today.dateStr, clientsById),
     };
   }
 
-  const nextInvoices = invoices.filter((i) => i.id !== target.id);
   const supabase = getSupabaseClient();
   const { error: saveErr } = await supabase.from('taskhub_state').upsert(
     { key: INVOICES_KEY, data: nextInvoices, updated_at: new Date().toISOString() },
@@ -4612,6 +5073,645 @@ async function runDeleteInvoice(args = {}, startedAt) {
     tool: 'delete_invoice',
     targetId: target.id,
     invoiceNumber: target.invoiceNumber,
+    clientId: target.clientId || null,
+    outcome: 'deleted',
+    dryRun: false,
+    durationMs: Date.now() - startedAt,
+  });
+
+  // Note: deleting an invoice NEVER deletes the client record; stats are recalculated dynamically.
+  return {
+    deleted: true,
+    dryRun: false,
+    clientPreserved: Boolean(linkedClient),
+    updatedClientStats: linkedClient ? computeClientStats(linkedClient, nextInvoices, tasks, today.dateStr) : null,
+    deletedInvoice: formatInvoiceOutput(target, tasksById, today.dateStr, clientsById),
+  };
+}
+
+// --- Stage 6 Tools: Clients CRM Database (Read, Upsert, Update, Merge, Safe Delete) ---
+
+function formatClientWithStats(client, invoices, tasks, todayDateStr) {
+  return {
+    id: client.id,
+    name: client.name,
+    taxId: client.taxId || null,
+    email: client.email || null,
+    phone: client.phone || null,
+    address: client.address || null,
+    notes: client.notes || null,
+    source: client.source || 'infakt_invoice',
+    isArchived: Boolean(client.isArchived),
+    archivedAt: client.archivedAt || null,
+    mergedFromIds: Array.isArray(client.mergedFromIds) ? client.mergedFromIds : [],
+    createdAt: client.createdAt || null,
+    updatedAt: client.updatedAt || null,
+    stats: computeClientStats(client, invoices, tasks, todayDateStr),
+  };
+}
+
+async function runListClients(args = {}) {
+  assertAllowedKeys(
+    args,
+    new Set(['query', 'includeArchived', 'onlyWithReceivables', 'sortBy', 'sortOrder', 'limit']),
+    'list_clients arguments'
+  );
+  const sortBy = args.sortBy || 'lastInvoiceDate';
+  const validSorts = ['name', 'lastInvoiceDate', 'totalGrossPln', 'unpaidTotalPln', 'overdueTotalPln', 'invoicesCount', 'updatedAt'];
+  if (!validSorts.includes(sortBy)) {
+    throw new McpValidationError(`"sortBy" must be one of: ${validSorts.join(', ')}.`);
+  }
+  const sortOrder = args.sortOrder || (sortBy === 'name' ? 'asc' : 'desc');
+  if (!['asc', 'desc'].includes(sortOrder)) {
+    throw new McpValidationError('"sortOrder" must be "asc" or "desc".');
+  }
+  const limit = Number.isInteger(args.limit) ? Math.min(200, Math.max(1, args.limit)) : 50;
+  const includeArchived = Boolean(args.includeArchived);
+  const onlyWithReceivables = Boolean(args.onlyWithReceivables);
+  const today = getWarsawToday();
+
+  const state = await fetchTaskHubState([CLIENTS_KEY, INVOICES_KEY, 'tasks']);
+  const clients = Array.isArray(state.get(CLIENTS_KEY)) ? state.get(CLIENTS_KEY).filter(Boolean) : [];
+  const invoices = Array.isArray(state.get(INVOICES_KEY)) ? state.get(INVOICES_KEY).filter(Boolean) : [];
+  const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks').filter(Boolean) : [];
+
+  let enriched = clients.map((c) => formatClientWithStats(c, invoices, tasks, today.dateStr));
+  if (!includeArchived) {
+    enriched = enriched.filter((c) => !c.isArchived);
+  }
+  if (onlyWithReceivables) {
+    enriched = enriched.filter((c) => c.stats.unpaidTotalPln > 0);
+  }
+  if (args.query && String(args.query).trim()) {
+    const q = String(args.query).trim().toLocaleLowerCase('pl-PL');
+    const qTax = normalizeTaxId(args.query);
+    enriched = enriched.filter((c) => {
+      const nameHit = String(c.name || '').toLocaleLowerCase('pl-PL').includes(q);
+      const emailHit = String(c.email || '').toLowerCase().includes(q);
+      const taxHit = qTax ? normalizeTaxId(c.taxId || '').includes(qTax) : String(c.taxId || '').toLowerCase().includes(q);
+      return nameHit || emailHit || taxHit;
+    });
+  }
+
+  const dir = sortOrder === 'asc' ? 1 : -1;
+  enriched.sort((a, b) => {
+    if (sortBy === 'name') return a.name.localeCompare(b.name, 'pl') * dir;
+    if (sortBy === 'lastInvoiceDate') {
+      return String(a.stats.lastInvoiceDate || '').localeCompare(String(b.stats.lastInvoiceDate || '')) * dir;
+    }
+    if (sortBy === 'updatedAt') {
+      return String(a.updatedAt || '').localeCompare(String(b.updatedAt || '')) * dir;
+    }
+    return ((a.stats[sortBy] || 0) - (b.stats[sortBy] || 0)) * dir;
+  });
+
+  return {
+    today: today.dateStr,
+    currency: 'PLN',
+    totalClients: clients.length,
+    totalMatched: enriched.length,
+    returnedCount: Math.min(enriched.length, limit),
+    totals: {
+      totalGrossPln: round2(enriched.reduce((s, c) => s + c.stats.totalGrossPln, 0)),
+      unpaidTotalPln: round2(enriched.reduce((s, c) => s + c.stats.unpaidTotalPln, 0)),
+      overdueTotalPln: round2(enriched.reduce((s, c) => s + c.stats.overdueTotalPln, 0)),
+      clientsWithReceivablesCount: enriched.filter((c) => c.stats.unpaidTotalPln > 0).length,
+    },
+    clients: enriched.slice(0, limit),
+  };
+}
+
+async function runGetClient(args = {}) {
+  assertAllowedKeys(args, new Set(['clientId', 'taxId', 'email', 'name']), 'get_client arguments');
+  if (!args.clientId && !args.taxId && !args.email && !args.name) {
+    throw new McpValidationError('Provide at least one of: "clientId", "taxId", "email", or "name".');
+  }
+  const today = getWarsawToday();
+  const state = await fetchTaskHubState([
+    CLIENTS_KEY,
+    INVOICES_KEY,
+    'tasks',
+    CLIENT_REVIEWS_INDEX_KEY,
+    CLIENT_UPLOADS_INDEX_KEY,
+  ]);
+  const clients = Array.isArray(state.get(CLIENTS_KEY)) ? state.get(CLIENTS_KEY).filter(Boolean) : [];
+  const invoices = Array.isArray(state.get(INVOICES_KEY)) ? state.get(INVOICES_KEY).filter(Boolean) : [];
+  const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks').filter(Boolean) : [];
+  const reviewsIndex = Array.isArray(state.get(CLIENT_REVIEWS_INDEX_KEY)) ? state.get(CLIENT_REVIEWS_INDEX_KEY) : [];
+  const uploadsIndex = Array.isArray(state.get(CLIENT_UPLOADS_INDEX_KEY)) ? state.get(CLIENT_UPLOADS_INDEX_KEY) : [];
+
+  const match = matchClientRecord(clients, args);
+  if (match.status === 'conflict') {
+    return {
+      found: false,
+      conflict: true,
+      clientConflict: match.conflict,
+      client: null,
+      invoices: [],
+      tasks: [],
+    };
+  }
+  if (match.status === 'not_found' || !match.client) {
+    return {
+      found: false,
+      conflict: false,
+      client: null,
+      invoices: [],
+      tasks: [],
+    };
+  }
+
+  const client = match.client;
+  const tasksById = new Map(tasks.map((t) => [t.id, t]));
+  const clientsById = new Map(clients.map((c) => [c.id, c]));
+
+  const clientInvoices = invoices
+    .filter((inv) => inv.clientId === client.id)
+    .sort((a, b) => String(b.issueDate || b.createdAt || '').localeCompare(String(a.issueDate || a.createdAt || '')))
+    .map((inv) => formatInvoiceOutput(inv, tasksById, today.dateStr, clientsById));
+
+  const clientTasks = tasks
+    .filter((t) => t.category !== 'personal' && t.clientId === client.id)
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    .map((t) => formatFullTaskOutput(t, reviewsIndex, uploadsIndex, invoices));
+
+  return {
+    found: true,
+    conflict: false,
+    matchedBy: match.matchedBy,
+    client: formatClientWithStats(client, invoices, tasks, today.dateStr),
+    invoices: clientInvoices,
+    tasks: clientTasks,
+  };
+}
+
+async function runUpsertClient(args = {}, startedAt) {
+  assertAllowedKeys(
+    args,
+    new Set(['clientId', 'name', 'taxId', 'email', 'phone', 'address', 'notes', 'source', 'dryRun']),
+    'upsert_client arguments'
+  );
+  const errors = [];
+  if (typeof args.name !== 'string' || !args.name.trim() || args.name.trim().length > 200) {
+    errors.push('"name" is required (1-200 chars).');
+  }
+  if (args.email !== undefined && (typeof args.email !== 'string' || !EMAIL_RE.test(args.email.trim()))) {
+    errors.push('"email" must be a valid email address.');
+  }
+  if (args.taxId !== undefined && (typeof args.taxId !== 'string' || args.taxId.length > 40)) {
+    errors.push('"taxId" must be a string up to 40 chars.');
+  }
+  if (args.phone !== undefined && (typeof args.phone !== 'string' || args.phone.length > 50)) {
+    errors.push('"phone" must be a string up to 50 chars.');
+  }
+  if (args.address !== undefined && (typeof args.address !== 'string' || args.address.length > 500)) {
+    errors.push('"address" must be a string up to 500 chars.');
+  }
+  if (args.notes !== undefined && (typeof args.notes !== 'string' || args.notes.length > 5000)) {
+    errors.push('"notes" must be a string up to 5000 chars.');
+  }
+  if (args.source !== undefined && !VALID_CLIENT_SOURCES.includes(args.source)) {
+    errors.push(`"source" must be one of: ${VALID_CLIENT_SOURCES.join(', ')}.`);
+  }
+  if (args.dryRun !== undefined && typeof args.dryRun !== 'boolean') {
+    errors.push('"dryRun" must be a boolean.');
+  }
+  if (errors.length > 0) {
+    throw new McpValidationError(`Invalid upsert_client arguments: ${errors.join(' ')}`, errors);
+  }
+
+  const today = getWarsawToday();
+  const nowIso = new Date().toISOString();
+  const dryRun = Boolean(args.dryRun);
+
+  const state = await fetchTaskHubState([CLIENTS_KEY, INVOICES_KEY, 'tasks']);
+  const clients = Array.isArray(state.get(CLIENTS_KEY)) ? state.get(CLIENTS_KEY).filter(Boolean) : [];
+  const invoices = Array.isArray(state.get(INVOICES_KEY)) ? state.get(INVOICES_KEY).filter(Boolean) : [];
+  const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks').filter(Boolean) : [];
+
+  const plan = planClientUpsert(
+    clients,
+    {
+      clientId: args.clientId,
+      name: args.name,
+      taxId: args.taxId,
+      email: args.email,
+      phone: args.phone,
+      address: args.address,
+      notes: args.notes,
+      source: args.source || 'manual',
+      overwriteExisting: true,
+    },
+    nowIso
+  );
+
+  if (plan.action === 'conflict') {
+    auditLog({
+      event: 'mcp_write_action',
+      tool: 'upsert_client',
+      outcome: 'conflict',
+      reason: plan.conflict?.reason,
+      dryRun,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      created: false,
+      updated: false,
+      conflict: true,
+      conflictingFields: plan.conflict.conflictingFields,
+      clientConflict: plan.conflict,
+      dryRun,
+      client: null,
+    };
+  }
+
+  if (plan.action === 'no_change') {
+    return {
+      created: false,
+      updated: false,
+      duplicate: true,
+      conflict: false,
+      matchedBy: plan.matchedBy,
+      dryRun,
+      client: formatClientWithStats(plan.client, invoices, tasks, today.dateStr),
+    };
+  }
+
+  if (dryRun) {
+    return {
+      created: false,
+      updated: false,
+      wouldCreate: plan.action === 'create',
+      wouldUpdate: plan.action === 'update',
+      conflict: false,
+      matchedBy: plan.matchedBy,
+      changedFields: plan.changedFields,
+      dryRun: true,
+      client: {
+        ...formatClientWithStats(plan.client, invoices, tasks, today.dateStr),
+        ...(plan.action === 'create' ? { id: null } : {}),
+      },
+    };
+  }
+
+  const supabase = getSupabaseClient();
+  const { error: saveErr } = await supabase.from('taskhub_state').upsert(
+    { key: CLIENTS_KEY, data: plan.nextClients, updated_at: nowIso },
+    { onConflict: 'key' }
+  );
+  if (saveErr) throw new Error(`Failed to save client: ${saveErr.message}`);
+
+  await emitTaskHubEvent({
+    type: plan.action === 'create' ? 'client_created' : 'client_updated',
+    clientName: plan.client.name,
+    summary:
+      plan.action === 'create'
+        ? `Dodano klienta „${plan.client.name}”`
+        : `Zaktualizowano klienta „${plan.client.name}”`,
+    meta: { clientId: plan.client.id, changedFields: plan.changedFields },
+  });
+
+  auditLog({
+    event: 'mcp_write_action',
+    tool: 'upsert_client',
+    targetId: plan.client.id,
+    changedFields: plan.changedFields,
+    outcome: plan.action === 'create' ? 'created' : 'updated',
+    dryRun: false,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return {
+    created: plan.action === 'create',
+    updated: plan.action === 'update',
+    conflict: false,
+    matchedBy: plan.matchedBy,
+    changedFields: plan.changedFields,
+    dryRun: false,
+    client: formatClientWithStats(plan.client, invoices, tasks, today.dateStr),
+  };
+}
+
+async function runUpdateClient(args = {}, startedAt) {
+  assertAllowedKeys(
+    args,
+    new Set(['clientId', 'name', 'taxId', 'email', 'phone', 'address', 'notes', 'appendNote', 'isArchived', 'dryRun']),
+    'update_client arguments'
+  );
+  if (typeof args.clientId !== 'string' || !args.clientId.trim()) {
+    throw new McpValidationError('"clientId" is required.');
+  }
+  if (args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim() || args.name.trim().length > 200)) {
+    throw new McpValidationError('"name" must be 1-200 chars.');
+  }
+  if (args.email !== undefined && args.email !== null && (typeof args.email !== 'string' || !EMAIL_RE.test(args.email.trim()))) {
+    throw new McpValidationError('"email" must be a valid email address or null.');
+  }
+  if (args.isArchived !== undefined && typeof args.isArchived !== 'boolean') {
+    throw new McpValidationError('"isArchived" must be a boolean.');
+  }
+  if (args.dryRun !== undefined && typeof args.dryRun !== 'boolean') {
+    throw new McpValidationError('"dryRun" must be a boolean.');
+  }
+
+  const today = getWarsawToday();
+  const nowIso = new Date().toISOString();
+  const dryRun = Boolean(args.dryRun);
+  const cid = args.clientId.trim();
+
+  const state = await fetchTaskHubState([CLIENTS_KEY, INVOICES_KEY, 'tasks']);
+  const clients = Array.isArray(state.get(CLIENTS_KEY)) ? state.get(CLIENTS_KEY).filter(Boolean).map((c) => ({ ...c })) : [];
+  const invoices = Array.isArray(state.get(INVOICES_KEY)) ? state.get(INVOICES_KEY).filter(Boolean) : [];
+  const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks').filter(Boolean) : [];
+
+  const idx = clients.findIndex((c) => c.id === cid);
+  if (idx < 0) throw new McpValidationError(`Client with id "${cid}" not found.`);
+
+  // Guard against introducing NIP/email collision with another existing client
+  const others = clients.filter((c) => c.id !== cid);
+  if (args.taxId) {
+    const nt = normalizeTaxId(args.taxId);
+    const conflictTax = nt ? others.find((c) => normalizeTaxId(c.taxId) === nt) : null;
+    if (conflictTax) {
+      return {
+        updated: false,
+        conflict: true,
+        conflictingFields: ['taxId'],
+        clientConflict: {
+          reason: 'duplicate_tax_id',
+          conflictingFields: ['taxId'],
+          conflictingClients: [summarizeClientBrief(conflictTax)],
+          message: `NIP "${args.taxId}" already belongs to client "${conflictTax.name}" (${conflictTax.id}). Use merge_clients if they are duplicates.`,
+        },
+        dryRun,
+        client: formatClientWithStats(clients[idx], invoices, tasks, today.dateStr),
+      };
+    }
+  }
+  if (args.email) {
+    const ne = normalizeEmail(args.email);
+    const conflictMail = ne ? others.find((c) => normalizeEmail(c.email) === ne) : null;
+    if (conflictMail) {
+      return {
+        updated: false,
+        conflict: true,
+        conflictingFields: ['email'],
+        clientConflict: {
+          reason: 'duplicate_email',
+          conflictingFields: ['email'],
+          conflictingClients: [summarizeClientBrief(conflictMail)],
+          message: `Email "${args.email}" already belongs to client "${conflictMail.name}" (${conflictMail.id}). Use merge_clients if they are duplicates.`,
+        },
+        dryRun,
+        client: formatClientWithStats(clients[idx], invoices, tasks, today.dateStr),
+      };
+    }
+  }
+
+  const updated = { ...clients[idx] };
+  const changedFields = [];
+  const mark = (f) => {
+    if (!changedFields.includes(f)) changedFields.push(f);
+  };
+
+  if (args.name !== undefined && args.name.trim() !== updated.name) {
+    updated.name = args.name.trim();
+    mark('name');
+  }
+  for (const field of ['taxId', 'phone', 'address', 'notes']) {
+    if (args[field] !== undefined) {
+      const nextVal = args[field] === null || !String(args[field]).trim() ? null : String(args[field]).trim();
+      if (nextVal !== (updated[field] || null)) {
+        updated[field] = nextVal;
+        mark(field);
+      }
+    }
+  }
+  if (args.email !== undefined) {
+    const nextEmail = args.email === null ? null : args.email.trim().toLowerCase();
+    if (nextEmail !== (updated.email || null)) {
+      updated.email = nextEmail;
+      mark('email');
+    }
+  }
+  if (args.appendNote !== undefined && typeof args.appendNote === 'string' && args.appendNote.trim()) {
+    updated.notes = updated.notes ? `${updated.notes}\n${args.appendNote.trim()}` : args.appendNote.trim();
+    mark('notes');
+  }
+  if (args.isArchived !== undefined && Boolean(args.isArchived) !== Boolean(updated.isArchived)) {
+    updated.isArchived = args.isArchived;
+    updated.archivedAt = args.isArchived ? nowIso : null;
+    mark('isArchived');
+  }
+
+  if (changedFields.length === 0) {
+    return {
+      updated: false,
+      conflict: false,
+      changedFields: [],
+      dryRun,
+      client: formatClientWithStats(updated, invoices, tasks, today.dateStr),
+    };
+  }
+
+  updated.updatedAt = nowIso;
+  if (dryRun) {
+    return {
+      updated: false,
+      wouldUpdate: true,
+      conflict: false,
+      changedFields,
+      dryRun: true,
+      client: formatClientWithStats(updated, invoices, tasks, today.dateStr),
+    };
+  }
+
+  clients[idx] = updated;
+  const supabase = getSupabaseClient();
+  const { error: saveErr } = await supabase.from('taskhub_state').upsert(
+    { key: CLIENTS_KEY, data: clients, updated_at: nowIso },
+    { onConflict: 'key' }
+  );
+  if (saveErr) throw new Error(`Failed to update client: ${saveErr.message}`);
+
+  await emitTaskHubEvent({
+    type: 'client_updated',
+    clientName: updated.name,
+    summary: `Zaktualizowano dane klienta „${updated.name}”`,
+    meta: { clientId: updated.id, changedFields },
+  });
+
+  auditLog({
+    event: 'mcp_write_action',
+    tool: 'update_client',
+    targetId: updated.id,
+    changedFields,
+    outcome: 'updated',
+    dryRun: false,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return {
+    updated: true,
+    conflict: false,
+    changedFields,
+    dryRun: false,
+    client: formatClientWithStats(updated, invoices, tasks, today.dateStr),
+  };
+}
+
+async function runMergeClients(args = {}, startedAt) {
+  assertAllowedKeys(args, new Set(['sourceClientId', 'targetClientId', 'confirm', 'dryRun']), 'merge_clients arguments');
+  if (typeof args.sourceClientId !== 'string' || !args.sourceClientId.trim()) {
+    throw new McpValidationError('"sourceClientId" is required.');
+  }
+  if (typeof args.targetClientId !== 'string' || !args.targetClientId.trim()) {
+    throw new McpValidationError('"targetClientId" is required.');
+  }
+  if (typeof args.confirm !== 'boolean') {
+    throw new McpValidationError('"confirm" must be a boolean.');
+  }
+  const dryRun = Boolean(args.dryRun);
+  if (!dryRun && args.confirm !== true) {
+    throw new McpValidationError('Merge refused: pass confirm: true after user confirmation.');
+  }
+
+  const today = getWarsawToday();
+  const nowIso = new Date().toISOString();
+  const state = await fetchTaskHubState([CLIENTS_KEY, INVOICES_KEY, 'tasks']);
+  const clients = Array.isArray(state.get(CLIENTS_KEY)) ? state.get(CLIENTS_KEY).filter(Boolean) : [];
+  const invoices = Array.isArray(state.get(INVOICES_KEY)) ? state.get(INVOICES_KEY).filter(Boolean) : [];
+  const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks').filter(Boolean) : [];
+
+  let merged;
+  try {
+    merged = mergeClientRecords(
+      clients,
+      invoices,
+      tasks,
+      args.sourceClientId.trim(),
+      args.targetClientId.trim(),
+      nowIso
+    );
+  } catch (err) {
+    throw new McpValidationError(err?.message || 'Merge validation failed.');
+  }
+
+  if (dryRun) {
+    return {
+      merged: false,
+      wouldMerge: true,
+      dryRun: true,
+      movedInvoicesCount: merged.movedInvoicesCount,
+      movedTasksCount: merged.movedTasksCount,
+      removedSourceClient: summarizeClientBrief(merged.removedSourceClient),
+      targetClient: formatClientWithStats(merged.targetClient, merged.nextInvoices, merged.nextTasks, today.dateStr),
+    };
+  }
+
+  const supabase = getSupabaseClient();
+  const { error: saveErr } = await supabase.from('taskhub_state').upsert(
+    [
+      { key: CLIENTS_KEY, data: merged.nextClients, updated_at: nowIso },
+      { key: INVOICES_KEY, data: merged.nextInvoices, updated_at: nowIso },
+      { key: 'tasks', data: merged.nextTasks, updated_at: nowIso },
+    ],
+    { onConflict: 'key' }
+  );
+  if (saveErr) throw new Error(`Failed to merge clients: ${saveErr.message}`);
+
+  await emitTaskHubEvent({
+    type: 'client_merged',
+    clientName: merged.targetClient.name,
+    summary: `Połączono duplikat „${merged.removedSourceClient.name}” → „${merged.targetClient.name}” (przeniesiono ${merged.movedInvoicesCount} faktur, ${merged.movedTasksCount} zadań)`,
+    meta: {
+      sourceClientId: merged.removedSourceClient.id,
+      targetClientId: merged.targetClient.id,
+      movedInvoicesCount: merged.movedInvoicesCount,
+      movedTasksCount: merged.movedTasksCount,
+    },
+  });
+
+  auditLog({
+    event: 'mcp_write_action',
+    tool: 'merge_clients',
+    sourceClientId: merged.removedSourceClient.id,
+    targetId: merged.targetClient.id,
+    movedInvoicesCount: merged.movedInvoicesCount,
+    movedTasksCount: merged.movedTasksCount,
+    outcome: 'merged',
+    dryRun: false,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return {
+    merged: true,
+    dryRun: false,
+    movedInvoicesCount: merged.movedInvoicesCount,
+    movedTasksCount: merged.movedTasksCount,
+    removedSourceClient: summarizeClientBrief(merged.removedSourceClient),
+    targetClient: formatClientWithStats(merged.targetClient, merged.nextInvoices, merged.nextTasks, today.dateStr),
+  };
+}
+
+async function runDeleteClient(args = {}, startedAt) {
+  assertAllowedKeys(args, new Set(['clientId', 'confirm', 'dryRun']), 'delete_client arguments');
+  if (typeof args.clientId !== 'string' || !args.clientId.trim()) {
+    throw new McpValidationError('"clientId" is required.');
+  }
+  if (typeof args.confirm !== 'boolean') {
+    throw new McpValidationError('"confirm" must be a boolean.');
+  }
+  const dryRun = Boolean(args.dryRun);
+  if (!dryRun && args.confirm !== true) {
+    throw new McpValidationError('Deletion refused: pass confirm: true to delete a client.');
+  }
+
+  const cid = args.clientId.trim();
+  const state = await fetchTaskHubState([CLIENTS_KEY, INVOICES_KEY, 'tasks']);
+  const clients = Array.isArray(state.get(CLIENTS_KEY)) ? state.get(CLIENTS_KEY).filter(Boolean) : [];
+  const invoices = Array.isArray(state.get(INVOICES_KEY)) ? state.get(INVOICES_KEY).filter(Boolean) : [];
+  const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks').filter(Boolean) : [];
+
+  const target = clients.find((c) => c.id === cid);
+  if (!target) throw new McpValidationError(`Client with id "${cid}" not found.`);
+
+  const linkedInvoicesCount = invoices.filter((i) => i.clientId === cid).length;
+  const linkedTasksCount = tasks.filter((t) => t.clientId === cid).length;
+
+  if (linkedInvoicesCount > 0 || linkedTasksCount > 0) {
+    return {
+      deleted: false,
+      blockedByHistory: true,
+      linkedInvoicesCount,
+      linkedTasksCount,
+      recommendation: 'Archive this client instead using update_client({ clientId, isArchived: true }) to preserve invoice and task history.',
+      dryRun,
+      client: summarizeClientBrief(target),
+    };
+  }
+
+  if (dryRun) {
+    return {
+      deleted: false,
+      wouldDelete: true,
+      dryRun: true,
+      client: summarizeClientBrief(target),
+    };
+  }
+
+  const nextClients = clients.filter((c) => c.id !== cid);
+  const supabase = getSupabaseClient();
+  const { error: saveErr } = await supabase.from('taskhub_state').upsert(
+    { key: CLIENTS_KEY, data: nextClients, updated_at: new Date().toISOString() },
+    { onConflict: 'key' }
+  );
+  if (saveErr) throw new Error(`Failed to delete client: ${saveErr.message}`);
+
+  auditLog({
+    event: 'mcp_write_action',
+    tool: 'delete_client',
+    targetId: cid,
     outcome: 'deleted',
     dryRun: false,
     durationMs: Date.now() - startedAt,
@@ -4620,7 +5720,7 @@ async function runDeleteInvoice(args = {}, startedAt) {
   return {
     deleted: true,
     dryRun: false,
-    deletedInvoice: formatInvoiceOutput(target, tasksById, today.dateStr),
+    deletedClient: summarizeClientBrief(target),
   };
 }
 
@@ -4644,6 +5744,10 @@ async function executeTool(name, args, startedAt) {
       return runListEvents(args);
     case 'list_invoices':
       return runListInvoices(args);
+    case 'list_clients':
+      return runListClients(args);
+    case 'get_client':
+      return runGetClient(args);
     case 'create_task_from_email':
       return runCreateTaskFromEmail(args, startedAt);
     case 'create_task':
@@ -4670,6 +5774,14 @@ async function executeTool(name, args, startedAt) {
       return runUpdateInvoicePayment(args, startedAt);
     case 'delete_invoice':
       return runDeleteInvoice(args, startedAt);
+    case 'upsert_client':
+      return runUpsertClient(args, startedAt);
+    case 'update_client':
+      return runUpdateClient(args, startedAt);
+    case 'merge_clients':
+      return runMergeClients(args, startedAt);
+    case 'delete_client':
+      return runDeleteClient(args, startedAt);
     default:
       return null;
   }
@@ -4721,7 +5833,7 @@ async function handleJsonRpcMessage(msg, auth) {
           },
           serverInfo: SERVER_INFO,
           instructions:
-            'TaskHub MCP server v5.0.0. Provides 9 read-only tools (MCP_API_KEY) including get_client_review, list_events, and list_invoices, plus 13 write tools (create_task_from_email, create_task, update_task, delete_task, update_monthly_bill, add_mortgage_payment, manage_note, update_goal_2027, create_or_refresh_client_review, send_task_email, upsert_invoice, update_invoice_payment, delete_invoice) strictly requiring separate MCP_WRITE_API_KEY. Never modifies app code, auth, or credentials. Does not connect to any bank account.',
+            'TaskHub MCP server v6.0.0. Provides 11 read-only tools (MCP_API_KEY) including list_clients, get_client, list_invoices, get_client_review, and list_events, plus 17 write tools including automatic client creation/linking in upsert_invoice and client management (upsert_client, update_client, merge_clients, delete_client) strictly requiring separate MCP_WRITE_API_KEY. Never modifies app code, auth, or credentials. Does not connect to any bank account.',
         },
       },
     };

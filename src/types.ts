@@ -66,6 +66,7 @@ export interface Task {
   carriedOverFromMonth?: string; // np. "2026-11" (miesiąc bazowy, z którego zlecenie przeszło)
   originalDueDate?: string; // Pierwotny deadline przed automatycznym przeniesieniem
   needsDetails?: boolean; // Zadanie utworzone z materiałów klienta / maila — wymaga uzupełnienia ceny/terminu (np. głosowo)
+  clientId?: string | null; // Powiązany klient z bazy Klienci
   clientName?: string; // Nazwa klienta (np. z formularza lub Gmaila przez MCP)
   clientEmail?: string; // Adres e-mail klienta z formularza materiałów
   driveFolderUrl?: string; // Link do folderu klienta na Dysku Google
@@ -93,6 +94,7 @@ export type ViewMode =
   | 'pomodoro'
   | 'timeline'
   | 'finances'
+  | 'clients'
   | 'converter'
   | 'dwg_converter'
   | 'offers'
@@ -361,9 +363,29 @@ export interface ClientUploadIndexItem {
 
 export type InvoiceStatus = 'issued' | 'partially_paid' | 'paid' | 'overdue' | 'cancelled';
 
+export type ClientSource = 'infakt_invoice' | 'task' | 'manual';
+
+export interface ClientRecord {
+  id: string;
+  name: string;
+  taxId?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  notes?: string | null;
+  source: ClientSource;
+  isArchived?: boolean;
+  archivedAt?: string | null;
+  mergedFromIds?: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface SalesInvoice {
   id: string;
   taskId?: string | null;
+  clientId?: string | null;
+  needsClientAssignment?: boolean;
   invoiceNumber: string;
   source: 'infakt_email' | 'manual';
   sourceMessageId?: string | null;
@@ -371,6 +393,8 @@ export interface SalesInvoice {
   clientName?: string | null;
   clientEmail?: string | null;
   clientTaxId?: string | null;
+  clientPhone?: string | null;
+  clientAddress?: string | null;
   issueDate?: string | null;
   saleDate?: string | null;
   paymentDueDate: string;
