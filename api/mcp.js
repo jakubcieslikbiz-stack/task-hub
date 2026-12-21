@@ -14,7 +14,7 @@ const FALLBACK_SUPABASE_ANON_KEY =
 
 const SERVER_INFO = {
   name: 'taskhub-mcp',
-  version: '2.0.0',
+  version: '3.0.0',
 };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -326,7 +326,30 @@ const WRITE_IDEMPOTENT_ANNOTATIONS = {
   openWorldHint: false,
 };
 
-const WRITE_TOOLS = new Set(['create_task_from_email']);
+const WRITE_NON_DESTRUCTIVE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+};
+
+const WRITE_DESTRUCTIVE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: false,
+};
+
+const WRITE_TOOLS = new Set([
+  'create_task_from_email',
+  'create_task',
+  'update_task',
+  'delete_task',
+  'update_monthly_bill',
+  'add_mortgage_payment',
+  'manage_note',
+  'update_goal_2027',
+]);
 
 const MCP_TOOLS = [
   {
@@ -480,6 +503,285 @@ const MCP_TOOLS = [
       additionalProperties: false,
     },
     annotations: WRITE_IDEMPOTENT_ANNOTATIONS,
+  },
+  {
+    name: 'list_notes',
+    description:
+      'Read-only. Lists all TaskHub panel notes and custom 2027 goals (with IDs, titles, content, and completion status) so they can be referenced before editing.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        includeGoals: {
+          type: 'boolean',
+          default: true,
+          description: 'Whether to also return the list of custom 2027 goals with IDs.',
+        },
+      },
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY_ANNOTATIONS,
+  },
+  {
+    name: 'create_task',
+    description:
+      'Creates a new TaskHub work order or personal errand directly from chat (no Gmail thread required). Requires MCP_WRITE_API_KEY (read-only key rejected with 403). Supports dryRun preview.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', minLength: 1, maxLength: 300 },
+        category: { type: 'string', enum: ['work', 'personal'], default: 'work' },
+        clientName: { type: 'string', minLength: 1, maxLength: 200 },
+        clientEmail: { type: 'string', format: 'email' },
+        description: { type: 'string', maxLength: 5000 },
+        notes: { type: 'string', maxLength: 5000 },
+        price: { type: 'number', minimum: 0, description: 'Order price in PLN (alias: amountPln).' },
+        amountPln: { type: 'number', minimum: 0, description: 'Alias for price in PLN.' },
+        startDate: {
+          type: 'string',
+          format: 'date',
+          pattern: '^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$',
+        },
+        dueDate: {
+          type: 'string',
+          format: 'date',
+          pattern: '^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$',
+          description: 'Deadline date in YYYY-MM-DD format (alias: deadline).',
+        },
+        deadline: {
+          type: 'string',
+          format: 'date',
+          pattern: '^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$',
+          description: 'Alias for dueDate in YYYY-MM-DD format.',
+        },
+        dueTime: {
+          type: 'string',
+          pattern: '^([01]\\d|2[0-3]):[0-5]\\d$',
+          description: 'Optional time in HH:MM format.',
+        },
+        priority: {
+          type: 'string',
+          enum: ['low', 'normal', 'medium', 'high', 'urgent'],
+          default: 'normal',
+        },
+        status: {
+          type: 'string',
+          enum: ['todo', 'in_progress', 'done', 'paid'],
+          description: 'Defaults to "in_progress" for work and "todo" for personal.',
+        },
+        isPaid: { type: 'boolean', default: false },
+        isWaitingForFeedback: { type: 'boolean', default: false },
+        needsDetails: { type: 'boolean', default: false },
+        driveFolderUrl: { type: 'string', maxLength: 1000 },
+        recurrence: { type: 'string', enum: ['daily', 'weekly', 'monthly'] },
+        subtasks: {
+          type: 'array',
+          items: { type: 'string', minLength: 1, maxLength: 300 },
+          maxItems: 50,
+        },
+        dryRun: { type: 'boolean', default: false },
+      },
+      required: ['title'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_NON_DESTRUCTIVE_ANNOTATIONS,
+  },
+  {
+    name: 'update_task',
+    description:
+      'Updates any field of an existing TaskHub task (work order or personal errand) — including clientEmail, clientName, title, price, dates, priority, status, isPaid, isWaitingForFeedback, needsDetails, notes/appendNote, driveFolderUrl, and subtasks. Match by taskId (preferred) or unambiguous taskTitle. Requires MCP_WRITE_API_KEY. Supports dryRun preview.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', minLength: 1, maxLength: 120, description: 'Exact ID of the task to update.' },
+        taskTitle: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 300,
+          description: 'Alternative lookup by task title when taskId is unknown (fails if ambiguous).',
+        },
+        title: { type: 'string', minLength: 1, maxLength: 300 },
+        category: { type: 'string', enum: ['work', 'personal'] },
+        clientName: { type: ['string', 'null'], maxLength: 200 },
+        clientEmail: { type: ['string', 'null'], maxLength: 254, description: 'Client email address (or null to clear).' },
+        description: { type: ['string', 'null'], maxLength: 5000 },
+        notes: { type: ['string', 'null'], maxLength: 5000, description: 'Replaces notes (or null to clear).' },
+        appendNote: { type: 'string', minLength: 1, maxLength: 2000, description: 'Appends a new line to existing notes without overwriting.' },
+        price: { type: ['number', 'null'], minimum: 0, description: 'Order price in PLN (or null to clear).' },
+        amountPln: { type: ['number', 'null'], minimum: 0, description: 'Alias for price.' },
+        startDate: { type: ['string', 'null'], description: 'YYYY-MM-DD or null to clear.' },
+        dueDate: { type: ['string', 'null'], description: 'YYYY-MM-DD or null to clear (alias: deadline).' },
+        deadline: { type: ['string', 'null'], description: 'Alias for dueDate (YYYY-MM-DD or null).' },
+        dueTime: { type: ['string', 'null'], description: 'HH:MM or null to clear.' },
+        priority: { type: 'string', enum: ['low', 'normal', 'medium', 'high', 'urgent'] },
+        status: { type: 'string', enum: ['todo', 'in_progress', 'done', 'paid'] },
+        isPaid: { type: 'boolean' },
+        isWaitingForFeedback: { type: 'boolean' },
+        needsDetails: { type: 'boolean' },
+        driveFolderUrl: { type: ['string', 'null'], maxLength: 1000 },
+        recurrence: { type: ['string', 'null'], enum: ['daily', 'weekly', 'monthly', null] },
+        addSubtasks: {
+          type: 'array',
+          items: { type: 'string', minLength: 1, maxLength: 300 },
+          maxItems: 30,
+        },
+        toggleSubtasks: {
+          type: 'array',
+          maxItems: 30,
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', minLength: 1, maxLength: 120 },
+              title: { type: 'string', minLength: 1, maxLength: 300 },
+              completed: { type: 'boolean' },
+            },
+            required: ['completed'],
+            additionalProperties: false,
+          },
+        },
+        removeSubtasks: {
+          type: 'array',
+          items: { type: 'string', minLength: 1, maxLength: 300 },
+          maxItems: 30,
+          description: 'Subtask IDs or exact titles to remove.',
+        },
+        dryRun: { type: 'boolean', default: false },
+      },
+      additionalProperties: false,
+    },
+    annotations: WRITE_IDEMPOTENT_ANNOTATIONS,
+  },
+  {
+    name: 'delete_task',
+    description:
+      'Permanently deletes a TaskHub task by taskId. Requires MCP_WRITE_API_KEY and explicit confirm: true. Supports dryRun preview.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', minLength: 1, maxLength: 120 },
+        confirm: { type: 'boolean', description: 'Must be true to execute deletion (unless dryRun is true).' },
+        dryRun: { type: 'boolean', default: false },
+      },
+      required: ['taskId', 'confirm'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_DESTRUCTIVE_ANNOTATIONS,
+  },
+  {
+    name: 'update_monthly_bill',
+    description:
+      'Updates a monthly recurring bill in TaskHub (mark paid/unpaid, update amount in PLN, or add notes) using atomic read-merge-write with updatedAt timestamp. Requires MCP_WRITE_API_KEY. Supports dryRun.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        billId: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 80,
+          description: 'Bill ID: rent, electricity, accounting, mortgage_installment, mortgage_overpayment, taxes_zus, or custom bill ID.',
+        },
+        month: {
+          type: 'string',
+          pattern: '^\\d{4}-(0[1-9]|1[0-2])$',
+          description: 'Optional YYYY-MM month (defaults to current Europe/Warsaw month).',
+        },
+        amount: { type: 'number', minimum: 0, description: 'Optional bill amount in PLN.' },
+        paid: { type: 'boolean', description: 'Optional paid/unpaid flag.' },
+        notes: { type: ['string', 'null'], maxLength: 500 },
+        dryRun: { type: 'boolean', default: false },
+      },
+      required: ['billId'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_IDEMPOTENT_ANNOTATIONS,
+  },
+  {
+    name: 'add_mortgage_payment',
+    description:
+      'Logs a mortgage regular installment and/or capital overpayment in TaskHub, optionally reducing currentRemainingCapital and syncing monthly_bills.mortgage_overpayment. Requires MCP_WRITE_API_KEY. Supports dryRun.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        date: {
+          type: 'string',
+          format: 'date',
+          pattern: '^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$',
+          description: 'Payment date YYYY-MM-DD (defaults to today Europe/Warsaw).',
+        },
+        regularInstallment: { type: 'number', minimum: 0, default: 0 },
+        overpayment: { type: 'number', minimum: 0, default: 0 },
+        notes: { type: 'string', maxLength: 500 },
+        updateRemainingCapital: {
+          type: 'boolean',
+          default: true,
+          description: 'If true and overpayment > 0, subtracts overpayment from mortgage_config.currentRemainingCapital.',
+        },
+        syncMonthlyBill: {
+          type: 'boolean',
+          default: true,
+          description: 'If true and overpayment > 0, syncs monthly_bills[YYYY-MM].mortgage_overpayment.',
+        },
+        dryRun: { type: 'boolean', default: false },
+      },
+      additionalProperties: false,
+    },
+    annotations: WRITE_NON_DESTRUCTIVE_ANNOTATIONS,
+  },
+  {
+    name: 'manage_note',
+    description:
+      'Creates, updates, appends to, or deletes a TaskHub panel note. Requires MCP_WRITE_API_KEY (delete requires confirm: true). Supports dryRun.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['create', 'update', 'delete'] },
+        noteId: { type: 'string', minLength: 1, maxLength: 120, description: 'Required for update/delete.' },
+        title: { type: 'string', minLength: 1, maxLength: 200 },
+        content: { type: 'string', maxLength: 10000 },
+        appendContent: { type: 'string', minLength: 1, maxLength: 5000 },
+        confirm: { type: 'boolean', description: 'Must be true when action is "delete".' },
+        dryRun: { type: 'boolean', default: false },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_NON_DESTRUCTIVE_ANNOTATIONS,
+  },
+  {
+    name: 'update_goal_2027',
+    description:
+      'Manages 2027 goals and monthly IKE ETFSP500 / financial cushion tracker in TaskHub. Requires MCP_WRITE_API_KEY. Supports dryRun.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: [
+            'add_goal',
+            'toggle_goal',
+            'delete_goal',
+            'set_ike_month',
+            'set_cushion_month',
+            'update_ike_stats',
+          ],
+        },
+        goalId: { type: 'string', minLength: 1, maxLength: 120 },
+        title: { type: 'string', minLength: 1, maxLength: 300 },
+        category: { type: 'string', enum: ['business', 'finance', 'health', 'personal', 'travel'] },
+        targetQuarter: { type: 'string', enum: ['Q1', 'Q2', 'Q3', 'Q4'] },
+        notes: { type: 'string', maxLength: 1000 },
+        completed: { type: 'boolean' },
+        month: { type: 'string', pattern: '^\\d{4}-(0[1-9]|1[0-2])$' },
+        checked: { type: 'boolean' },
+        ikeUnits: { type: 'number', minimum: 0 },
+        ikeInvestedCost: { type: 'number', minimum: 0 },
+        ikeLastPrice: { type: 'number', minimum: 0 },
+        confirm: { type: 'boolean', description: 'Must be true when action is "delete_goal".' },
+        dryRun: { type: 'boolean', default: false },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_NON_DESTRUCTIVE_ANNOTATIONS,
   },
 ];
 
@@ -684,6 +986,8 @@ async function runListTasksAndDeadlines(args = {}) {
     const item = {
       id: t.id,
       title: t.title,
+      clientName: t.clientName || null,
+      clientEmail: t.clientEmail || null,
       category: t.category || 'work',
       status: t.status,
       priority: t.priority || 'medium',
@@ -696,12 +1000,13 @@ async function runListTasksAndDeadlines(args = {}) {
       isWaitingForFeedback: Boolean(t.isWaitingForFeedback),
       needsDetails: Boolean(t.needsDetails),
       hasDriveFolder: Boolean(t.driveFolderUrl),
+      driveFolderUrl: t.driveFolderUrl || null,
       completedSubtasks: subtasks.filter((s) => s.completed).length,
       totalSubtasks: subtasks.length,
       notes: t.notes ? String(t.notes).slice(0, 300) : null,
     };
     if (includeSubtasks) {
-      item.subtasks = subtasks.map((s) => ({ title: s.title, completed: Boolean(s.completed) }));
+      item.subtasks = subtasks.map((s) => ({ id: s.id || null, title: s.title, completed: Boolean(s.completed) }));
     }
     return item;
   });
@@ -1317,6 +1622,1231 @@ async function runCreateTaskFromEmail(rawArgs, startedAt) {
   };
 }
 
+// --- Stage 3 Tools: Full Operational TaskHub Editing (Write tools strictly require MCP_WRITE_API_KEY) ---
+
+const TIME_HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const HTTP_URL_RE = /^https?:\/\/.+/i;
+
+function normalizeAnyPriorityToInternal(p) {
+  if (p === 'low') return 'low';
+  if (p === 'high') return 'high';
+  if (p === 'urgent') return 'urgent';
+  return 'medium'; // 'normal' or 'medium'
+}
+
+function formatFullTaskOutput(t) {
+  const subtasks = Array.isArray(t.subtasks) ? t.subtasks : [];
+  return {
+    id: t.id,
+    title: t.title,
+    category: t.category || 'work',
+    clientName: t.clientName || null,
+    clientEmail: t.clientEmail || null,
+    description: t.description || null,
+    notes: t.notes || null,
+    price: typeof t.price === 'number' ? round2(t.price) : null,
+    amountPln: typeof t.price === 'number' ? round2(t.price) : null,
+    startDate: t.startDate || null,
+    dueDate: t.dueDate || null,
+    deadline: t.dueDate || null,
+    dueTime: t.dueTime || null,
+    priority: t.priority || 'medium',
+    status: t.status || 'in_progress',
+    isPaid: Boolean(t.isPaid || t.status === 'paid'),
+    paidAt: t.paidAt || null,
+    completedAt: t.completedAt || null,
+    isWaitingForFeedback: Boolean(t.isWaitingForFeedback),
+    needsDetails: Boolean(t.needsDetails),
+    driveFolderUrl: t.driveFolderUrl || null,
+    recurrence: t.recurrence || null,
+    sourceKey: t.sourceKey || null,
+    subtasks: subtasks.map((s) => ({
+      id: s.id || null,
+      title: s.title,
+      completed: Boolean(s.completed),
+    })),
+    createdAt: t.createdAt || null,
+  };
+}
+
+function assertAllowedKeys(obj, allowedSet, contextLabel) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    throw new McpValidationError(`${contextLabel} must be a JSON object.`);
+  }
+  const unknown = Object.keys(obj).filter((k) => !allowedSet.has(k));
+  if (unknown.length > 0) {
+    throw new McpValidationError(
+      `Invalid ${contextLabel}: unknown properties (${unknown.join(', ')}).`,
+      unknown.map((k) => `Unknown property "${k}"`)
+    );
+  }
+}
+
+async function runListNotes(args = {}) {
+  assertAllowedKeys(args, new Set(['includeGoals']), 'list_notes arguments');
+  const includeGoals = args.includeGoals !== undefined ? Boolean(args.includeGoals) : true;
+  const keys = includeGoals ? ['notes', 'goals_2027', 'goals_2027_tracker'] : ['notes'];
+  const state = await fetchTaskHubState(keys);
+  const notes = Array.isArray(state.get('notes')) ? state.get('notes') : [];
+  const res = {
+    notesCount: notes.length,
+    notes: notes.map((n) => ({
+      id: n.id,
+      title: n.title,
+      content: n.content || '',
+      updatedAt: n.updatedAt || null,
+    })),
+  };
+  if (includeGoals) {
+    const goals = Array.isArray(state.get('goals_2027')) ? state.get('goals_2027') : [];
+    const tracker = state.get('goals_2027_tracker') || {};
+    res.goals2027 = goals.map((g) => ({
+      id: g.id,
+      title: g.title,
+      category: g.category || null,
+      targetQuarter: g.targetQuarter || null,
+      notes: g.notes || null,
+      completed: Boolean(g.completed),
+      completedAt: g.completedAt || null,
+    }));
+    res.tracker = {
+      ikeUnits: Number(tracker.ikeUnits) || 0,
+      ikeInvestedCost: Number(tracker.ikeInvestedCost) || 0,
+      ikeLastPrice: Number(tracker.ikeLastPrice) || 0,
+      ikeCheckedMonths: Array.isArray(tracker.ikeCheckedMonths) ? tracker.ikeCheckedMonths : [],
+      cushionCheckedMonths: Array.isArray(tracker.cushionCheckedMonths) ? tracker.cushionCheckedMonths : [],
+    };
+  }
+  return res;
+}
+
+const CREATE_TASK_KEYS = new Set([
+  'title',
+  'category',
+  'clientName',
+  'clientEmail',
+  'description',
+  'notes',
+  'price',
+  'amountPln',
+  'startDate',
+  'dueDate',
+  'deadline',
+  'dueTime',
+  'priority',
+  'status',
+  'isPaid',
+  'isWaitingForFeedback',
+  'needsDetails',
+  'driveFolderUrl',
+  'recurrence',
+  'subtasks',
+  'dryRun',
+]);
+
+async function runCreateTask(args = {}, startedAt) {
+  assertAllowedKeys(args, CREATE_TASK_KEYS, 'create_task arguments');
+  const errors = [];
+
+  if (typeof args.title !== 'string' || args.title.trim().length < 1 || args.title.trim().length > 300) {
+    errors.push('"title" is required and must be a non-empty string (1-300 chars).');
+  }
+  const category = args.category === undefined ? 'work' : args.category;
+  if (!['work', 'personal'].includes(category)) {
+    errors.push('"category" must be "work" or "personal".');
+  }
+  if (args.clientName !== undefined && (typeof args.clientName !== 'string' || args.clientName.trim().length < 1 || args.clientName.trim().length > 200)) {
+    errors.push('"clientName" must be a non-empty string (1-200 chars).');
+  }
+  if (args.clientEmail !== undefined && (typeof args.clientEmail !== 'string' || args.clientEmail.trim().length > 254 || !EMAIL_RE.test(args.clientEmail.trim()))) {
+    errors.push('"clientEmail" must be a valid email address.');
+  }
+  if (args.description !== undefined && (typeof args.description !== 'string' || args.description.length > 5000)) {
+    errors.push('"description" must be a string up to 5000 chars.');
+  }
+  if (args.notes !== undefined && (typeof args.notes !== 'string' || args.notes.length > 5000)) {
+    errors.push('"notes" must be a string up to 5000 chars.');
+  }
+  const rawPrice = args.price !== undefined ? args.price : args.amountPln;
+  if (rawPrice !== undefined && (typeof rawPrice !== 'number' || !Number.isFinite(rawPrice) || rawPrice < 0)) {
+    errors.push('"price" / "amountPln" must be a finite number >= 0.');
+  }
+  if (args.startDate !== undefined && (typeof args.startDate !== 'string' || !isValidCalendarDate(args.startDate.trim()))) {
+    errors.push('"startDate" must be a valid YYYY-MM-DD date.');
+  }
+  const rawDue = args.dueDate !== undefined ? args.dueDate : args.deadline;
+  if (rawDue !== undefined && (typeof rawDue !== 'string' || !isValidCalendarDate(rawDue.trim()))) {
+    errors.push('"dueDate" / "deadline" must be a valid YYYY-MM-DD date.');
+  }
+  if (args.dueTime !== undefined && (typeof args.dueTime !== 'string' || !TIME_HHMM_RE.test(args.dueTime.trim()))) {
+    errors.push('"dueTime" must be in HH:MM format.');
+  }
+  if (args.priority !== undefined && !['low', 'normal', 'medium', 'high', 'urgent'].includes(args.priority)) {
+    errors.push('"priority" must be one of: low, normal, medium, high, urgent.');
+  }
+  if (args.status !== undefined && !['todo', 'in_progress', 'done', 'paid'].includes(args.status)) {
+    errors.push('"status" must be one of: todo, in_progress, done, paid.');
+  }
+  if (args.driveFolderUrl !== undefined && (typeof args.driveFolderUrl !== 'string' || args.driveFolderUrl.length > 1000 || !HTTP_URL_RE.test(args.driveFolderUrl.trim()))) {
+    errors.push('"driveFolderUrl" must be a valid http(s) URL.');
+  }
+  if (args.recurrence !== undefined && !['daily', 'weekly', 'monthly'].includes(args.recurrence)) {
+    errors.push('"recurrence" must be daily, weekly, or monthly.');
+  }
+  if (args.subtasks !== undefined) {
+    if (!Array.isArray(args.subtasks) || args.subtasks.length > 50 || args.subtasks.some((s) => typeof s !== 'string' || !s.trim() || s.length > 300)) {
+      errors.push('"subtasks" must be an array of up to 50 non-empty strings (max 300 chars each).');
+    }
+  }
+  for (const boolKey of ['isPaid', 'isWaitingForFeedback', 'needsDetails', 'dryRun']) {
+    if (args[boolKey] !== undefined && typeof args[boolKey] !== 'boolean') {
+      errors.push(`"${boolKey}" must be a boolean.`);
+    }
+  }
+  if (errors.length > 0) {
+    throw new McpValidationError(`Invalid create_task arguments: ${errors.join(' ')}`, errors);
+  }
+
+  const today = getWarsawToday();
+  const nowIso = new Date().toISOString();
+  const dryRun = Boolean(args.dryRun);
+  const status = args.status || (category === 'personal' ? 'todo' : 'in_progress');
+  const isPaid = Boolean(args.isPaid || status === 'paid');
+  const newTaskId = `mcp-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+
+  const subtasks = Array.isArray(args.subtasks)
+    ? args.subtasks.map((s, idx) => ({
+        id: `sub-${Date.now()}-${idx}-${crypto.randomBytes(2).toString('hex')}`,
+        title: s.trim(),
+        completed: false,
+      }))
+    : [];
+
+  const newTask = {
+    id: newTaskId,
+    title: args.title.trim(),
+    category,
+    priority: normalizeAnyPriorityToInternal(args.priority || 'normal'),
+    status: status === 'paid' ? 'done' : status,
+    ...(args.clientName ? { clientName: args.clientName.trim() } : {}),
+    ...(args.clientEmail ? { clientEmail: args.clientEmail.trim().toLowerCase() } : {}),
+    ...(args.description !== undefined && args.description.trim() ? { description: args.description.trim() } : {}),
+    ...(args.notes !== undefined && args.notes.trim() ? { notes: args.notes.trim() } : {}),
+    ...(rawPrice !== undefined ? { price: round2(rawPrice) } : {}),
+    startDate: args.startDate ? args.startDate.trim() : today.dateStr,
+    ...(rawDue ? { dueDate: rawDue.trim() } : {}),
+    ...(args.dueTime ? { dueTime: args.dueTime.trim() } : {}),
+    ...(isPaid ? { isPaid: true, paidAt: nowIso } : {}),
+    ...(status === 'done' || status === 'paid' ? { completedAt: nowIso } : {}),
+    isWaitingForFeedback: Boolean(args.isWaitingForFeedback),
+    ...(args.needsDetails ? { needsDetails: true } : {}),
+    ...(args.driveFolderUrl ? { driveFolderUrl: args.driveFolderUrl.trim() } : {}),
+    ...(args.recurrence ? { recurrence: args.recurrence } : {}),
+    subtasks,
+    createdAt: nowIso,
+    remindByEmail: false,
+  };
+
+  if (dryRun) {
+    auditLog({
+      event: 'mcp_write_action',
+      tool: 'create_task',
+      targetId: null,
+      outcome: 'dry_run',
+      dryRun: true,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      created: false,
+      dryRun: true,
+      wouldCreate: true,
+      task: { ...formatFullTaskOutput(newTask), id: null },
+    };
+  }
+
+  const supabase = getSupabaseClient();
+  const state = await fetchTaskHubState(['tasks']);
+  const currentTasks = Array.isArray(state.get('tasks')) ? state.get('tasks') : [];
+  const updatedTasks = [newTask, ...currentTasks];
+
+  const { error: saveErr } = await supabase.from('taskhub_state').upsert(
+    { key: 'tasks', data: updatedTasks, updated_at: nowIso },
+    { onConflict: 'key' }
+  );
+  if (saveErr) throw new Error(`Failed to save task: ${saveErr.message}`);
+
+  auditLog({
+    event: 'mcp_write_action',
+    tool: 'create_task',
+    targetId: newTaskId,
+    outcome: 'created',
+    dryRun: false,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return {
+    created: true,
+    dryRun: false,
+    task: formatFullTaskOutput(newTask),
+  };
+}
+
+const UPDATE_TASK_KEYS = new Set([
+  'taskId',
+  'taskTitle',
+  'title',
+  'category',
+  'clientName',
+  'clientEmail',
+  'description',
+  'notes',
+  'appendNote',
+  'price',
+  'amountPln',
+  'startDate',
+  'dueDate',
+  'deadline',
+  'dueTime',
+  'priority',
+  'status',
+  'isPaid',
+  'isWaitingForFeedback',
+  'needsDetails',
+  'driveFolderUrl',
+  'recurrence',
+  'addSubtasks',
+  'toggleSubtasks',
+  'removeSubtasks',
+  'dryRun',
+]);
+
+async function runUpdateTask(args = {}, startedAt) {
+  assertAllowedKeys(args, UPDATE_TASK_KEYS, 'update_task arguments');
+  const errors = [];
+
+  if (!args.taskId && !args.taskTitle) {
+    errors.push('Either "taskId" or "taskTitle" is required to locate the task.');
+  }
+  if (args.taskId !== undefined && (typeof args.taskId !== 'string' || !args.taskId.trim())) {
+    errors.push('"taskId" must be a non-empty string.');
+  }
+  if (args.taskTitle !== undefined && (typeof args.taskTitle !== 'string' || !args.taskTitle.trim())) {
+    errors.push('"taskTitle" must be a non-empty string.');
+  }
+  if (args.title !== undefined && (typeof args.title !== 'string' || args.title.trim().length < 1 || args.title.trim().length > 300)) {
+    errors.push('"title" must be a non-empty string (1-300 chars).');
+  }
+  if (args.category !== undefined && !['work', 'personal'].includes(args.category)) {
+    errors.push('"category" must be "work" or "personal".');
+  }
+  if (args.clientName !== undefined && args.clientName !== null && (typeof args.clientName !== 'string' || args.clientName.trim().length > 200)) {
+    errors.push('"clientName" must be a string (max 200 chars) or null.');
+  }
+  if (args.clientEmail !== undefined && args.clientEmail !== null) {
+    if (typeof args.clientEmail !== 'string' || args.clientEmail.trim().length > 254 || !EMAIL_RE.test(args.clientEmail.trim())) {
+      errors.push('"clientEmail" must be a valid email address or null.');
+    }
+  }
+  if (args.description !== undefined && args.description !== null && (typeof args.description !== 'string' || args.description.length > 5000)) {
+    errors.push('"description" must be a string (max 5000 chars) or null.');
+  }
+  if (args.notes !== undefined && args.notes !== null && (typeof args.notes !== 'string' || args.notes.length > 5000)) {
+    errors.push('"notes" must be a string (max 5000 chars) or null.');
+  }
+  if (args.appendNote !== undefined && (typeof args.appendNote !== 'string' || !args.appendNote.trim() || args.appendNote.length > 2000)) {
+    errors.push('"appendNote" must be a non-empty string (max 2000 chars).');
+  }
+  const hasPrice = args.price !== undefined || args.amountPln !== undefined;
+  const rawPrice = args.price !== undefined ? args.price : args.amountPln;
+  if (hasPrice && rawPrice !== null && (typeof rawPrice !== 'number' || !Number.isFinite(rawPrice) || rawPrice < 0)) {
+    errors.push('"price" / "amountPln" must be a finite number >= 0 or null.');
+  }
+  if (args.startDate !== undefined && args.startDate !== null && (typeof args.startDate !== 'string' || !isValidCalendarDate(args.startDate.trim()))) {
+    errors.push('"startDate" must be a valid YYYY-MM-DD date or null.');
+  }
+  const hasDue = args.dueDate !== undefined || args.deadline !== undefined;
+  const rawDue = args.dueDate !== undefined ? args.dueDate : args.deadline;
+  if (hasDue && rawDue !== null && (typeof rawDue !== 'string' || !isValidCalendarDate(rawDue.trim()))) {
+    errors.push('"dueDate" / "deadline" must be a valid YYYY-MM-DD date or null.');
+  }
+  if (args.dueTime !== undefined && args.dueTime !== null && (typeof args.dueTime !== 'string' || !TIME_HHMM_RE.test(args.dueTime.trim()))) {
+    errors.push('"dueTime" must be HH:MM or null.');
+  }
+  if (args.priority !== undefined && !['low', 'normal', 'medium', 'high', 'urgent'].includes(args.priority)) {
+    errors.push('"priority" must be one of: low, normal, medium, high, urgent.');
+  }
+  if (args.status !== undefined && !['todo', 'in_progress', 'done', 'paid'].includes(args.status)) {
+    errors.push('"status" must be one of: todo, in_progress, done, paid.');
+  }
+  if (args.driveFolderUrl !== undefined && args.driveFolderUrl !== null && (typeof args.driveFolderUrl !== 'string' || args.driveFolderUrl.length > 1000 || !HTTP_URL_RE.test(args.driveFolderUrl.trim()))) {
+    errors.push('"driveFolderUrl" must be a valid http(s) URL or null.');
+  }
+  if (args.recurrence !== undefined && args.recurrence !== null && !['daily', 'weekly', 'monthly'].includes(args.recurrence)) {
+    errors.push('"recurrence" must be daily, weekly, monthly, or null.');
+  }
+  if (args.addSubtasks !== undefined) {
+    if (!Array.isArray(args.addSubtasks) || args.addSubtasks.length > 30 || args.addSubtasks.some((s) => typeof s !== 'string' || !s.trim() || s.length > 300)) {
+      errors.push('"addSubtasks" must be an array of up to 30 non-empty strings.');
+    }
+  }
+  if (args.toggleSubtasks !== undefined) {
+    if (
+      !Array.isArray(args.toggleSubtasks) ||
+      args.toggleSubtasks.length > 30 ||
+      args.toggleSubtasks.some((s) => !s || typeof s !== 'object' || typeof s.completed !== 'boolean' || (!s.id && !s.title))
+    ) {
+      errors.push('"toggleSubtasks" items must have { id or title, completed: boolean }.');
+    }
+  }
+  if (args.removeSubtasks !== undefined) {
+    if (!Array.isArray(args.removeSubtasks) || args.removeSubtasks.length > 30 || args.removeSubtasks.some((s) => typeof s !== 'string' || !s.trim())) {
+      errors.push('"removeSubtasks" must be an array of non-empty strings (IDs or titles).');
+    }
+  }
+  for (const boolKey of ['isPaid', 'isWaitingForFeedback', 'needsDetails', 'dryRun']) {
+    if (args[boolKey] !== undefined && typeof args[boolKey] !== 'boolean') {
+      errors.push(`"${boolKey}" must be a boolean.`);
+    }
+  }
+
+  if (errors.length > 0) {
+    throw new McpValidationError(`Invalid update_task arguments: ${errors.join(' ')}`, errors);
+  }
+
+  const state = await fetchTaskHubState(['tasks']);
+  const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks') : [];
+
+  let targetIdx = -1;
+  if (args.taskId) {
+    const idNeedle = args.taskId.trim();
+    targetIdx = tasks.findIndex((t) => t && t.id === idNeedle);
+    if (targetIdx < 0) {
+      throw new McpValidationError(`Task with id "${idNeedle}" not found.`);
+    }
+  } else {
+    const titleNeedle = args.taskTitle.trim().toLowerCase();
+    const exactMatches = tasks
+      .map((t, idx) => ({ t, idx }))
+      .filter(({ t }) => t && String(t.title || '').trim().toLowerCase() === titleNeedle);
+    if (exactMatches.length === 1) {
+      targetIdx = exactMatches[0].idx;
+    } else if (exactMatches.length > 1) {
+      throw new McpValidationError(
+        `Multiple tasks match exact title "${args.taskTitle}". Specify taskId instead: ${exactMatches.map((m) => `${m.t.id} (${m.t.title})`).join(', ')}`
+      );
+    } else {
+      const partialMatches = tasks
+        .map((t, idx) => ({ t, idx }))
+        .filter(({ t }) => t && String(t.title || '').toLowerCase().includes(titleNeedle));
+      if (partialMatches.length === 1) {
+        targetIdx = partialMatches[0].idx;
+      } else if (partialMatches.length > 1) {
+        throw new McpValidationError(
+          `Multiple tasks match "${args.taskTitle}". Specify taskId instead: ${partialMatches.map((m) => `${m.t.id} (${m.t.title})`).join(', ')}`
+        );
+      } else {
+        throw new McpValidationError(`No task found matching title "${args.taskTitle}".`);
+      }
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const dryRun = Boolean(args.dryRun);
+  const existing = tasks[targetIdx];
+  const updated = { ...existing, subtasks: Array.isArray(existing.subtasks) ? existing.subtasks.map((s) => ({ ...s })) : [] };
+  const changedFields = [];
+
+  const markChange = (field) => {
+    if (!changedFields.includes(field)) changedFields.push(field);
+  };
+
+  if (args.title !== undefined && args.title.trim() !== updated.title) {
+    updated.title = args.title.trim();
+    markChange('title');
+  }
+  if (args.category !== undefined && args.category !== (updated.category || 'work')) {
+    updated.category = args.category;
+    markChange('category');
+  }
+  if (args.clientName !== undefined) {
+    const nextVal = args.clientName === null || !args.clientName.trim() ? undefined : args.clientName.trim();
+    if (nextVal !== updated.clientName) {
+      if (nextVal === undefined) delete updated.clientName;
+      else updated.clientName = nextVal;
+      markChange('clientName');
+    }
+  }
+  if (args.clientEmail !== undefined) {
+    const nextVal = args.clientEmail === null ? undefined : args.clientEmail.trim().toLowerCase();
+    if (nextVal !== updated.clientEmail) {
+      if (nextVal === undefined) delete updated.clientEmail;
+      else updated.clientEmail = nextVal;
+      markChange('clientEmail');
+    }
+  }
+  if (args.description !== undefined) {
+    const nextVal = args.description === null || !args.description.trim() ? undefined : args.description.trim();
+    if (nextVal !== updated.description) {
+      if (nextVal === undefined) delete updated.description;
+      else updated.description = nextVal;
+      markChange('description');
+    }
+  }
+  if (args.notes !== undefined) {
+    const nextVal = args.notes === null || !args.notes.trim() ? undefined : args.notes.trim();
+    if (nextVal !== updated.notes) {
+      if (nextVal === undefined) delete updated.notes;
+      else updated.notes = nextVal;
+      markChange('notes');
+    }
+  }
+  if (args.appendNote !== undefined) {
+    const addition = args.appendNote.trim();
+    updated.notes = updated.notes ? `${updated.notes}\n${addition}` : addition;
+    markChange('notes');
+  }
+  if (hasPrice) {
+    const nextPrice = rawPrice === null ? undefined : round2(rawPrice);
+    if (nextPrice !== updated.price) {
+      if (nextPrice === undefined) delete updated.price;
+      else updated.price = nextPrice;
+      markChange('price');
+    }
+  }
+  if (args.startDate !== undefined) {
+    const nextStart = args.startDate === null ? undefined : args.startDate.trim();
+    if (nextStart !== updated.startDate) {
+      if (nextStart === undefined) delete updated.startDate;
+      else updated.startDate = nextStart;
+      markChange('startDate');
+    }
+  }
+  if (hasDue) {
+    const nextDue = rawDue === null ? undefined : rawDue.trim();
+    if (nextDue !== updated.dueDate) {
+      if (nextDue === undefined) delete updated.dueDate;
+      else updated.dueDate = nextDue;
+      markChange('dueDate');
+    }
+  }
+  if (args.dueTime !== undefined) {
+    const nextTime = args.dueTime === null ? undefined : args.dueTime.trim();
+    if (nextTime !== updated.dueTime) {
+      if (nextTime === undefined) delete updated.dueTime;
+      else updated.dueTime = nextTime;
+      markChange('dueTime');
+    }
+  }
+  if (args.priority !== undefined) {
+    const nextPrio = normalizeAnyPriorityToInternal(args.priority);
+    if (nextPrio !== updated.priority) {
+      updated.priority = nextPrio;
+      markChange('priority');
+    }
+  }
+  if (args.status !== undefined) {
+    const nextStatus = args.status === 'paid' ? 'done' : args.status;
+    if (nextStatus !== updated.status) {
+      updated.status = nextStatus;
+      if (nextStatus === 'done') {
+        updated.completedAt = updated.completedAt || nowIso;
+      } else {
+        delete updated.completedAt;
+      }
+      markChange('status');
+    }
+    if (args.status === 'paid' && !updated.isPaid) {
+      updated.isPaid = true;
+      updated.paidAt = updated.paidAt || nowIso;
+      markChange('isPaid');
+    }
+  }
+  if (args.isPaid !== undefined && Boolean(args.isPaid) !== Boolean(updated.isPaid)) {
+    updated.isPaid = args.isPaid;
+    if (args.isPaid) {
+      updated.paidAt = updated.paidAt || nowIso;
+    } else {
+      delete updated.paidAt;
+    }
+    markChange('isPaid');
+  }
+  if (args.isWaitingForFeedback !== undefined && Boolean(args.isWaitingForFeedback) !== Boolean(updated.isWaitingForFeedback)) {
+    updated.isWaitingForFeedback = args.isWaitingForFeedback;
+    markChange('isWaitingForFeedback');
+  }
+  if (args.needsDetails !== undefined && Boolean(args.needsDetails) !== Boolean(updated.needsDetails)) {
+    if (args.needsDetails) updated.needsDetails = true;
+    else delete updated.needsDetails;
+    markChange('needsDetails');
+  }
+  if (args.driveFolderUrl !== undefined) {
+    const nextUrl = args.driveFolderUrl === null ? undefined : args.driveFolderUrl.trim();
+    if (nextUrl !== updated.driveFolderUrl) {
+      if (nextUrl === undefined) delete updated.driveFolderUrl;
+      else updated.driveFolderUrl = nextUrl;
+      markChange('driveFolderUrl');
+    }
+  }
+  if (args.recurrence !== undefined) {
+    const nextRec = args.recurrence === null ? undefined : args.recurrence;
+    if (nextRec !== updated.recurrence) {
+      if (nextRec === undefined) delete updated.recurrence;
+      else updated.recurrence = nextRec;
+      markChange('recurrence');
+    }
+  }
+  if (Array.isArray(args.addSubtasks) && args.addSubtasks.length > 0) {
+    args.addSubtasks.forEach((st, idx) => {
+      updated.subtasks.push({
+        id: `sub-${Date.now()}-${idx}-${crypto.randomBytes(2).toString('hex')}`,
+        title: st.trim(),
+        completed: false,
+      });
+    });
+    markChange('subtasks');
+  }
+  if (Array.isArray(args.toggleSubtasks) && args.toggleSubtasks.length > 0) {
+    for (const toggle of args.toggleSubtasks) {
+      const targetSub = updated.subtasks.find((s) =>
+        toggle.id
+          ? s.id === toggle.id
+          : String(s.title || '').trim().toLowerCase() === String(toggle.title || '').trim().toLowerCase()
+      );
+      if (targetSub && Boolean(targetSub.completed) !== toggle.completed) {
+        targetSub.completed = toggle.completed;
+        markChange('subtasks');
+      }
+    }
+  }
+  if (Array.isArray(args.removeSubtasks) && args.removeSubtasks.length > 0) {
+    const removeSet = new Set(args.removeSubtasks.map((r) => r.trim().toLowerCase()));
+    const beforeLen = updated.subtasks.length;
+    updated.subtasks = updated.subtasks.filter(
+      (s) => !removeSet.has(String(s.id || '').toLowerCase()) && !removeSet.has(String(s.title || '').trim().toLowerCase())
+    );
+    if (updated.subtasks.length !== beforeLen) {
+      markChange('subtasks');
+    }
+  }
+
+  if (dryRun) {
+    auditLog({
+      event: 'mcp_write_action',
+      tool: 'update_task',
+      targetId: updated.id,
+      changedFields,
+      outcome: 'dry_run',
+      dryRun: true,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      updated: false,
+      dryRun: true,
+      wouldUpdate: changedFields.length > 0,
+      changedFields,
+      task: formatFullTaskOutput(updated),
+    };
+  }
+
+  if (changedFields.length === 0) {
+    auditLog({
+      event: 'mcp_write_action',
+      tool: 'update_task',
+      targetId: updated.id,
+      changedFields: [],
+      outcome: 'no_change',
+      dryRun: false,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      updated: false,
+      dryRun: false,
+      changedFields: [],
+      task: formatFullTaskOutput(updated),
+    };
+  }
+
+  const nextTasks = tasks.slice();
+  nextTasks[targetIdx] = updated;
+  const supabase = getSupabaseClient();
+  const { error: saveErr } = await supabase.from('taskhub_state').upsert(
+    { key: 'tasks', data: nextTasks, updated_at: nowIso },
+    { onConflict: 'key' }
+  );
+  if (saveErr) throw new Error(`Failed to update task: ${saveErr.message}`);
+
+  auditLog({
+    event: 'mcp_write_action',
+    tool: 'update_task',
+    targetId: updated.id,
+    changedFields,
+    outcome: 'updated',
+    dryRun: false,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return {
+    updated: true,
+    dryRun: false,
+    changedFields,
+    task: formatFullTaskOutput(updated),
+  };
+}
+
+async function runDeleteTask(args = {}, startedAt) {
+  assertAllowedKeys(args, new Set(['taskId', 'confirm', 'dryRun']), 'delete_task arguments');
+  if (typeof args.taskId !== 'string' || !args.taskId.trim()) {
+    throw new McpValidationError('"taskId" is required and must be a non-empty string.');
+  }
+  if (typeof args.confirm !== 'boolean') {
+    throw new McpValidationError('"confirm" must be a boolean.');
+  }
+  if (args.dryRun !== undefined && typeof args.dryRun !== 'boolean') {
+    throw new McpValidationError('"dryRun" must be a boolean.');
+  }
+  const dryRun = Boolean(args.dryRun);
+  if (!dryRun && args.confirm !== true) {
+    throw new McpValidationError('Deletion refused: pass confirm: true to permanently delete a task.');
+  }
+
+  const idNeedle = args.taskId.trim();
+  const state = await fetchTaskHubState(['tasks']);
+  const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks') : [];
+  const target = tasks.find((t) => t && t.id === idNeedle);
+  if (!target) {
+    throw new McpValidationError(`Task with id "${idNeedle}" not found.`);
+  }
+
+  if (dryRun) {
+    auditLog({
+      event: 'mcp_write_action',
+      tool: 'delete_task',
+      targetId: target.id,
+      outcome: 'dry_run',
+      dryRun: true,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      deleted: false,
+      dryRun: true,
+      wouldDelete: true,
+      task: formatFullTaskOutput(target),
+    };
+  }
+
+  const nextTasks = tasks.filter((t) => t && t.id !== idNeedle);
+  const supabase = getSupabaseClient();
+  const { error: saveErr } = await supabase.from('taskhub_state').upsert(
+    { key: 'tasks', data: nextTasks, updated_at: new Date().toISOString() },
+    { onConflict: 'key' }
+  );
+  if (saveErr) throw new Error(`Failed to delete task: ${saveErr.message}`);
+
+  auditLog({
+    event: 'mcp_write_action',
+    tool: 'delete_task',
+    targetId: target.id,
+    outcome: 'deleted',
+    dryRun: false,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return {
+    deleted: true,
+    dryRun: false,
+    deletedTask: formatFullTaskOutput(target),
+  };
+}
+
+async function runUpdateMonthlyBill(args = {}, startedAt) {
+  assertAllowedKeys(args, new Set(['billId', 'month', 'amount', 'paid', 'notes', 'dryRun']), 'update_monthly_bill arguments');
+  const errors = [];
+  if (typeof args.billId !== 'string' || !args.billId.trim() || args.billId.trim().length > 80) {
+    errors.push('"billId" is required (1-80 chars).');
+  }
+  const today = getWarsawToday();
+  const targetYm = args.month !== undefined ? String(args.month).trim() : today.ym;
+  if (!isValidMonth(targetYm)) {
+    errors.push('"month" must be in YYYY-MM format.');
+  }
+  if (args.amount !== undefined && (typeof args.amount !== 'number' || !Number.isFinite(args.amount) || args.amount < 0)) {
+    errors.push('"amount" must be a finite number >= 0.');
+  }
+  if (args.paid !== undefined && typeof args.paid !== 'boolean') {
+    errors.push('"paid" must be a boolean.');
+  }
+  if (args.notes !== undefined && args.notes !== null && (typeof args.notes !== 'string' || args.notes.length > 500)) {
+    errors.push('"notes" must be a string (max 500 chars) or null.');
+  }
+  if (args.dryRun !== undefined && typeof args.dryRun !== 'boolean') {
+    errors.push('"dryRun" must be a boolean.');
+  }
+  if (args.amount === undefined && args.paid === undefined && args.notes === undefined) {
+    errors.push('Provide at least one field to update: "amount", "paid", or "notes".');
+  }
+  if (errors.length > 0) {
+    throw new McpValidationError(`Invalid update_monthly_bill arguments: ${errors.join(' ')}`, errors);
+  }
+
+  const billId = args.billId.trim();
+  const dryRun = Boolean(args.dryRun);
+  const nowIso = new Date().toISOString();
+
+  const state = await fetchTaskHubState(['monthly_bills', 'fixed_bills', 'mortgage_config']);
+  const monthlyBills = state.get('monthly_bills') && typeof state.get('monthly_bills') === 'object'
+    ? { ...state.get('monthly_bills') }
+    : {};
+  const monthEntries = monthlyBills[targetYm] && typeof monthlyBills[targetYm] === 'object'
+    ? { ...monthlyBills[targetYm] }
+    : {};
+  const fixedBills = resolveFixedBills(state.get('fixed_bills'), state.get('mortgage_config'), monthEntries);
+  const billMeta = fixedBills.find((b) => b.id === billId);
+  const prevEntry = monthEntries[billId] || {};
+
+  const resolvedAmount =
+    args.amount !== undefined
+      ? round2(args.amount)
+      : typeof prevEntry.amount === 'number' && !Number.isNaN(prevEntry.amount)
+      ? round2(prevEntry.amount)
+      : round2(billMeta?.defaultAmount || 0);
+
+  const resolvedPaid = args.paid !== undefined ? args.paid : Boolean(prevEntry.paid);
+  const nextEntry = {
+    ...prevEntry,
+    amount: resolvedAmount,
+    paid: resolvedPaid,
+    updatedAt: nowIso,
+  };
+  if (resolvedPaid) {
+    nextEntry.paidAt = prevEntry.paid ? (prevEntry.paidAt || nowIso) : nowIso;
+  } else {
+    delete nextEntry.paidAt;
+  }
+  if (args.notes !== undefined) {
+    if (args.notes === null || !args.notes.trim()) delete nextEntry.notes;
+    else nextEntry.notes = args.notes.trim();
+  }
+
+  if (dryRun) {
+    auditLog({
+      event: 'mcp_write_action',
+      tool: 'update_monthly_bill',
+      targetId: `${targetYm}:${billId}`,
+      outcome: 'dry_run',
+      dryRun: true,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      updated: false,
+      dryRun: true,
+      wouldUpdate: true,
+      month: targetYm,
+      billId,
+      title: billMeta?.title || billId,
+      entry: nextEntry,
+    };
+  }
+
+  monthEntries[billId] = nextEntry;
+  monthlyBills[targetYm] = monthEntries;
+
+  const supabase = getSupabaseClient();
+  const { error: saveErr } = await supabase.from('taskhub_state').upsert(
+    { key: 'monthly_bills', data: monthlyBills, updated_at: nowIso },
+    { onConflict: 'key' }
+  );
+  if (saveErr) throw new Error(`Failed to update monthly bill: ${saveErr.message}`);
+
+  auditLog({
+    event: 'mcp_write_action',
+    tool: 'update_monthly_bill',
+    targetId: `${targetYm}:${billId}`,
+    outcome: 'updated',
+    dryRun: false,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return {
+    updated: true,
+    dryRun: false,
+    month: targetYm,
+    billId,
+    title: billMeta?.title || billId,
+    entry: nextEntry,
+  };
+}
+
+async function runAddMortgagePayment(args = {}, startedAt) {
+  assertAllowedKeys(
+    args,
+    new Set(['date', 'regularInstallment', 'overpayment', 'notes', 'updateRemainingCapital', 'syncMonthlyBill', 'dryRun']),
+    'add_mortgage_payment arguments'
+  );
+  const today = getWarsawToday();
+  const errors = [];
+  const dateStr = args.date !== undefined ? String(args.date).trim() : today.dateStr;
+  if (!isValidCalendarDate(dateStr)) {
+    errors.push('"date" must be a valid YYYY-MM-DD date.');
+  }
+  const regularInstallment = args.regularInstallment !== undefined ? args.regularInstallment : 0;
+  const overpayment = args.overpayment !== undefined ? args.overpayment : 0;
+  if (typeof regularInstallment !== 'number' || !Number.isFinite(regularInstallment) || regularInstallment < 0) {
+    errors.push('"regularInstallment" must be a finite number >= 0.');
+  }
+  if (typeof overpayment !== 'number' || !Number.isFinite(overpayment) || overpayment < 0) {
+    errors.push('"overpayment" must be a finite number >= 0.');
+  }
+  if (regularInstallment <= 0 && overpayment <= 0) {
+    errors.push('At least one of "regularInstallment" or "overpayment" must be > 0.');
+  }
+  if (args.notes !== undefined && (typeof args.notes !== 'string' || args.notes.length > 500)) {
+    errors.push('"notes" must be a string up to 500 chars.');
+  }
+  for (const boolKey of ['updateRemainingCapital', 'syncMonthlyBill', 'dryRun']) {
+    if (args[boolKey] !== undefined && typeof args[boolKey] !== 'boolean') {
+      errors.push(`"${boolKey}" must be a boolean.`);
+    }
+  }
+  if (errors.length > 0) {
+    throw new McpValidationError(`Invalid add_mortgage_payment arguments: ${errors.join(' ')}`, errors);
+  }
+
+  const updateRemainingCapital = args.updateRemainingCapital !== false;
+  const syncMonthlyBill = args.syncMonthlyBill !== false;
+  const dryRun = Boolean(args.dryRun);
+  const nowIso = new Date().toISOString();
+  const paymentId = `mcp-mort-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+  const payment = {
+    id: paymentId,
+    date: dateStr,
+    regularInstallment: round2(regularInstallment),
+    overpayment: round2(overpayment),
+    totalPaid: round2(regularInstallment + overpayment),
+    notes: args.notes ? args.notes.trim() : overpayment > 0 ? 'Nadpłata kapitału (dodano przez MCP)' : 'Rata kredytu (dodano przez MCP)',
+    createdAt: nowIso,
+  };
+
+  const state = await fetchTaskHubState(['mortgage_payments', 'mortgage_config', 'monthly_bills']);
+  const payments = Array.isArray(state.get('mortgage_payments')) ? state.get('mortgage_payments') : [];
+  const config = state.get('mortgage_config') && typeof state.get('mortgage_config') === 'object'
+    ? { ...state.get('mortgage_config') }
+    : null;
+
+  let nextRemainingCapital = config?.currentRemainingCapital ?? null;
+  if (config && updateRemainingCapital && payment.overpayment > 0 && typeof config.currentRemainingCapital === 'number') {
+    nextRemainingCapital = round2(Math.max(0, config.currentRemainingCapital - payment.overpayment));
+  }
+
+  if (dryRun) {
+    auditLog({
+      event: 'mcp_write_action',
+      tool: 'add_mortgage_payment',
+      targetId: null,
+      outcome: 'dry_run',
+      dryRun: true,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      created: false,
+      dryRun: true,
+      wouldCreate: true,
+      payment: { ...payment, id: null },
+      projectedRemainingCapital: nextRemainingCapital,
+    };
+  }
+
+  const nextPayments = [payment, ...payments].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const upserts = [{ key: 'mortgage_payments', data: nextPayments, updated_at: nowIso }];
+
+  if (config && updateRemainingCapital && payment.overpayment > 0 && nextRemainingCapital !== null) {
+    config.currentRemainingCapital = nextRemainingCapital;
+    upserts.push({ key: 'mortgage_config', data: config, updated_at: nowIso });
+  }
+
+  if (syncMonthlyBill && payment.overpayment > 0) {
+    const ym = dateStr.slice(0, 7);
+    const monthlyBills = state.get('monthly_bills') && typeof state.get('monthly_bills') === 'object'
+      ? { ...state.get('monthly_bills') }
+      : {};
+    const monthEntries = monthlyBills[ym] && typeof monthlyBills[ym] === 'object' ? { ...monthlyBills[ym] } : {};
+    const prevOver = monthEntries.mortgage_overpayment || {};
+    const sumMonthOverpayment = round2(
+      nextPayments
+        .filter((p) => String(p.date || '').startsWith(ym))
+        .reduce((s, p) => s + (Number(p.overpayment) || 0), 0)
+    );
+    monthEntries.mortgage_overpayment = {
+      ...prevOver,
+      amount: sumMonthOverpayment,
+      paid: true,
+      paidAt: dateStr,
+      notes: 'Nadpłata kapitału kredytu (zsynchronizowano z sekcji Kredyt)',
+      updatedAt: nowIso,
+    };
+    monthlyBills[ym] = monthEntries;
+    upserts.push({ key: 'monthly_bills', data: monthlyBills, updated_at: nowIso });
+  }
+
+  const supabase = getSupabaseClient();
+  const { error: saveErr } = await supabase.from('taskhub_state').upsert(upserts, { onConflict: 'key' });
+  if (saveErr) throw new Error(`Failed to log mortgage payment: ${saveErr.message}`);
+
+  auditLog({
+    event: 'mcp_write_action',
+    tool: 'add_mortgage_payment',
+    targetId: paymentId,
+    outcome: 'created',
+    dryRun: false,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return {
+    created: true,
+    dryRun: false,
+    payment,
+    currentRemainingCapital: nextRemainingCapital,
+  };
+}
+
+async function runManageNote(args = {}, startedAt) {
+  assertAllowedKeys(args, new Set(['action', 'noteId', 'title', 'content', 'appendContent', 'confirm', 'dryRun']), 'manage_note arguments');
+  const action = args.action;
+  if (!['create', 'update', 'delete'].includes(action)) {
+    throw new McpValidationError('"action" must be one of: create, update, delete.');
+  }
+  const dryRun = Boolean(args.dryRun);
+  const nowIso = new Date().toISOString();
+  const state = await fetchTaskHubState(['notes']);
+  const notes = Array.isArray(state.get('notes')) ? state.get('notes').map((n) => ({ ...n })) : [];
+
+  if (action === 'create') {
+    if (typeof args.title !== 'string' || !args.title.trim() || args.title.length > 200) {
+      throw new McpValidationError('"title" is required for create (1-200 chars).');
+    }
+    if (args.content !== undefined && (typeof args.content !== 'string' || args.content.length > 10000)) {
+      throw new McpValidationError('"content" must be a string up to 10000 chars.');
+    }
+    const newNote = {
+      id: `mcp-note-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      title: args.title.trim(),
+      content: (args.content || '').trim(),
+      updatedAt: nowIso,
+    };
+    if (dryRun) {
+      return { created: false, dryRun: true, wouldCreate: true, note: { ...newNote, id: null } };
+    }
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.from('taskhub_state').upsert(
+      { key: 'notes', data: [newNote, ...notes], updated_at: nowIso },
+      { onConflict: 'key' }
+    );
+    if (error) throw new Error(`Failed to create note: ${error.message}`);
+    auditLog({ event: 'mcp_write_action', tool: 'manage_note', action: 'create', targetId: newNote.id, outcome: 'created', durationMs: Date.now() - startedAt });
+    return { created: true, dryRun: false, note: newNote };
+  }
+
+  if (typeof args.noteId !== 'string' || !args.noteId.trim()) {
+    throw new McpValidationError('"noteId" is required for update/delete.');
+  }
+  const idx = notes.findIndex((n) => n && n.id === args.noteId.trim());
+  if (idx < 0) {
+    throw new McpValidationError(`Note with id "${args.noteId}" not found.`);
+  }
+
+  if (action === 'delete') {
+    if (!dryRun && args.confirm !== true) {
+      throw new McpValidationError('Note deletion requires confirm: true.');
+    }
+    const target = notes[idx];
+    if (dryRun) {
+      return { deleted: false, dryRun: true, wouldDelete: true, note: target };
+    }
+    const nextNotes = notes.filter((n) => n.id !== target.id);
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.from('taskhub_state').upsert(
+      { key: 'notes', data: nextNotes, updated_at: nowIso },
+      { onConflict: 'key' }
+    );
+    if (error) throw new Error(`Failed to delete note: ${error.message}`);
+    auditLog({ event: 'mcp_write_action', tool: 'manage_note', action: 'delete', targetId: target.id, outcome: 'deleted', durationMs: Date.now() - startedAt });
+    return { deleted: true, dryRun: false, deletedNote: target };
+  }
+
+  // action === 'update'
+  const updated = { ...notes[idx], updatedAt: nowIso };
+  if (args.title !== undefined) {
+    if (typeof args.title !== 'string' || !args.title.trim() || args.title.length > 200) {
+      throw new McpValidationError('"title" must be 1-200 chars.');
+    }
+    updated.title = args.title.trim();
+  }
+  if (args.content !== undefined) {
+    if (typeof args.content !== 'string' || args.content.length > 10000) {
+      throw new McpValidationError('"content" must be up to 10000 chars.');
+    }
+    updated.content = args.content;
+  }
+  if (args.appendContent !== undefined) {
+    if (typeof args.appendContent !== 'string' || !args.appendContent.trim() || args.appendContent.length > 5000) {
+      throw new McpValidationError('"appendContent" must be a non-empty string up to 5000 chars.');
+    }
+    updated.content = updated.content ? `${updated.content}\n${args.appendContent.trim()}` : args.appendContent.trim();
+  }
+  if (dryRun) {
+    return { updated: false, dryRun: true, wouldUpdate: true, note: updated };
+  }
+  notes[idx] = updated;
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.from('taskhub_state').upsert(
+    { key: 'notes', data: notes, updated_at: nowIso },
+    { onConflict: 'key' }
+  );
+  if (error) throw new Error(`Failed to update note: ${error.message}`);
+  auditLog({ event: 'mcp_write_action', tool: 'manage_note', action: 'update', targetId: updated.id, outcome: 'updated', durationMs: Date.now() - startedAt });
+  return { updated: true, dryRun: false, note: updated };
+}
+
+async function runUpdateGoal2027(args = {}, startedAt) {
+  assertAllowedKeys(
+    args,
+    new Set([
+      'action',
+      'goalId',
+      'title',
+      'category',
+      'targetQuarter',
+      'notes',
+      'completed',
+      'month',
+      'checked',
+      'ikeUnits',
+      'ikeInvestedCost',
+      'ikeLastPrice',
+      'confirm',
+      'dryRun',
+    ]),
+    'update_goal_2027 arguments'
+  );
+
+  const action = args.action;
+  const validActions = ['add_goal', 'toggle_goal', 'delete_goal', 'set_ike_month', 'set_cushion_month', 'update_ike_stats'];
+  if (!validActions.includes(action)) {
+    throw new McpValidationError(`"action" must be one of: ${validActions.join(', ')}.`);
+  }
+  const dryRun = Boolean(args.dryRun);
+  const nowIso = new Date().toISOString();
+  const supabase = getSupabaseClient();
+
+  if (action === 'add_goal' || action === 'toggle_goal' || action === 'delete_goal') {
+    const state = await fetchTaskHubState(['goals_2027']);
+    const goals = Array.isArray(state.get('goals_2027')) ? state.get('goals_2027').map((g) => ({ ...g })) : [];
+
+    if (action === 'add_goal') {
+      if (typeof args.title !== 'string' || !args.title.trim() || args.title.length > 300) {
+        throw new McpValidationError('"title" is required for add_goal (1-300 chars).');
+      }
+      const newGoal = {
+        id: `mcp-goal-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+        title: args.title.trim(),
+        ...(args.category ? { category: args.category } : {}),
+        ...(args.targetQuarter ? { targetQuarter: args.targetQuarter } : {}),
+        ...(args.notes ? { notes: args.notes.trim() } : {}),
+        completed: Boolean(args.completed),
+        createdAt: nowIso,
+        ...(args.completed ? { completedAt: nowIso } : {}),
+      };
+      if (dryRun) return { created: false, dryRun: true, wouldCreate: true, goal: { ...newGoal, id: null } };
+      const { error } = await supabase.from('taskhub_state').upsert(
+        { key: 'goals_2027', data: [newGoal, ...goals], updated_at: nowIso },
+        { onConflict: 'key' }
+      );
+      if (error) throw new Error(`Failed to add goal: ${error.message}`);
+      auditLog({ event: 'mcp_write_action', tool: 'update_goal_2027', action, targetId: newGoal.id, outcome: 'created', durationMs: Date.now() - startedAt });
+      return { created: true, dryRun: false, goal: newGoal };
+    }
+
+    if (typeof args.goalId !== 'string' || !args.goalId.trim()) {
+      throw new McpValidationError('"goalId" is required.');
+    }
+    const idx = goals.findIndex((g) => g && g.id === args.goalId.trim());
+    if (idx < 0) throw new McpValidationError(`Goal with id "${args.goalId}" not found.`);
+
+    if (action === 'delete_goal') {
+      if (!dryRun && args.confirm !== true) throw new McpValidationError('Goal deletion requires confirm: true.');
+      const target = goals[idx];
+      if (dryRun) return { deleted: false, dryRun: true, wouldDelete: true, goal: target };
+      const { error } = await supabase.from('taskhub_state').upsert(
+        { key: 'goals_2027', data: goals.filter((g) => g.id !== target.id), updated_at: nowIso },
+        { onConflict: 'key' }
+      );
+      if (error) throw new Error(`Failed to delete goal: ${error.message}`);
+      auditLog({ event: 'mcp_write_action', tool: 'update_goal_2027', action, targetId: target.id, outcome: 'deleted', durationMs: Date.now() - startedAt });
+      return { deleted: true, dryRun: false, deletedGoal: target };
+    }
+
+    const updated = { ...goals[idx] };
+    if (args.completed !== undefined) {
+      updated.completed = Boolean(args.completed);
+      if (updated.completed) updated.completedAt = updated.completedAt || nowIso;
+      else delete updated.completedAt;
+    }
+    if (args.title !== undefined && typeof args.title === 'string' && args.title.trim()) updated.title = args.title.trim();
+    if (args.category !== undefined) updated.category = args.category;
+    if (args.targetQuarter !== undefined) updated.targetQuarter = args.targetQuarter;
+    if (args.notes !== undefined) updated.notes = args.notes.trim();
+    if (dryRun) return { updated: false, dryRun: true, wouldUpdate: true, goal: updated };
+    goals[idx] = updated;
+    const { error } = await supabase.from('taskhub_state').upsert(
+      { key: 'goals_2027', data: goals, updated_at: nowIso },
+      { onConflict: 'key' }
+    );
+    if (error) throw new Error(`Failed to update goal: ${error.message}`);
+    auditLog({ event: 'mcp_write_action', tool: 'update_goal_2027', action, targetId: updated.id, outcome: 'updated', durationMs: Date.now() - startedAt });
+    return { updated: true, dryRun: false, goal: updated };
+  }
+
+  // Tracker actions: set_ike_month, set_cushion_month, update_ike_stats
+  const state = await fetchTaskHubState(['goals_2027_tracker']);
+  const tracker = state.get('goals_2027_tracker') && typeof state.get('goals_2027_tracker') === 'object'
+    ? { ...state.get('goals_2027_tracker') }
+    : { ikeCheckedMonths: [], cushionCheckedMonths: [] };
+
+  if (action === 'set_ike_month' || action === 'set_cushion_month') {
+    const ym = args.month ? String(args.month).trim() : getWarsawToday().ym;
+    if (!isValidMonth(ym)) throw new McpValidationError('"month" must be in YYYY-MM format.');
+    if (typeof args.checked !== 'boolean') throw new McpValidationError('"checked" boolean is required.');
+    const field = action === 'set_ike_month' ? 'ikeCheckedMonths' : 'cushionCheckedMonths';
+    const current = Array.isArray(tracker[field]) ? tracker[field].slice() : [];
+    const next = args.checked
+      ? Array.from(new Set([...current, ym])).sort()
+      : current.filter((m) => m !== ym);
+    tracker[field] = next;
+  } else {
+    if (args.ikeUnits !== undefined) {
+      if (typeof args.ikeUnits !== 'number' || !Number.isFinite(args.ikeUnits) || args.ikeUnits < 0) throw new McpValidationError('"ikeUnits" must be >= 0.');
+      tracker.ikeUnits = args.ikeUnits;
+    }
+    if (args.ikeInvestedCost !== undefined) {
+      if (typeof args.ikeInvestedCost !== 'number' || !Number.isFinite(args.ikeInvestedCost) || args.ikeInvestedCost < 0) throw new McpValidationError('"ikeInvestedCost" must be >= 0.');
+      tracker.ikeInvestedCost = round2(args.ikeInvestedCost);
+    }
+    if (args.ikeLastPrice !== undefined) {
+      if (typeof args.ikeLastPrice !== 'number' || !Number.isFinite(args.ikeLastPrice) || args.ikeLastPrice < 0) throw new McpValidationError('"ikeLastPrice" must be >= 0.');
+      tracker.ikeLastPrice = round2(args.ikeLastPrice);
+      tracker.ikeLastUpdatedAt = nowIso;
+    }
+  }
+
+  if (dryRun) return { updated: false, dryRun: true, wouldUpdate: true, tracker };
+  const { error } = await supabase.from('taskhub_state').upsert(
+    { key: 'goals_2027_tracker', data: tracker, updated_at: nowIso },
+    { onConflict: 'key' }
+  );
+  if (error) throw new Error(`Failed to update 2027 tracker: ${error.message}`);
+  auditLog({ event: 'mcp_write_action', tool: 'update_goal_2027', action, targetId: 'goals_2027_tracker', outcome: 'updated', durationMs: Date.now() - startedAt });
+  return { updated: true, dryRun: false, tracker };
+}
+
 async function executeTool(name, args, startedAt) {
   switch (name) {
     case 'get_financial_summary':
@@ -1329,8 +2859,24 @@ async function executeTool(name, args, startedAt) {
       return runGetClientReviewsStatus(args);
     case 'get_mortgage_and_goals_summary':
       return runGetMortgageAndGoalsSummary();
+    case 'list_notes':
+      return runListNotes(args);
     case 'create_task_from_email':
       return runCreateTaskFromEmail(args, startedAt);
+    case 'create_task':
+      return runCreateTask(args, startedAt);
+    case 'update_task':
+      return runUpdateTask(args, startedAt);
+    case 'delete_task':
+      return runDeleteTask(args, startedAt);
+    case 'update_monthly_bill':
+      return runUpdateMonthlyBill(args, startedAt);
+    case 'add_mortgage_payment':
+      return runAddMortgagePayment(args, startedAt);
+    case 'manage_note':
+      return runManageNote(args, startedAt);
+    case 'update_goal_2027':
+      return runUpdateGoal2027(args, startedAt);
     default:
       return null;
   }
@@ -1382,7 +2928,7 @@ async function handleJsonRpcMessage(msg, auth) {
           },
           serverInfo: SERVER_INFO,
           instructions:
-            'TaskHub MCP server (Stage 2). Provides 5 read-only internal summary tools (MCP_API_KEY) and 1 idempotent create-only tool create_task_from_email (requires separate MCP_WRITE_API_KEY). Does not connect to any bank account.',
+            'TaskHub MCP server v3.0.0. Provides 6 read-only tools (MCP_API_KEY) and 8 write tools (create_task_from_email, create_task, update_task, delete_task, update_monthly_bill, add_mortgage_payment, manage_note, update_goal_2027) strictly requiring separate MCP_WRITE_API_KEY. Never modifies app code, auth, or credentials. Does not connect to any bank account.',
         },
       },
     };
