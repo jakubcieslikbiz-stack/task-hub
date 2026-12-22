@@ -60,15 +60,24 @@ export function getSupabaseServerClient() {
   });
 }
 
+export function buildSupabaseRestHeaders(apiKey, extra = {}) {
+  const headers = {
+    apikey: apiKey,
+    ...extra,
+  };
+  // Legacy JWT keys (eyJ...) require Authorization: Bearer; new Supabase sb_secret_ keys authenticate via apikey header
+  if (typeof apiKey === 'string' && apiKey.startsWith('eyJ')) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+  return headers;
+}
+
 export async function readStateKeyServer(key) {
   const { url, key: apiKey } = getSupabaseServerConfig();
   const res = await fetch(
     `${url}/rest/v1/taskhub_state?key=eq.${encodeURIComponent(key)}&select=data`,
     {
-      headers: {
-        apikey: apiKey,
-        Authorization: `Bearer ${apiKey}`,
-      },
+      headers: buildSupabaseRestHeaders(apiKey),
     }
   );
   if (!res.ok) return null;
@@ -92,12 +101,10 @@ export async function upsertStateKeyServer(key, data) {
   const { url, key: apiKey } = getSupabaseServerConfig();
   const res = await fetch(`${url}/rest/v1/taskhub_state?on_conflict=key`, {
     method: 'POST',
-    headers: {
-      apikey: apiKey,
-      Authorization: `Bearer ${apiKey}`,
+    headers: buildSupabaseRestHeaders(apiKey, {
       'Content-Type': 'application/json',
       Prefer: 'resolution=merge-duplicates,return=minimal',
-    },
+    }),
     body: JSON.stringify({
       key,
       data,

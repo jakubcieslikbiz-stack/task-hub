@@ -3,7 +3,7 @@
 
 import crypto from 'node:crypto';
 import { emitTaskHubEvent } from './events.js';
-import { getSupabaseServerConfig } from './supabaseServer.js';
+import { readStateKeyServer, upsertStateKeyServer } from './supabaseServer.js';
 
 export const PUBLIC_BASE_URL = 'https://task-hub-pied-delta.vercel.app';
 export const UNIVERSAL_UPLOAD_URL = `${PUBLIC_BASE_URL}/upload`;
@@ -106,49 +106,12 @@ export function buildReviewSummaryServer(review) {
   };
 }
 
-function getSupabaseConfig() {
-  return getSupabaseServerConfig();
-}
-
 export async function readStateKeyRest(key) {
-  const { url, key: apiKey } = getSupabaseConfig();
-  const res = await fetch(
-    `${url}/rest/v1/taskhub_state?key=eq.${encodeURIComponent(key)}&select=data`,
-    {
-      headers: {
-        apikey: apiKey,
-        Authorization: `Bearer ${apiKey}`,
-      },
-    }
-  );
-  if (!res.ok) return null;
-  const rows = await res.json();
-  if (Array.isArray(rows) && rows.length > 0) {
-    return rows[0]?.data ?? null;
-  }
-  return null;
+  return readStateKeyServer(key);
 }
 
 export async function upsertStateKeyRest(key, data) {
-  const { url, key: apiKey } = getSupabaseConfig();
-  const res = await fetch(`${url}/rest/v1/taskhub_state?on_conflict=key`, {
-    method: 'POST',
-    headers: {
-      apikey: apiKey,
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      Prefer: 'resolution=merge-duplicates,return=minimal',
-    },
-    body: JSON.stringify({
-      key,
-      data,
-      updated_at: new Date().toISOString(),
-    }),
-  });
-  if (!res.ok) {
-    const txt = await res.text().catch(() => '');
-    throw new Error(`Supabase upsert error (${res.status}): ${txt}`);
-  }
+  await upsertStateKeyServer(key, data);
 }
 
 export async function callAppsScriptJson(webAppUrl, payload) {
