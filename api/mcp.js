@@ -1587,11 +1587,85 @@ async function runListTasksAndDeadlines(args = {}) {
     return (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31');
   });
 
+function getEasterSundayUtc(year) {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+}
+
+function isPolishBusinessDayUtc(date) {
+  const dow = date.getUTCDay();
+  if (dow === 0 || dow === 6) return false;
+  const y = date.getUTCFullYear();
+  const m = date.getUTCMonth() + 1;
+  const d = date.getUTCDate();
+  const fixedHolidays = new Set([
+    '1-1', '1-6', '5-1', '5-3', '8-15', '11-1', '11-11', '12-25', '12-26',
+  ]);
+  if (y >= 2025) fixedHolidays.add('12-24');
+  if (fixedHolidays.has(`${m}-${d}`)) return false;
+
+  const easter = getEasterSundayUtc(y);
+  const easterMonday = new Date(easter.getTime() + 1 * 86400000);
+  const corpusChristi = new Date(easter.getTime() + 60 * 86400000);
+  const sameDay = (a, b) =>
+    a.getUTCFullYear() === b.getUTCFullYear() &&
+    a.getUTCMonth() === b.getUTCMonth() &&
+    a.getUTCDate() === b.getUTCDate();
+  if (sameDay(date, easterMonday) || sameDay(date, corpusChristi)) return false;
+  return true;
+}
+
+function computeTaskPreviewInfo(task) {
+  if (!task || task.category === 'personal' || task.status === 'todo') {
+    return { previewDueDate: null, previewBusinessDays: null };
+  }
+  const price = typeof task.price === 'number' ? task.price : 0;
+  const businessDays = price < 1500 ? 3 : 4;
+  const rawStart = task.startDate || (typeof task.createdAt === 'string' ? task.createdAt.slice(0, 10) : null) || task.dueDate;
+  if (!rawStart || !/^\d{4}-\d{2}-\d{2}$/.test(rawStart)) {
+    return { previewDueDate: null, previewBusinessDays: businessDays };
+  }
+  const [y, m, d] = rawStart.split('-').map(Number);
+  const cur = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  while (!isPolishBusinessDayUtc(cur)) {
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  let count = 0;
+  let lastStr = null;
+  while (count < businessDays) {
+    if (isPolishBusinessDayUtc(cur)) {
+      const cy = cur.getUTCFullYear();
+      const cm = String(cur.getUTCMonth() + 1).padStart(2, '0');
+      const cd = String(cur.getUTCDate()).padStart(2, '0');
+      lastStr = `${cy}-${cm}-${cd}`;
+      count++;
+    }
+    if (count < businessDays) {
+      cur.setUTCDate(cur.getUTCDate() + 1);
+    }
+  }
+  return { previewDueDate: lastStr, previewBusinessDays: businessDays };
+}
+
   const mapped = filtered.slice(0, limit).map((t) => {
     const subtasks = Array.isArray(t.subtasks) ? t.subtasks : [];
     const daysToDeadline = t.dueDate ? diffDays(t.dueDate, today.dateStr) : null;
     const links = resolveTaskLinks(t, reviewsIndex, uploadsIndex);
     const invSummary = summarizeTaskInvoices(t.id, invoices, today.dateStr);
+    const previewInfo = computeTaskPreviewInfo(t);
     const item = {
       id: t.id,
       title: t.title,
@@ -1607,6 +1681,8 @@ async function runListTasksAndDeadlines(args = {}) {
       dueDate: t.dueDate || null,
       dueTime: t.dueTime || null,
       daysToDeadline,
+      previewDueDate: previewInfo.previewDueDate,
+      previewBusinessDays: previewInfo.previewBusinessDays,
       isWaitingForFeedback: Boolean(t.isWaitingForFeedback),
       needsDetails: Boolean(t.needsDetails),
       hasDriveFolder: Boolean(t.driveFolderUrl),
@@ -1661,10 +1737,11 @@ async function runGetCostsAndBillsSummary(args = {}) {
     const amount = getEffectiveBillAmount(bill, entry);
     const paid = Boolean(entry?.paid);
     const dueDay = bill.dueDay === -1 ? daysInMonth : Math.min(bill.dueDay || daysInMonth, daysInMonth);
+    const reminderDay = bill.reminderDay === -1 ? daysInMonth : Math.min(bill.reminderDay || dueDay, daysInMonth);
     let status = paid ? 'paid' : 'upcoming';
     if (!paid && targetYm === today.ym) {
       if (today.day > dueDay) status = 'overdue';
-      else if (today.day >= (bill.reminderDay === -1 ? daysInMonth : bill.reminderDay || dueDay)) {
+      else if (today.day >= reminderDay) {
         status = 'due_soon';
       }
     }
@@ -1675,6 +1752,7 @@ async function runGetCostsAndBillsSummary(args = {}) {
       amount,
       paid,
       paidAt: entry?.paidAt || null,
+      reminderDay,
       dueDay,
       dueDayDescription: bill.dueDayDescription || null,
       status,

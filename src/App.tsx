@@ -74,9 +74,7 @@ import {
   getStoredMonthlyBills,
   saveStoredMonthlyBills,
   getBillStatus,
-  getBillDaysInfo,
   normalizeFixedBills,
-  getEffectiveBillAmount,
   buildDefaultMonthBills,
 } from './data/fixedBills';
 import {
@@ -109,7 +107,7 @@ import {
   saveAllMonthlyReportsLocal,
   POLISH_MONTH_NAMES,
 } from './lib/monthlyReport';
-import { checkAndAutoSendMonthlyBackup, sendBackupEmail } from './lib/backupService';
+import { sendBackupEmail } from './lib/backupService';
 import { sortTasksByClosestDeadline } from './utils/taskSort';
 import { CloseMonthModal } from './components/CloseMonthModal';
 
@@ -280,10 +278,6 @@ const computeNextRecurringDate = (
 
   return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-${String(next.getDate()).padStart(2, '0')}`;
 };
-
-// Globalna blokada w pamięci zapobiegająca wielokrotnym wysyłkom e-mail w równoległych cyklach renderowania
-const inFlightBillReminders = new Set<string>();
-const inFlightPreviewReminders = new Set<string>();
 
 export function App() {
   // Tasks state
@@ -570,30 +564,10 @@ export function App() {
     return () => clearInterval(interval);
   }, [tasks, costs]);
 
-  // Automated Monthly Mid-Month Backup (Runs once per session & checks if day >= 15 for current month)
-  const backupCheckRanRef = useRef(false);
-  useEffect(() => {
-    if (tasks.length === 0 || backupCheckRanRef.current) return;
-    backupCheckRanRef.current = true;
-
-    const runBackupCheck = async () => {
-      const res = await checkAndAutoSendMonthlyBackup({
-        tasks,
-        notes,
-        costs,
-        fixedBills,
-        monthlyBills,
-        portfolio: portfolioProjects,
-      });
-      if (res.triggered && res.message) {
-        setAutoReportNotice(res.message);
-      }
-    };
-
-    runBackupCheck();
-  }, [tasks.length]);
-
-  // Check and update scheduled email reminder statuses
+  // Check and update scheduled email reminder statuses (bookkeeping & recurring tasks only —
+  // browser-triggered emails for bills, mortgage overpayment, initial previews and task fallbacks
+  // were moved to Meta Muse so opening TaskHub never fires delayed emails; server-side Resend
+  // scheduled emails, client upload emails, Client Review emails, Morning Brief & Cron Backup remain active)
   useEffect(() => {
     const checkReminders = () => {
       const now = new Date();
@@ -613,22 +587,7 @@ export function App() {
 
             if (schedDate && now >= schedDate) {
               changed = true;
-              // Jeśli Resend NIE zaplanował już wysyłki po swojej stronie (brak emailReminderId), wyślij fallback z przeglądarki
-              if (!t.emailReminderId) {
-                sendTaskReminderEmail({
-                  title: t.title,
-                  dueDate: t.dueDate,
-                  dueTime: t.dueTime,
-                  notes: t.notes,
-                  description: t.description,
-                  price: t.price,
-                  priority: t.priority,
-                  category: t.category,
-                  forceImmediate: true,
-                }).catch((err) => console.error('Błąd wysyłki powiadomienia w tle:', err));
-              }
-
-              // Jeśli karteczka jest cykliczna, automatycznie przesuń ją na następny termin i zaplanuj kolejny e-mail
+              // Jeśli karteczka jest cykliczna, przesuń ją na następny termin i zaplanuj kolejny e-mail w Resend
               if (t.recurrence) {
                 const nextDueDate = computeNextRecurringDate(t.dueDate, t.recurrence);
                 const nextReminder = calculateReminderTimestamp({
@@ -685,56 +644,6 @@ export function App() {
               };
             }
           }
-
-          // Powiadomienie o ujęciach wstępnych (w ostatni dzień z 3/4 dni roboczych)
-          // Ściśle dla zleceń w toku - pomijaj oczekujące "Do decyzji" oraz czekające na uwagi
-          if (
-            t.category !== 'personal' &&
-            t.status === 'in_progress' &&
-            !t.isWaitingForFeedback &&
-            !t.previewReminderSentAt
-          ) {
-            const previewInfo = getInitialPreviewsInfo(t);
-            const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-
-            // Wysyłaj w ostatni dzień fazy ujęć wstępnych (automatycznie bez żadnego ptaszka, z blokadą duplikatów)
-            const previewSentKey = `taskhub_preview_sent_${t.id}_${previewInfo.previewDate}`;
-            if (
-              previewInfo.isApplicable &&
-              previewInfo.previewDate === todayStr &&
-              !inFlightPreviewReminders.has(previewSentKey) &&
-              !localStorage.getItem(previewSentKey)
-            ) {
-              inFlightPreviewReminders.add(previewSentKey);
-              localStorage.setItem(previewSentKey, now.toISOString());
-              changed = true;
-              sendTaskReminderEmail({
-                title: `Ujęcia wstępne: ${t.title}`,
-                subject: `📸 [Ujęcia wstępne] Dzisiaj termin dla zlecenia: ${t.title}`,
-                dueDate: previewInfo.previewDate,
-                dueTime: '09:00',
-                notes: `Cześć Jakub! Dzisiaj mija ${previewInfo.businessDays}. dzień roboczy od rozpoczęcia zlecenia. Czas wrócić do klienta z ujęciami wstępnymi! Wycena projektu: ${t.price ? `${t.price.toLocaleString('pl-PL')} zł` : 'brak'}.`,
-                price: t.price,
-                priority: t.priority,
-                category: t.category,
-                forceImmediate: true,
-              }).catch((err) => console.error('Błąd wysyłki powiadomienia o ujęciach wstępnych:', err));
-
-              if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-                try {
-                  new Notification('JC Studio: Ujęcia wstępne na dziś! 📸', {
-                    body: `Zlecenie "${t.title}": upływa ${previewInfo.businessDays}. dzień roboczy. Czas wysłać pierwsze rendery do klienta!`,
-                    icon: '/favicon.svg',
-                  });
-                } catch {}
-              }
-
-              return {
-                ...t,
-                previewReminderSentAt: now.toISOString(),
-              };
-            }
-          }
           return t;
         });
         if (changed) {
@@ -748,118 +657,6 @@ export function App() {
     const interval = setInterval(checkReminders, 20000);
     return () => clearInterval(interval);
   }, []);
-
-  // Automatyczne sprawdzanie i wysyłanie powiadomień e-mail oraz push dla opłat comiesięcznych
-  // W szczególności: dyspozycja nadpłaty kredytu w banku Pekao w ostatni dzień miesiąca
-  useEffect(() => {
-    const checkBillReminders = () => {
-      const now = new Date();
-      const curYear = now.getFullYear();
-      const curMonth = now.getMonth(); // 0-indexed (np. 10 = listopad)
-      const curDay = now.getDate();
-      const ym = `${curYear}-${String(curMonth + 1).padStart(2, '0')}`;
-      const curEntries = monthlyBills[ym] || {};
-
-      fixedBills.forEach((bill) => {
-        const { actualReminderDay, actualDueDay } = getBillDaysInfo(bill, curYear, curMonth);
-        const sentKey = `taskhub_bill_reminder_sent_${ym}_${bill.id}`;
-
-        // Jeśli przypomnienie w tym miesiącu zostało już wysłane lub jest w toku wysyłki, pomiń
-        if (inFlightBillReminders.has(sentKey) || localStorage.getItem(sentKey)) {
-          return;
-        }
-
-        // Dedykowana obsługa dla dyspozycji nadpłaty kredytu w Pekao w ostatni dzień miesiąca
-        if (bill.id === 'mortgage_overpayment') {
-          // Wysyłamy wyłącznie w ostatni dzień miesiąca
-          if (curDay >= actualReminderDay) {
-            // Natychmiastowa blokada przed jakimkolwiek zapytaniem sieciowym
-            inFlightBillReminders.add(sentKey);
-            localStorage.setItem(sentKey, now.toISOString());
-
-            const targetOverpayment = mortgageConfig.targetMonthlyOverpayment || 4670;
-            const regularInst = mortgageConfig.regularInstallment || 3759.64;
-
-            sendTaskReminderEmail({
-              title: 'Dyspozycja nadpłaty kredytu (Bank Pekao)',
-              subject: `🏦 [Ważne] Dzisiaj ostatni dzień miesiąca – złóż dyspozycję nadpłaty kredytu!`,
-              dueDate: `${curYear}-${String(curMonth + 1).padStart(2, '0')}-${String(actualDueDay).padStart(2, '0')}`,
-              dueTime: '10:00',
-              description: `Cześć Jakub! Dzisiaj mija ostatni dzień miesiąca (${curDay}.${String(curMonth + 1).padStart(2, '0')}.${curYear}). Pamiętaj o złożeniu w banku Pekao dyspozycji wcześniejszej częściowej spłaty (nadpłaty) kapitału w kwocie bazowej ok. ${targetOverpayment.toLocaleString('pl-PL')} zł. Rata stała (${regularInst.toLocaleString('pl-PL')} zł) zostanie pobrana automatycznie przez bank w ostatni dzień roboczy.`,
-              price: targetOverpayment,
-              category: 'Kredyt & Finanse',
-              notes: 'Złożenie dyspozycji nadpłaty kapitału w aplikacji Pekao24 lub w serwisie banku Pekao.',
-              forceImmediate: true,
-            }).catch((err) => console.error('Błąd automatycznej wysyłki e-mail dla nadpłaty kredytu:', err));
-
-            if (typeof window !== 'undefined' && 'Notification' in window) {
-              if (Notification.permission === 'granted') {
-                try {
-                  new Notification('TaskHub: Dyspozycja nadpłaty kredytu! 🏦', {
-                    body: `Dzisiaj ostatni dzień miesiąca! Pamiętaj o złożeniu w Pekao dyspozycji nadpłaty kapitału (${targetOverpayment.toLocaleString('pl-PL')} zł).`,
-                    icon: '/favicon.svg',
-                  });
-                } catch {}
-              } else if (Notification.permission === 'default') {
-                Notification.requestPermission().catch(() => {});
-              }
-            }
-          }
-          return;
-        }
-
-        // Rata kredytu jest pobierana automatycznie przez Bank Pekao (i wspomniana w mailu nadpłaty) – nie dublujemy maila
-        if (bill.id === 'mortgage_installment') {
-          return;
-        }
-
-        // Standardowe opłaty stałe (Czynsz, Prąd, Księgowość, ZUS/Podatki)
-        const entry = curEntries[bill.id];
-        if (entry?.paid) return;
-
-        // Przypomnienie wysyłamy TYLKO w aktywnym oknie przypomnienia (od dnia przypomnienia do terminu płatności + 1 dzień)
-        // Zapobiega to wysyłaniu przeterminowanych przypomnień na koniec miesiąca
-        const isReminderWindow = curDay >= actualReminderDay && curDay <= actualDueDay + 1;
-
-        if (isReminderWindow) {
-          // Natychmiastowa blokada przed jakimkolwiek zapytaniem sieciowym
-          inFlightBillReminders.add(sentKey);
-          localStorage.setItem(sentKey, now.toISOString());
-
-          const effectiveAmount = getEffectiveBillAmount(bill, entry);
-          const amountText = effectiveAmount > 0 ? `${effectiveAmount.toLocaleString('pl-PL')} zł` : 'kwota do ustalenia';
-          sendTaskReminderEmail({
-            title: `Stała opłata: ${bill.title}`,
-            subject: `🔔 [Przypomnienie] Czas na opłacenie: ${bill.title}`,
-            dueDate: `${curYear}-${String(curMonth + 1).padStart(2, '0')}-${String(actualDueDay).padStart(2, '0')}`,
-            dueTime: '09:00',
-            description: `Przypomnienie o stałej opłacie miesięcznej: ${bill.title}. Termin płatności: ${bill.dueDayDescription}. Kwota: ${amountText}.`,
-            price: effectiveAmount,
-            category: 'Sprawy Osobiste / Rachunki',
-            notes: bill.notes,
-            forceImmediate: true,
-          }).catch((err) => console.error(`Błąd automatycznej wysyłki e-mail dla opłaty ${bill.title}:`, err));
-
-          if (typeof window !== 'undefined' && 'Notification' in window) {
-            if (Notification.permission === 'granted') {
-              try {
-                new Notification(`TaskHub: Przypomnienie o opłacie! 💳`, {
-                  body: `Czas na opłacenie: ${bill.title} (${amountText}).`,
-                  icon: '/favicon.svg',
-                });
-              } catch {}
-            } else if (Notification.permission === 'default') {
-              Notification.requestPermission().catch(() => {});
-            }
-          }
-        }
-      });
-    };
-
-    checkBillReminders();
-    const interval = setInterval(checkBillReminders, 30000);
-    return () => clearInterval(interval);
-  }, [fixedBills, monthlyBills, mortgageConfig]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isInitialRemoteLoad = useRef(true);
