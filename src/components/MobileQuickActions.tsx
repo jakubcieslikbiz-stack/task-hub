@@ -114,7 +114,7 @@ const RADIAL_NAV_ITEMS: RadialNavItem[] = [
   { id: 'personal', label: 'Moje Sprawy', shortLabel: 'Sprawy', ring: 'outer', accent: 'text-[#7ec29a]', icon: <User className="w-4 h-4" /> },
   { id: 'finances', label: 'Finanse & Koszty', shortLabel: 'Finanse', ring: 'outer', accent: 'text-[#7ec29a]', icon: <DollarSign className="w-4 h-4" /> },
   { id: 'mortgage', label: 'Kredyt Mieszkaniowy', shortLabel: 'Kredyt', ring: 'outer', accent: 'text-[#d99b5a]', icon: <Landmark className="w-4 h-4" /> },
-  { id: 'timeline', label: 'Timeline', shortLabel: 'Timeline', ring: 'outer', icon: <Clock className="w-4 h-4" /> },
+  { id: 'clients', label: 'Baza Klientów', shortLabel: 'Klienci', ring: 'outer', accent: 'text-[#7ec29a]', icon: <Users className="w-4 h-4" /> },
   { id: 'pomodoro', label: 'Stoper Sesji 1h', shortLabel: 'Stoper', ring: 'outer', icon: <Timer className="w-4 h-4" /> },
   // Inner arc (5 tools & settings — Harmonogram Powiadomień moved into Settings)
   { id: 'offers', label: 'Oferty & Umowy AI', shortLabel: 'Oferty', ring: 'inner', accent: 'text-[#d99b5a]', icon: <MailCheck className="w-3.5 h-3.5" /> },

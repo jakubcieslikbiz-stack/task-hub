@@ -419,7 +419,6 @@ export function App() {
         'mortgage',
         'reminders',
         'pomodoro',
-        'timeline',
         'finances',
         'clients',
         'converter',

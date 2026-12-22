@@ -10,7 +10,6 @@ import {
   Smartphone,
   Download,
   Upload,
-  Clock,
   DollarSign,
   Image as ImageIcon,
   DraftingCompass,
@@ -204,20 +203,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </span>
         </button>
 
-        <button
-          onClick={() => handleNav('timeline')}
-          title="Timeline tygodnia"
-          className={`group relative p-2.5 rounded-full transition-all ${
-            currentView === 'timeline'
-              ? 'bg-[#2a1e16] text-[#f5ede4] border border-[#3d2c20]'
-              : 'text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#221a14]/60'
-          }`}
-        >
-          <Clock className="w-4 h-4" />
-          <span className="pointer-events-none absolute right-14 md:right-auto md:left-14 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#1a1410] text-[#f5ede4] border border-[#382b20] shadow-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-50">
-            Timeline (Tydzień)
-          </span>
-        </button>
+        {/* Zakładka Timeline tygodnia tymczasowo ukryta — komponent TimelineView pozostaje w projekcie do ewentualnego przywrócenia */}
 
         <button
           onClick={() => handleNav('finances')}
