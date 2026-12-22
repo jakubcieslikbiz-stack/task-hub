@@ -6,8 +6,13 @@
 //   Both support comma-separated keys for zero-downtime rotation. Zero secrets or email bodies ever logged.
 
 import crypto from 'node:crypto';
-import { createClient } from '@supabase/supabase-js';
 import { emitTaskHubEvent, MCP_EVENTS_KEY, VALID_EVENT_TYPES } from './_lib/events.js';
+import {
+  applySecurityHeaders,
+  hashForAudit,
+  sanitizeErrorMessage,
+} from './_lib/security.js';
+import { getSupabaseServerClient } from './_lib/supabaseServer.js';
 import {
   CLIENT_REVIEW_KEY_PREFIX,
   CLIENT_REVIEWS_INDEX_KEY,
@@ -37,14 +42,58 @@ import {
   summarizeClientBrief,
 } from './_lib/clients.js';
 
-const FALLBACK_SUPABASE_URL = 'https://uaqmfuvqqmlkhjyufvyq.supabase.co';
-const FALLBACK_SUPABASE_ANON_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhcW1mdXZxcW1sa2hqeXVmdnlxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5OTUzNTcsImV4cCI6MjEwOTU3MTM1N30.3DnRobGK1NRZE7MCOnONRlnL-Zp0qlCgMe_ZcEV-WqA';
-
 const SERVER_INFO = {
   name: 'taskhub-mcp',
-  version: '6.0.0',
+  version: '6.1.0',
 };
+
+// Sliding-window bulk client read monitor (protects 250+ CRM records from scraping/mass export)
+const CLIENT_EXPORT_WINDOW_MS = 5 * 60_000;
+const CLIENT_LIST_MIN_WINDOW_MS = 60_000;
+const clientExportBuckets = new Map();
+const lastExportAlertAt = new Map();
+
+function checkAndRecordClientsRead(actorKey, requestedLimit) {
+  const now = Date.now();
+  const minStart = now - CLIENT_LIST_MIN_WINDOW_MS;
+  const winStart = now - CLIENT_EXPORT_WINDOW_MS;
+  const entries = (clientExportBuckets.get(actorKey) || []).filter((e) => e.ts > winStart);
+
+  const callsLastMin = entries.filter((e) => e.ts > minStart).length;
+  const recordsLast5Min = entries.reduce((sum, e) => sum + e.count, 0);
+
+  const maxCallsPerMin = Math.max(5, parseInt(process.env.MCP_CLIENTS_LIST_MAX_PER_MIN || '12', 10) || 12);
+  const maxRecordsPer5Min = Math.max(100, parseInt(process.env.MCP_CLIENTS_EXPORT_MAX_5MIN || '350', 10) || 350);
+  const alertThreshold5Min = Math.max(50, parseInt(process.env.MCP_CLIENTS_EXPORT_ALERT_5MIN || '200', 10) || 200);
+
+  if (callsLastMin >= maxCallsPerMin || recordsLast5Min + requestedLimit > maxRecordsPer5Min) {
+    clientExportBuckets.set(actorKey, entries);
+    return {
+      allowed: false,
+      shouldAlert: true,
+      recordsLast5Min,
+      callsLastMin,
+      retryAfterSec: 60,
+    };
+  }
+
+  return {
+    allowed: true,
+    shouldAlert: recordsLast5Min + requestedLimit > alertThreshold5Min,
+    recordsLast5Min,
+    callsLastMin,
+    entries,
+    commit(actualCount) {
+      entries.push({ ts: Date.now(), count: actualCount });
+      clientExportBuckets.set(actorKey, entries);
+      if (clientExportBuckets.size > 200) {
+        for (const [k, arr] of clientExportBuckets.entries()) {
+          if (arr.length === 0 || arr[arr.length - 1].ts <= winStart) clientExportBuckets.delete(k);
+        }
+      }
+    },
+  };
+}
 
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const DEFAULT_PROTOCOL_VERSION = '2025-03-26';
@@ -118,8 +167,15 @@ function verifyBearerAuth(req) {
     return { ok: false, status: 503, message: 'MCP endpoint is currently disabled' };
   }
 
-  const readKeys = parseKeyList(process.env.MCP_API_KEY);
-  const writeKeys = parseKeyList(process.env.MCP_WRITE_API_KEY);
+  // Supports zero-downtime key rotation via comma-separated lists OR dedicated *_NEXT env vars
+  const readKeys = [
+    ...parseKeyList(process.env.MCP_API_KEY),
+    ...parseKeyList(process.env.MCP_API_KEY_NEXT),
+  ];
+  const writeKeys = [
+    ...parseKeyList(process.env.MCP_WRITE_API_KEY),
+    ...parseKeyList(process.env.MCP_WRITE_API_KEY_NEXT),
+  ];
 
   if (readKeys.length === 0 && writeKeys.length === 0) {
     return {
@@ -212,18 +268,7 @@ function round2(n) {
 }
 
 function getSupabaseClient() {
-  const supabaseUrl =
-    process.env.VITE_SUPABASE_URL ||
-    process.env.VITE_SUPABASE_PROJECT_URL ||
-    process.env.SUPABASE_URL ||
-    FALLBACK_SUPABASE_URL;
-  const supabaseKey =
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    FALLBACK_SUPABASE_ANON_KEY;
-
-  return createClient(supabaseUrl, supabaseKey);
+  return getSupabaseServerClient();
 }
 
 async function fetchTaskHubState(keys) {
@@ -1077,7 +1122,8 @@ const MCP_TOOLS = [
           default: 'lastInvoiceDate',
         },
         sortOrder: { type: 'string', enum: ['asc', 'desc'], default: 'desc' },
-        limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
+        offset: { type: 'integer', minimum: 0, default: 0, description: 'Pagination offset (0-based).' },
+        limit: { type: 'integer', minimum: 1, maximum: 50, default: 25, description: 'Page size (max 50 to prevent mass export).' },
       },
       additionalProperties: false,
     },
@@ -5188,10 +5234,10 @@ function formatClientWithStats(client, invoices, tasks, todayDateStr) {
   };
 }
 
-async function runListClients(args = {}) {
+async function runListClients(args = {}, requestCtx = {}) {
   assertAllowedKeys(
     args,
-    new Set(['query', 'includeArchived', 'onlyWithReceivables', 'sortBy', 'sortOrder', 'limit']),
+    new Set(['query', 'includeArchived', 'onlyWithReceivables', 'sortBy', 'sortOrder', 'offset', 'limit']),
     'list_clients arguments'
   );
   const sortBy = args.sortBy || 'lastInvoiceDate';
@@ -5203,7 +5249,35 @@ async function runListClients(args = {}) {
   if (!['asc', 'desc'].includes(sortOrder)) {
     throw new McpValidationError('"sortOrder" must be "asc" or "desc".');
   }
-  const limit = Number.isInteger(args.limit) ? Math.min(200, Math.max(1, args.limit)) : 50;
+  const offset = Number.isInteger(args.offset) && args.offset >= 0 ? args.offset : 0;
+  const limit = Number.isInteger(args.limit) ? Math.min(50, Math.max(1, args.limit)) : 25;
+
+  // Anti-mass-export protection + PII-free read audit
+  const actorKey = `${requestCtx.scope || 'read'}:${requestCtx.ipHash || 'unknown'}`;
+  const guard = checkAndRecordClientsRead(actorKey, limit);
+  if (!guard.allowed) {
+    const err = new Error('Client directory export rate limit exceeded. Narrow your query or retry in 60 seconds.');
+    err.httpStatus = 429;
+    auditLog({
+      event: 'mcp_clients_bulk_read_blocked',
+      scope: requestCtx.scope || 'read',
+      ipHash: requestCtx.ipHash || 'unknown',
+      recordsLast5Min: guard.recordsLast5Min,
+      callsLastMin: guard.callsLastMin,
+      status: 429,
+    });
+    const lastAlert = lastExportAlertAt.get(actorKey) || 0;
+    if (Date.now() - lastAlert > 10 * 60_000) {
+      lastExportAlertAt.set(actorKey, Date.now());
+      await emitTaskHubEvent({
+        type: 'security_alert',
+        summary: `Zablokowano nietypowo częsty odczyt bazy klientów przez MCP (${guard.recordsLast5Min} rekordów / 5 min)`,
+        meta: { event: 'clients_bulk_read_blocked', scope: requestCtx.scope || 'read', recordsLast5Min: guard.recordsLast5Min },
+      });
+    }
+    throw err;
+  }
+
   const includeArchived = Boolean(args.includeArchived);
   const onlyWithReceivables = Boolean(args.onlyWithReceivables);
   const today = getWarsawToday();
@@ -5220,7 +5294,8 @@ async function runListClients(args = {}) {
   if (onlyWithReceivables) {
     enriched = enriched.filter((c) => c.stats.unpaidTotalPln > 0);
   }
-  if (args.query && String(args.query).trim()) {
+  const hasQuery = Boolean(args.query && String(args.query).trim());
+  if (hasQuery) {
     const q = String(args.query).trim().toLocaleLowerCase('pl-PL');
     const qTax = normalizeTaxId(args.query);
     enriched = enriched.filter((c) => {
@@ -5243,19 +5318,50 @@ async function runListClients(args = {}) {
     return ((a.stats[sortBy] || 0) - (b.stats[sortBy] || 0)) * dir;
   });
 
+  const page = enriched.slice(offset, offset + limit);
+  const hasMore = offset + page.length < enriched.length;
+  guard.commit(page.length);
+
+  // PII-free audit log of every client directory read
+  auditLog({
+    event: 'mcp_clients_read',
+    scope: requestCtx.scope || 'read',
+    ipHash: requestCtx.ipHash || 'unknown',
+    offset,
+    limit,
+    returnedCount: page.length,
+    hasQuery,
+  });
+
+  if (guard.shouldAlert) {
+    const lastAlert = lastExportAlertAt.get(actorKey) || 0;
+    if (Date.now() - lastAlert > 10 * 60_000) {
+      lastExportAlertAt.set(actorKey, Date.now());
+      await emitTaskHubEvent({
+        type: 'security_alert',
+        summary: `Alert bezpieczeństwa: wzmożony odczyt listy klientów przez MCP (${guard.recordsLast5Min + page.length} rekordów / 5 min)`,
+        meta: { event: 'clients_bulk_read_alert', scope: requestCtx.scope || 'read', recordsLast5Min: guard.recordsLast5Min + page.length },
+      });
+    }
+  }
+
   return {
     today: today.dateStr,
     currency: 'PLN',
     totalClients: clients.length,
     totalMatched: enriched.length,
-    returnedCount: Math.min(enriched.length, limit),
+    offset,
+    limit,
+    returnedCount: page.length,
+    hasMore,
+    nextOffset: hasMore ? offset + page.length : null,
     totals: {
       totalGrossPln: round2(enriched.reduce((s, c) => s + c.stats.totalGrossPln, 0)),
       unpaidTotalPln: round2(enriched.reduce((s, c) => s + c.stats.unpaidTotalPln, 0)),
       overdueTotalPln: round2(enriched.reduce((s, c) => s + c.stats.overdueTotalPln, 0)),
       clientsWithReceivablesCount: enriched.filter((c) => c.stats.unpaidTotalPln > 0).length,
     },
-    clients: enriched.slice(0, limit),
+    clients: page,
   };
 }
 
@@ -5802,7 +5908,7 @@ async function runDeleteClient(args = {}, startedAt) {
   };
 }
 
-async function executeTool(name, args, startedAt) {
+async function executeTool(name, args, startedAt, requestCtx = {}) {
   switch (name) {
     case 'get_financial_summary':
       return runGetFinancialSummary(args);
@@ -5823,7 +5929,7 @@ async function executeTool(name, args, startedAt) {
     case 'list_invoices':
       return runListInvoices(args);
     case 'list_clients':
-      return runListClients(args);
+      return runListClients(args, requestCtx);
     case 'get_client':
       return runGetClient(args);
     case 'create_task_from_email':
@@ -5865,7 +5971,7 @@ async function executeTool(name, args, startedAt) {
   }
 }
 
-async function handleJsonRpcMessage(msg, auth) {
+async function handleJsonRpcMessage(msg, auth, requestCtx = {}) {
   if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
     return {
       httpStatus: 200,
@@ -5911,7 +6017,7 @@ async function handleJsonRpcMessage(msg, auth) {
           },
           serverInfo: SERVER_INFO,
           instructions:
-            'TaskHub MCP server v6.0.0. Provides 11 read-only tools (MCP_API_KEY) including list_clients, get_client, list_invoices, get_client_review, and list_events, plus 17 write tools including automatic client creation/linking in upsert_invoice and client management (upsert_client, update_client, merge_clients, delete_client) strictly requiring separate MCP_WRITE_API_KEY. Never modifies app code, auth, or credentials. Does not connect to any bank account.',
+            'TaskHub MCP server v6.1.0. Provides 11 read-only tools (MCP_API_KEY / MCP_API_KEY_NEXT) including paginated list_clients (max 50/page with export rate guard), get_client, list_invoices, get_client_review, and list_events, plus 17 write tools strictly requiring separate MCP_WRITE_API_KEY / MCP_WRITE_API_KEY_NEXT. Never modifies app code, auth, or credentials. Does not connect to any bank account.',
         },
       },
     };
@@ -5999,9 +6105,12 @@ async function handleJsonRpcMessage(msg, auth) {
     }
 
     try {
-      const result = await executeTool(toolName, toolArgs, startedAt);
-      if (!WRITE_TOOLS.has(toolName)) {
-        auditLog({ event: 'mcp_tool_call', tool: toolName, status: 'ok', durationMs: Date.now() - startedAt });
+      const result = await executeTool(toolName, toolArgs, startedAt, {
+        scope: auth?.scope || 'read',
+        ipHash: requestCtx.ipHash || 'unknown',
+      });
+      if (!WRITE_TOOLS.has(toolName) && toolName !== 'list_clients') {
+        auditLog({ event: 'mcp_tool_call', tool: toolName, scope: auth?.scope || 'read', status: 'ok', durationMs: Date.now() - startedAt });
       }
       return {
         httpStatus: 200,
@@ -6016,6 +6125,19 @@ async function handleJsonRpcMessage(msg, auth) {
         },
       };
     } catch (err) {
+      if (err?.httpStatus === 429) {
+        return {
+          httpStatus: 429,
+          payload: {
+            jsonrpc: '2.0',
+            id,
+            error: {
+              code: -32029,
+              message: sanitizeErrorMessage(err.message),
+            },
+          },
+        };
+      }
       if (err instanceof McpValidationError) {
         auditLog({
           event: WRITE_TOOLS.has(toolName) ? 'mcp_write_task' : 'mcp_tool_call',
@@ -6033,14 +6155,14 @@ async function handleJsonRpcMessage(msg, auth) {
             id,
             error: {
               code: -32602,
-              message: err.message,
+              message: sanitizeErrorMessage(err.message),
               data: { validationErrors: err.details },
             },
           },
         };
       }
 
-      const errMessage = err?.message || 'Tool execution failed';
+      const errMessage = sanitizeErrorMessage(err?.message || 'Tool execution failed');
       auditLog({
         event: WRITE_TOOLS.has(toolName) ? 'mcp_write_task' : 'mcp_tool_call',
         tool: toolName,
@@ -6076,14 +6198,12 @@ async function handleJsonRpcMessage(msg, auth) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version'
-  );
-  res.setHeader('Access-Control-Expose-Headers', 'Mcp-Protocol-Version, X-RateLimit-Limit, X-RateLimit-Remaining');
-  res.setHeader('Cache-Control', 'no-store');
+  applySecurityHeaders(req, res, {
+    allowBrowserCors: false,
+    methods: 'POST, OPTIONS',
+    headers: 'Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version',
+    exposeHeaders: 'Mcp-Protocol-Version, X-RateLimit-Limit, X-RateLimit-Remaining',
+  });
   res.setHeader('Mcp-Protocol-Version', DEFAULT_PROTOCOL_VERSION);
 
   if (req.method === 'OPTIONS') {
@@ -6102,13 +6222,14 @@ export default async function handler(req, res) {
   // 1. Rate limiting (before auth check to protect against brute force)
   const forwarded = String(req.headers['x-forwarded-for'] || '');
   const clientIp = forwarded.split(',')[0].trim() || req.socket?.remoteAddress || 'unknown';
+  const ipHash = hashForAudit(clientIp);
   const rate = checkRateLimit(clientIp);
   res.setHeader('X-RateLimit-Limit', String(rate.limit));
   res.setHeader('X-RateLimit-Remaining', String(rate.remaining));
 
   if (!rate.allowed) {
     res.setHeader('Retry-After', String(rate.retryAfterSec));
-    auditLog({ event: 'mcp_rate_limited', status: 429 });
+    auditLog({ event: 'mcp_rate_limited', ipHash, status: 429 });
     return res.status(429).json({
       jsonrpc: '2.0',
       id: null,
@@ -6122,7 +6243,7 @@ export default async function handler(req, res) {
     if (auth.status === 401) {
       res.setHeader('WWW-Authenticate', 'Bearer realm="taskhub-mcp"');
     }
-    auditLog({ event: 'mcp_auth_failed', status: auth.status });
+    auditLog({ event: 'mcp_auth_failed', ipHash, status: auth.status });
     return res.status(auth.status).json({
       jsonrpc: '2.0',
       id: null,
@@ -6140,6 +6261,8 @@ export default async function handler(req, res) {
     });
   }
 
+  const requestCtx = { ipHash };
+
   try {
     if (Array.isArray(body)) {
       if (body.length === 0 || body.length > 20) {
@@ -6149,19 +6272,20 @@ export default async function handler(req, res) {
           error: { code: -32600, message: 'Batch size must be between 1 and 20 requests' },
         });
       }
-      const handled = (await Promise.all(body.map((item) => handleJsonRpcMessage(item, auth)))).filter(Boolean);
+      const handled = (await Promise.all(body.map((item) => handleJsonRpcMessage(item, auth, requestCtx)))).filter(Boolean);
       if (handled.length === 0) return res.status(202).end();
+      const hasTooMany = handled.some((h) => h.httpStatus === 429);
       const hasForbidden = handled.some((h) => h.httpStatus === 403);
-      return res.status(hasForbidden ? 403 : 200).json(handled.map((h) => h.payload));
+      return res.status(hasTooMany ? 429 : hasForbidden ? 403 : 200).json(handled.map((h) => h.payload));
     }
 
-    const handled = await handleJsonRpcMessage(body, auth);
+    const handled = await handleJsonRpcMessage(body, auth, requestCtx);
     if (!handled) {
       return res.status(202).end();
     }
     return res.status(handled.httpStatus || 200).json(handled.payload);
   } catch (err) {
-    auditLog({ event: 'mcp_unhandled_error', status: 500 });
+    auditLog({ event: 'mcp_unhandled_error', ipHash, status: 500 });
     return res.status(500).json({
       jsonrpc: '2.0',
       id: body?.id ?? null,

@@ -5,6 +5,13 @@ import type {
   Task,
 } from '../types';
 import { supabase } from './supabase';
+import {
+  deletePrivateStateKeys,
+  fetchPrivateStateKeys,
+  fetchPublicPortalResource,
+  getAuthHeaders,
+  upsertPrivateState,
+} from './cloudState';
 
 export const CLIENT_UPLOADS_INDEX_KEY = 'client_uploads_index';
 export const CLIENT_UPLOAD_KEY_PREFIX = 'client_upload:';
@@ -180,16 +187,11 @@ export function saveLocalUpload(upload: ClientUploadRequest): void {
 }
 
 export async function fetchUploadsIndexFromCloud(): Promise<ClientUploadIndexItem[]> {
-  if (!supabase) return getLocalUploadsIndex();
   try {
-    const { data, error } = await supabase
-      .from('taskhub_state')
-      .select('data')
-      .eq('key', CLIENT_UPLOADS_INDEX_KEY)
-      .maybeSingle();
-
-    if (!error) {
-      const list = Array.isArray(data?.data) ? (data.data as ClientUploadIndexItem[]) : [];
+    const map = await fetchPrivateStateKeys([CLIENT_UPLOADS_INDEX_KEY]);
+    const raw = map.get(CLIENT_UPLOADS_INDEX_KEY);
+    if (Array.isArray(raw)) {
+      const list = raw as ClientUploadIndexItem[];
       saveLocalUploadsIndex(list);
       return list;
     }
@@ -200,6 +202,13 @@ export async function fetchUploadsIndexFromCloud(): Promise<ClientUploadIndexIte
 }
 
 export async function fetchClientUploadByToken(token: string): Promise<ClientUploadRequest | null> {
+  try {
+    const publicRec = await fetchPublicPortalResource<ClientUploadRequest>('upload', { token });
+    if (publicRec) {
+      saveLocalUpload(publicRec);
+      return publicRec;
+    }
+  } catch {}
   if (supabase) {
     try {
       const { data, error } = await supabase
@@ -234,40 +243,24 @@ export async function saveClientUploadRequest(
   const summary = buildClientUploadSummary(nextUpload);
   let cloudOk = false;
 
-  if (supabase) {
-    try {
-      const { error: recErr } = await supabase.from('taskhub_state').upsert(
-        {
-          key: `${CLIENT_UPLOAD_KEY_PREFIX}${nextUpload.token}`,
-          data: nextUpload,
-          updated_at: nowIso,
-        },
-        { onConflict: 'key' }
-      );
-      if (recErr) throw recErr;
+  try {
+    const recRes = await upsertPrivateState(`${CLIENT_UPLOAD_KEY_PREFIX}${nextUpload.token}`, nextUpload);
+    if (!recRes.ok) throw new Error(recRes.error || 'Błąd zapisu uploadu');
 
-      const latestIndex = await fetchUploadsIndexFromCloud();
-      const nextIndex = [
-        summary,
-        ...latestIndex.filter((item) => item.token !== nextUpload.token),
-      ].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+    const latestIndex = await fetchUploadsIndexFromCloud();
+    const nextIndex = [
+      summary,
+      ...latestIndex.filter((item) => item.token !== nextUpload.token),
+    ].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
 
-      const { error: idxErr } = await supabase.from('taskhub_state').upsert(
-        {
-          key: CLIENT_UPLOADS_INDEX_KEY,
-          data: nextIndex,
-          updated_at: nowIso,
-        },
-        { onConflict: 'key' }
-      );
-      if (idxErr) throw idxErr;
+    const idxRes = await upsertPrivateState(CLIENT_UPLOADS_INDEX_KEY, nextIndex);
+    if (!idxRes.ok) throw new Error(idxRes.error || 'Błąd zapisu indeksu uploadów');
 
-      saveLocalUploadsIndex(nextIndex);
-      cloudOk = true;
-      return { saved: nextUpload, index: nextIndex, cloudOk };
-    } catch (err) {
-      console.error('saveClientUploadRequest cloud error:', err);
-    }
+    saveLocalUploadsIndex(nextIndex);
+    cloudOk = true;
+    return { saved: nextUpload, index: nextIndex, cloudOk };
+  } catch (err) {
+    console.error('saveClientUploadRequest cloud error:', err);
   }
 
   const localIdx = getLocalUploadsIndex();
@@ -320,28 +313,12 @@ export async function deleteClientUpload(token: string): Promise<{
   const localFiltered = getLocalUploadsIndex().filter((item) => item.token !== token);
   saveLocalUploadsIndex(localFiltered);
 
-  if (!supabase) {
-    return { index: localFiltered, cloudOk: false };
-  }
-
   try {
     const latestIndex = await fetchUploadsIndexFromCloud();
     const nextIndex = latestIndex.filter((item) => item.token !== token);
-    const nowIso = new Date().toISOString();
 
-    await supabase.from('taskhub_state').upsert(
-      {
-        key: CLIENT_UPLOADS_INDEX_KEY,
-        data: nextIndex,
-        updated_at: nowIso,
-      },
-      { onConflict: 'key' }
-    );
-
-    await supabase
-      .from('taskhub_state')
-      .delete()
-      .eq('key', `${CLIENT_UPLOAD_KEY_PREFIX}${token}`);
+    await upsertPrivateState(CLIENT_UPLOADS_INDEX_KEY, nextIndex);
+    await deletePrivateStateKeys([`${CLIENT_UPLOAD_KEY_PREFIX}${token}`]);
 
     saveLocalUploadsIndex(nextIndex);
     return { index: nextIndex, cloudOk: true };
@@ -379,26 +356,20 @@ export function saveLocalDriveSettings(settings: DriveBridgeSettings): void {
 }
 
 export async function fetchDriveSettingsFromCloud(): Promise<DriveBridgeSettings | null> {
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('taskhub_state')
-        .select('data')
-        .eq('key', DRIVE_SETTINGS_KEY)
-        .maybeSingle();
-
-      if (!error && data?.data) {
-        const s: DriveBridgeSettings = {
-          webAppUrl: String(data.data.webAppUrl || ''),
-          secret: String(data.data.secret || ''),
-          rootFolderName: String(data.data.rootFolderName || DEFAULT_DRIVE_ROOT_FOLDER),
-          updatedAt: data.data.updatedAt,
-        };
-        saveLocalDriveSettings(s);
-        return s;
-      }
-    } catch {}
-  }
+  try {
+    const map = await fetchPrivateStateKeys([DRIVE_SETTINGS_KEY]);
+    const data = map.get(DRIVE_SETTINGS_KEY);
+    if (data && typeof data === 'object') {
+      const s: DriveBridgeSettings = {
+        webAppUrl: String(data.webAppUrl || ''),
+        secret: String(data.secret || ''),
+        rootFolderName: String(data.rootFolderName || DEFAULT_DRIVE_ROOT_FOLDER),
+        updatedAt: data.updatedAt,
+      };
+      saveLocalDriveSettings(s);
+      return s;
+    }
+  } catch {}
   return getLocalDriveSettings();
 }
 
@@ -414,18 +385,9 @@ export async function saveDriveSettingsToCloud(
 
   saveLocalDriveSettings(payload);
 
-  if (!supabase) return { ok: false, error: 'Brak połączenia z Supabase.' };
-
   try {
-    const { error } = await supabase.from('taskhub_state').upsert(
-      {
-        key: DRIVE_SETTINGS_KEY,
-        data: payload,
-        updated_at: payload.updatedAt,
-      },
-      { onConflict: 'key' }
-    );
-    if (error) return { ok: false, error: error.message };
+    const res = await upsertPrivateState(DRIVE_SETTINGS_KEY, payload);
+    if (!res.ok) return { ok: false, error: res.error || 'Błąd zapisu ustawień Dysku Google.' };
     return { ok: true };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Błąd zapisu ustawień Dysku Google.' };
@@ -438,7 +400,7 @@ export async function testDriveBridgeConnection(
   try {
     const res = await fetch('/api/drive-bridge', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         action: 'ping',
         webAppUrl: settings.webAppUrl.trim(),

@@ -1,5 +1,5 @@
 // Email notification service using Resend
-import { supabase } from './supabase';
+import { fetchPrivateStateKeys, getAuthHeaders, upsertPrivateState } from './cloudState';
 
 export const DEFAULT_RECIPIENT_EMAIL = 'jakub.cieslik.biz@gmail.com';
 
@@ -12,7 +12,6 @@ export function syncEmailSettingsToCloud(
     reviewFeedbackEmailEnabled?: boolean;
   }
 ): void {
-  if (!supabase) return;
   const keyToSave = (resendApiKey ?? localStorage.getItem('resend_api_key') ?? '').trim();
   const emailToSave = (
     recipientEmail ??
@@ -32,33 +31,20 @@ export function syncEmailSettingsToCloud(
       ? extraToggles.reviewFeedbackEmailEnabled
       : localStorage.getItem('taskhub_review_feedback_email_enabled') !== 'false';
 
-  Promise.resolve(
-    supabase
-      .from('taskhub_state')
-      .select('data')
-      .eq('key', 'email_settings')
-      .maybeSingle()
-  )
-    .then(({ data: existingRow }) => {
-      const existing =
-        existingRow?.data && typeof existingRow.data === 'object' ? existingRow.data : {};
+  fetchPrivateStateKeys(['email_settings'])
+    .then((map) => {
+      const existingRaw = map.get('email_settings');
+      const existing = existingRaw && typeof existingRaw === 'object' ? existingRaw : {};
       const finalKey = keyToSave || String(existing.resendApiKey || '').trim();
       if (!finalKey) return;
-      return supabase!.from('taskhub_state').upsert(
-        {
-          key: 'email_settings',
-          data: {
-            ...existing,
-            resendApiKey: finalKey,
-            recipientEmail: emailToSave || existing.recipientEmail || DEFAULT_RECIPIENT_EMAIL,
-            morningBriefEnabled: storedBrief,
-            uploadEmailEnabled: storedUploadEmail,
-            reviewFeedbackEmailEnabled: storedReviewEmail,
-          },
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'key' }
-      );
+      return upsertPrivateState('email_settings', {
+        ...existing,
+        resendApiKey: finalKey,
+        recipientEmail: emailToSave || existing.recipientEmail || DEFAULT_RECIPIENT_EMAIL,
+        morningBriefEnabled: storedBrief,
+        uploadEmailEnabled: storedUploadEmail,
+        reviewFeedbackEmailEnabled: storedReviewEmail,
+      });
     })
     .catch(() => {});
 }
@@ -635,9 +621,9 @@ async function sendRawEmail({
   try {
     const res = await fetch('/api/send-email', {
       method: 'POST',
-      headers: {
+      headers: getAuthHeaders({
         'Content-Type': 'application/json',
-      },
+      }),
       body: JSON.stringify({
         to,
         subject,

@@ -1,10 +1,15 @@
 // Vercel Serverless Function: Direct Client Email Sender via Jakub's jc.visualization.studio@gmail.com Google Apps Script
-// Sends polished HTML emails (with hidden clickable links + official JC Studio HTML signature)
-// directly from jc.visualization.studio@gmail.com so every email lands in Gmail "Sent" with zero Resend domain limits.
+// STRICTLY PROTECTED: requires valid admin session JWT issued by /api/auth.
 
-const FALLBACK_SUPABASE_URL = 'https://uaqmfuvqqmlkhjyufvyq.supabase.co';
-const FALLBACK_SUPABASE_ANON_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhcW1mdXZxcW1sa2hqeXVmdnlxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5OTUzNTcsImV4cCI6MjEwOTU3MTM1N30.3DnRobGK1NRZE7MCOnONRlnL-Zp0qlCgMe_ZcEV-WqA';
+import {
+  applySecurityHeaders,
+  checkIpRateLimit,
+  getClientIp,
+  isSafeAppsScriptUrl,
+  requireAdminSession,
+  sanitizeErrorMessage,
+} from './_lib/security.js';
+import { readStateKeyServer } from './_lib/supabaseServer.js';
 
 const CLIENT_GMAIL_SETTINGS_KEY = 'client_gmail_settings';
 
@@ -58,37 +63,11 @@ const JC_STUDIO_HTML_SIGNATURE = `
 </table>
 </div>`;
 
-function getSupabaseConfig() {
-  const url =
-    process.env.VITE_SUPABASE_URL ||
-    process.env.VITE_SUPABASE_PROJECT_URL ||
-    process.env.SUPABASE_URL ||
-    FALLBACK_SUPABASE_URL;
-  const key =
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    FALLBACK_SUPABASE_ANON_KEY;
-  return { url, key };
-}
-
-async function readStateKey(key) {
-  const { url, key: apiKey } = getSupabaseConfig();
-  const res = await fetch(
-    `${url}/rest/v1/taskhub_state?key=eq.${encodeURIComponent(key)}&select=data`,
-    {
-      headers: {
-        apikey: apiKey,
-        Authorization: `Bearer ${apiKey}`,
-      },
-    }
-  );
-  if (!res.ok) return null;
-  const rows = await res.json();
-  return Array.isArray(rows) && rows.length > 0 ? rows[0]?.data ?? null : null;
-}
-
 async function callGmailAppsScript(webAppUrl, payload) {
+  if (!isSafeAppsScriptUrl(webAppUrl)) {
+    throw new Error('Dozwolone są wyłącznie adresy https://script.google.com/macros/s/...');
+  }
+
   const response = await fetch(webAppUrl, {
     method: 'POST',
     redirect: 'follow',
@@ -119,23 +98,33 @@ async function callGmailAppsScript(webAppUrl, payload) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Content-Type, Authorization'
-  );
+  applySecurityHeaders(req, res, {
+    methods: 'POST, OPTIONS',
+    headers: 'Content-Type, Authorization, X-TaskHub-Token',
+  });
 
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+
+  const ip = getClientIp(req);
+  const rate = checkIpRateLimit('api_client_gmail', ip, 25);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec));
+    return res.status(429).json({ ok: false, error: 'Zbyt wiele prób wysyłki. Spróbuj za chwilę.' });
+  }
+
+  // Strictly require logged-in admin session JWT (blocks open mail relay abuse!)
+  const session = requireAdminSession(req);
+  if (!session.ok) {
+    return res.status(session.status).json({ ok: false, error: session.error });
+  }
 
   try {
     const body = req.body || {};
     const { action } = body;
 
     if (action === 'status') {
-      const settings = await readStateKey(CLIENT_GMAIL_SETTINGS_KEY);
+      const settings = await readStateKeyServer(CLIENT_GMAIL_SETTINGS_KEY);
       return res.status(200).json({
         ok: true,
         configured: Boolean(settings?.webAppUrl && settings?.secret),
@@ -148,7 +137,7 @@ export default async function handler(req, res) {
       let secret = typeof body.secret === 'string' ? body.secret.trim() : '';
 
       if (!webAppUrl || !secret) {
-        const stored = await readStateKey(CLIENT_GMAIL_SETTINGS_KEY);
+        const stored = await readStateKeyServer(CLIENT_GMAIL_SETTINGS_KEY);
         webAppUrl = webAppUrl || stored?.webAppUrl || '';
         secret = secret || stored?.secret || '';
       }
@@ -165,7 +154,7 @@ export default async function handler(req, res) {
     }
 
     if (action === 'send') {
-      const stored = await readStateKey(CLIENT_GMAIL_SETTINGS_KEY);
+      const stored = await readStateKeyServer(CLIENT_GMAIL_SETTINGS_KEY);
       const webAppUrl = (typeof body.webAppUrl === 'string' && body.webAppUrl.trim()) || stored?.webAppUrl || '';
       const secret = (typeof body.secret === 'string' && body.secret.trim()) || stored?.secret || '';
 
@@ -209,11 +198,12 @@ export default async function handler(req, res) {
       });
     }
 
-    return res.status(400).json({ ok: false, error: `Nieznana akcja: ${action}` });
+    return res.status(400).json({ ok: false, error: 'Nieznana akcja.' });
   } catch (error) {
+    console.error('api/client-gmail error:', sanitizeErrorMessage(error?.message));
     return res.status(500).json({
       ok: false,
-      error: error?.message || 'Błąd wysyłki maila przez Gmail.',
+      error: sanitizeErrorMessage(error?.message || 'Błąd wysyłki maila przez Gmail.'),
     });
   }
 }

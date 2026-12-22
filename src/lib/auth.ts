@@ -35,12 +35,54 @@ export function getAuthToken(): string | null {
 }
 
 /**
- * Zapisuje token sesyjny JWT
+ * Zapisuje token sesyjny JWT (opcjonalnie trwały na urządzeniu z Face ID)
  */
-export function setAuthToken(token: string): void {
+export function setAuthToken(token: string, persist = false): void {
   try {
     sessionStorage.setItem(STORAGE_KEY_TOKEN, token);
+    if (persist) {
+      localStorage.setItem(STORAGE_KEY_TOKEN, token);
+    }
   } catch {}
+}
+
+/**
+ * Sprawdza status konfiguracji hasła przez bezpieczny backend /api/auth (nigdy nie pobiera hasha ani soli)
+ */
+export async function backendCheckAuthStatus(): Promise<{ ok: boolean; isConfigured: boolean }> {
+  try {
+    const res = await fetch('/api/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'status' }),
+    });
+    if (!res.ok) return { ok: false, isConfigured: false };
+    const data = await res.json();
+    return { ok: true, isConfigured: Boolean(data?.isConfigured) };
+  } catch {
+    return { ok: false, isConfigured: false };
+  }
+}
+
+/**
+ * Weryfikuje, czy zapisany token JWT nadal jest ważny na serwerze
+ */
+export async function backendVerifyToken(): Promise<boolean> {
+  const token = getAuthToken();
+  if (!token) return false;
+  try {
+    const res = await fetch('/api/auth', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ action: 'verify-token', token }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -48,7 +90,8 @@ export function setAuthToken(token: string): void {
  */
 export async function backendLogin(
   login: string,
-  password: string
+  password: string,
+  rememberDevice = false
 ): Promise<{ success: boolean; token: string }> {
   try {
     const res = await fetch('/api/auth', {
@@ -58,6 +101,7 @@ export async function backendLogin(
         action: 'login',
         login: login.trim(),
         password,
+        rememberDevice,
       }),
     });
 
@@ -67,7 +111,7 @@ export async function backendLogin(
     }
 
     if (data.token) {
-      setAuthToken(data.token);
+      setAuthToken(data.token, rememberDevice);
     }
     setSessionAuthenticated();
     return { success: true, token: data.token };

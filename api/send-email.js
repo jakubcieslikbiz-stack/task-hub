@@ -1,70 +1,74 @@
 // Vercel Serverless Function to dispatch emails via Resend
+// STRICTLY PROTECTED:
+// - Admin JWT session required for all studio emails/reminders/tests.
+// - Unauthenticated callers are ONLY permitted for verified Client Review notifications
+//   (existing client_review:<token> in DB), strictly delivered ONLY to Jakub's configured recipientEmail.
 
 import { emitTaskHubEvent } from './_lib/events.js';
+import {
+  applySecurityHeaders,
+  checkIpRateLimit,
+  getClientIp,
+  requireAdminSession,
+  sanitizeErrorMessage,
+} from './_lib/security.js';
+import { readStateKeyServer } from './_lib/supabaseServer.js';
 
-const FALLBACK_SUPABASE_URL = 'https://uaqmfuvqqmlkhjyufvyq.supabase.co';
-const FALLBACK_SUPABASE_ANON_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhcW1mdXZxcW1sa2hqeXVmdnlxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5OTUzNTcsImV4cCI6MjEwOTU3MTM1N30.3DnRobGK1NRZE7MCOnONRlnL-Zp0qlCgMe_ZcEV-WqA';
-
-async function getCloudEmailSettings() {
-  const supabaseUrl =
-    process.env.VITE_SUPABASE_URL ||
-    process.env.VITE_SUPABASE_PROJECT_URL ||
-    process.env.SUPABASE_URL ||
-    FALLBACK_SUPABASE_URL;
-
-  const supabaseKey =
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    FALLBACK_SUPABASE_ANON_KEY;
-
-  try {
-    const res = await fetch(`${supabaseUrl}/rest/v1/taskhub_state?key=eq.email_settings&select=data`, {
-      headers: {
-        apikey: supabaseKey,
-        Authorization: `Bearer ${supabaseKey}`,
-      },
-    });
-    if (!res.ok) return null;
-    const rows = await res.json();
-    if (Array.isArray(rows) && rows.length > 0 && rows[0]?.data) {
-      return rows[0].data;
-    }
-  } catch {}
-  return null;
-}
+const DEFAULT_RECIPIENT = 'jakub.cieslik.biz@gmail.com';
+const REVIEW_TOKEN_RE = /^[a-zA-Z0-9_-]{8,64}$/;
 
 export default async function handler(req, res) {
-  // Set CORS headers
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
-  );
+  applySecurityHeaders(req, res, {
+    methods: 'POST, OPTIONS',
+    headers: 'Content-Type, Authorization, X-TaskHub-Token',
+  });
 
   if (req.method === 'OPTIONS') {
-    res.status(200).end();
-    return;
+    return res.status(200).end();
   }
 
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
+  const ip = getClientIp(req);
+  const session = requireAdminSession(req);
+  const isAdmin = session.ok;
+
+  const rate = checkIpRateLimit(isAdmin ? 'send_email_admin' : 'send_email_public', ip, isAdmin ? 30 : 10);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec));
+    return res.status(429).json({ error: 'Zbyt wiele prób wysyłki. Spróbuj za chwilę.' });
+  }
+
   try {
     const { to, subject, html, apiKey: clientApiKey, scheduled_at, attachments, eventMeta } = req.body || {};
 
     let cloudSettings = null;
+    const isClientReviewEvent =
+      eventMeta &&
+      typeof eventMeta === 'object' &&
+      (eventMeta.type === 'client_review_feedback' || eventMeta.type === 'client_review_approved');
+
+    // Non-admin callers MUST prove a real, existing Client Review token — blocks open Resend relay!
+    if (!isAdmin) {
+      if (!isClientReviewEvent) {
+        return res.status(401).json({ error: 'Brak autoryzacji. Wymagana aktywna sesja TaskHub.' });
+      }
+      const reviewToken = typeof eventMeta.reviewToken === 'string' ? eventMeta.reviewToken.trim() : '';
+      if (!REVIEW_TOKEN_RE.test(reviewToken)) {
+        return res.status(403).json({ error: 'Nieprawidłowy token Panelu Korekt.' });
+      }
+      const existingReview = await readStateKeyServer(`client_review:${reviewToken}`);
+      if (!existingReview || existingReview.token !== reviewToken) {
+        return res.status(403).json({ error: 'Nie znaleziono aktywnego Panelu Korekt.' });
+      }
+    }
+
     if (eventMeta && typeof eventMeta === 'object' && eventMeta.type) {
       await emitTaskHubEvent(eventMeta);
-      if (
-        eventMeta.type === 'client_review_feedback' ||
-        eventMeta.type === 'client_review_approved'
-      ) {
-        cloudSettings = await getCloudEmailSettings();
+      if (isClientReviewEvent) {
+        cloudSettings = await readStateKeyServer('email_settings');
         if (cloudSettings?.reviewFeedbackEmailEnabled === false) {
           return res.status(200).json({
             ok: true,
@@ -75,27 +79,30 @@ export default async function handler(req, res) {
       }
     }
 
+    cloudSettings = cloudSettings || (await readStateKeyServer('email_settings'));
+
     let apiKey =
       process.env.RESEND_API_KEY ||
       (typeof process.env.VITE_RESEND_API_KEY === 'string' ? process.env.VITE_RESEND_API_KEY : '') ||
       '';
 
-    if (!apiKey) {
-      cloudSettings = cloudSettings || (await getCloudEmailSettings());
-      if (cloudSettings?.resendApiKey && typeof cloudSettings.resendApiKey === 'string') {
-        apiKey = cloudSettings.resendApiKey.trim();
-      }
+    if (!apiKey && cloudSettings?.resendApiKey && typeof cloudSettings.resendApiKey === 'string') {
+      apiKey = cloudSettings.resendApiKey.trim();
     }
 
-    if (!apiKey && clientApiKey && typeof clientApiKey === 'string') {
+    // Only authenticated admin sessions may pass a custom clientApiKey override
+    if (!apiKey && isAdmin && clientApiKey && typeof clientApiKey === 'string') {
       apiKey = clientApiKey.trim();
     }
 
     if (!apiKey) {
-      return res.status(400).json({ error: 'Brak klucza Resend API (wklej klucz w Ustawieniach TaskHub)' });
+      return res.status(400).json({ error: 'Brak klucza Resend API (ustaw RESEND_API_KEY w Vercel lub w Ustawieniach TaskHub)' });
     }
 
-    const effectiveTo = to || cloudSettings?.recipientEmail;
+    // Public review notifications ALWAYS go strictly to Jakub's configured recipient — NEVER caller-supplied `to`
+    const effectiveTo = isAdmin
+      ? to || cloudSettings?.recipientEmail || DEFAULT_RECIPIENT
+      : cloudSettings?.recipientEmail || DEFAULT_RECIPIENT;
 
     if (!effectiveTo || !subject || !html) {
       return res.status(400).json({ error: 'Brak wymaganych pól (to, subject, html)' });
@@ -104,15 +111,15 @@ export default async function handler(req, res) {
     const payload = {
       from: 'TaskHub <onboarding@resend.dev>',
       to: Array.isArray(effectiveTo) ? effectiveTo : [effectiveTo],
-      subject,
-      html,
+      subject: String(subject).slice(0, 250),
+      html: String(html).slice(0, 100000),
     };
 
-    if (scheduled_at) {
+    if (isAdmin && scheduled_at) {
       payload.scheduled_at = scheduled_at;
     }
 
-    if (attachments && Array.isArray(attachments)) {
+    if (isAdmin && attachments && Array.isArray(attachments)) {
       payload.attachments = attachments;
     }
 
@@ -128,11 +135,12 @@ export default async function handler(req, res) {
     const data = await resendResponse.json();
 
     if (!resendResponse.ok) {
-      return res.status(resendResponse.status).json(data);
+      return res.status(resendResponse.status).json({ error: sanitizeErrorMessage(data?.message || 'Błąd Resend API') });
     }
 
-    return res.status(200).json(data);
+    return res.status(200).json({ id: data?.id || null, ok: true });
   } catch (error) {
-    return res.status(500).json({ error: error?.message || 'Błąd serwera pocztowego' });
+    console.error('api/send-email error:', sanitizeErrorMessage(error?.message));
+    return res.status(500).json({ error: 'Błąd serwera pocztowego' });
   }
 }

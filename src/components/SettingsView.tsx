@@ -62,6 +62,7 @@ import {
   backendChangePassword,
   type AuthCredentials,
 } from '../lib/auth';
+import { getAuthHeaders } from '../lib/cloudState';
 import {
   getStoredResendKey,
   setStoredResendKey,
@@ -413,7 +414,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsSendingBrief(true);
     setEmailStatus({ type: null, message: '' });
     try {
-      const res = await fetch('/api/cron-morning-brief?force=true', { method: 'POST' });
+      const res = await fetch('/api/cron-morning-brief?force=true', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
         setEmailStatus({

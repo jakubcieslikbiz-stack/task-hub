@@ -3,10 +3,7 @@
 
 import crypto from 'node:crypto';
 import { emitTaskHubEvent } from './events.js';
-
-const FALLBACK_SUPABASE_URL = 'https://uaqmfuvqqmlkhjyufvyq.supabase.co';
-const FALLBACK_SUPABASE_ANON_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhcW1mdXZxcW1sa2hqeXVmdnlxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5OTUzNTcsImV4cCI6MjEwOTU3MTM1N30.3DnRobGK1NRZE7MCOnONRlnL-Zp0qlCgMe_ZcEV-WqA';
+import { getSupabaseServerConfig } from './supabaseServer.js';
 
 export const PUBLIC_BASE_URL = 'https://task-hub-pied-delta.vercel.app';
 export const UNIVERSAL_UPLOAD_URL = `${PUBLIC_BASE_URL}/upload`;
@@ -110,17 +107,7 @@ export function buildReviewSummaryServer(review) {
 }
 
 function getSupabaseConfig() {
-  const url =
-    process.env.VITE_SUPABASE_URL ||
-    process.env.VITE_SUPABASE_PROJECT_URL ||
-    process.env.SUPABASE_URL ||
-    FALLBACK_SUPABASE_URL;
-  const key =
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    FALLBACK_SUPABASE_ANON_KEY;
-  return { url, key };
+  return getSupabaseServerConfig();
 }
 
 export async function readStateKeyRest(key) {

@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getAuthHeaders, upsertPrivateState, fetchPrivateStateKeys } from './cloudState';
 
 export const CLIENT_GMAIL_SETTINGS_KEY = 'client_gmail_settings';
 const LOCAL_CLIENT_GMAIL_KEY = 'taskhub_client_gmail_settings';
@@ -56,26 +56,20 @@ export function saveLocalClientGmailSettings(settings: ClientGmailSettings): voi
 }
 
 export async function fetchClientGmailSettingsFromCloud(): Promise<ClientGmailSettings | null> {
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('taskhub_state')
-        .select('data')
-        .eq('key', CLIENT_GMAIL_SETTINGS_KEY)
-        .maybeSingle();
-
-      if (!error && data?.data) {
-        const s: ClientGmailSettings = {
-          webAppUrl: String(data.data.webAppUrl || ''),
-          secret: String(data.data.secret || ''),
-          senderEmail: String(data.data.senderEmail || STUDIO_SENDER_EMAIL),
-          updatedAt: data.data.updatedAt,
-        };
-        saveLocalClientGmailSettings(s);
-        return s;
-      }
-    } catch {}
-  }
+  try {
+    const map = await fetchPrivateStateKeys([CLIENT_GMAIL_SETTINGS_KEY]);
+    const data = map.get(CLIENT_GMAIL_SETTINGS_KEY);
+    if (data && typeof data === 'object') {
+      const s: ClientGmailSettings = {
+        webAppUrl: String(data.webAppUrl || ''),
+        secret: String(data.secret || ''),
+        senderEmail: String(data.senderEmail || STUDIO_SENDER_EMAIL),
+        updatedAt: data.updatedAt,
+      };
+      saveLocalClientGmailSettings(s);
+      return s;
+    }
+  } catch {}
   return getLocalClientGmailSettings();
 }
 
@@ -91,18 +85,9 @@ export async function saveClientGmailSettingsToCloud(
 
   saveLocalClientGmailSettings(payload);
 
-  if (!supabase) return { ok: false, error: 'Brak połączenia z Supabase.' };
-
   try {
-    const { error } = await supabase.from('taskhub_state').upsert(
-      {
-        key: CLIENT_GMAIL_SETTINGS_KEY,
-        data: payload,
-        updated_at: payload.updatedAt,
-      },
-      { onConflict: 'key' }
-    );
-    if (error) return { ok: false, error: error.message };
+    const res = await upsertPrivateState(CLIENT_GMAIL_SETTINGS_KEY, payload);
+    if (!res.ok) return { ok: false, error: res.error || 'Błąd zapisu ustawień Gmail.' };
     return { ok: true };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Błąd zapisu ustawień Gmail.' };
@@ -115,7 +100,7 @@ export async function testClientGmailConnection(
   try {
     const res = await fetch('/api/client-gmail', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         action: 'ping',
         webAppUrl: settings.webAppUrl.trim(),
@@ -146,7 +131,7 @@ export async function sendDirectClientEmail(params: {
   try {
     const res = await fetch('/api/client-gmail', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         action: 'send',
         to: params.to.trim(),

@@ -6,6 +6,14 @@ import type {
   Task,
 } from '../types';
 import { supabase } from './supabase';
+import { getAuthToken } from './auth';
+import {
+  deletePrivateStateKeys,
+  fetchPrivateStateKeys,
+  fetchPublicPortalResource,
+  savePublicReviewUpdate,
+  upsertPrivateState,
+} from './cloudState';
 import { DEFAULT_RECIPIENT_EMAIL, getStoredRecipientEmail, getStoredResendKey } from './email';
 
 export const CLIENT_REVIEWS_INDEX_KEY = 'client_reviews_index';
@@ -158,16 +166,11 @@ async function fetchReviewsIndexDetailed(): Promise<{
   items: ClientReviewIndexItem[];
   fromCloud: boolean;
 }> {
-  if (!supabase) return { items: getLocalReviewsIndex(), fromCloud: false };
   try {
-    const { data, error } = await supabase
-      .from('taskhub_state')
-      .select('data')
-      .eq('key', CLIENT_REVIEWS_INDEX_KEY)
-      .maybeSingle();
-
-    if (!error) {
-      const list = Array.isArray(data?.data) ? (data.data as ClientReviewIndexItem[]) : [];
+    const map = await fetchPrivateStateKeys([CLIENT_REVIEWS_INDEX_KEY]);
+    const raw = map.get(CLIENT_REVIEWS_INDEX_KEY);
+    if (Array.isArray(raw)) {
+      const list = raw as ClientReviewIndexItem[];
       saveLocalReviewsIndex(list);
       return { items: list, fromCloud: true };
     }
@@ -189,18 +192,9 @@ async function upsertReviewIndexEntry(entry: ClientReviewIndexItem): Promise<Cli
 
   saveLocalReviewsIndex(next);
 
-  // Guard: ONLY write back to cloud index when we successfully read the authoritative cloud index
-  // so a client browser experiencing a transient read error can NEVER wipe Jakub's other reviews!
-  if (supabase && fromCloud) {
+  if (fromCloud && getAuthToken()) {
     try {
-      await supabase.from('taskhub_state').upsert(
-        {
-          key: CLIENT_REVIEWS_INDEX_KEY,
-          data: next,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'key' }
-      );
+      await upsertPrivateState(CLIENT_REVIEWS_INDEX_KEY, next);
     } catch (err) {
       console.warn('upsertReviewIndexEntry cloud error:', err);
     }
@@ -211,25 +205,20 @@ async function upsertReviewIndexEntry(entry: ClientReviewIndexItem): Promise<Cli
 
 async function upsertReviewDocWithRetry(
   review: ClientReview,
-  nowIso: string
+  _nowIso: string
 ): Promise<{ ok: boolean; error?: string }> {
-  if (!supabase) {
-    return { ok: false, error: 'Brak połączenia z bazą Supabase' };
-  }
+  const isAdmin = Boolean(getAuthToken());
 
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      const { error } = await supabase.from('taskhub_state').upsert(
-        {
-          key: `${CLIENT_REVIEW_KEY_PREFIX}${review.token}`,
-          data: review,
-          updated_at: nowIso,
-        },
-        { onConflict: 'key' }
-      );
-      if (!error) return { ok: true };
-      if (attempt === 2) {
-        return { ok: false, error: error.message || 'Błąd zapisu w bazie Supabase' };
+      if (isAdmin) {
+        const res = await upsertPrivateState(`${CLIENT_REVIEW_KEY_PREFIX}${review.token}`, review);
+        if (res.ok) return { ok: true };
+        if (attempt === 2) return { ok: false, error: res.error || 'Błąd zapisu w chmurze' };
+      } else {
+        const res = await savePublicReviewUpdate(review.token, review);
+        if (res.ok) return { ok: true };
+        if (attempt === 2) return { ok: false, error: res.error || 'Błąd zapisu zmian klienta' };
       }
     } catch (err: any) {
       if (attempt === 2) {
@@ -243,6 +232,16 @@ async function upsertReviewDocWithRetry(
 }
 
 export async function loadClientReview(token: string): Promise<ClientReview | null> {
+  try {
+    const portalReview = await fetchPublicPortalResource<ClientReview>('review', { token });
+    if (portalReview) {
+      try {
+        localStorage.setItem(`${LOCAL_REVIEW_PREFIX}${token}`, JSON.stringify(portalReview));
+      } catch {}
+      return portalReview;
+    }
+  } catch {}
+
   if (supabase) {
     try {
       const { data, error } = await supabase
@@ -458,18 +457,9 @@ export async function saveShotImage(shotId: string, dataUrl: string): Promise<st
   const imageKey = `${CLIENT_REVIEW_IMG_PREFIX}${shotId}`;
   imageMemoryCache.set(imageKey, dataUrl);
 
-  if (supabase) {
-    const { error } = await supabase.from('taskhub_state').upsert(
-      {
-        key: imageKey,
-        data: { dataUrl },
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'key' }
-    );
-    if (error) {
-      throw new Error(error.message || 'Nie udało się zapisać ujęcia w chmurze.');
-    }
+  const res = await upsertPrivateState(imageKey, { dataUrl });
+  if (!res.ok) {
+    throw new Error(res.error || 'Nie udało się zapisać ujęcia w chmurze.');
   }
 
   return imageKey;
@@ -481,6 +471,17 @@ export async function loadShotImage(shot: ClientReviewShot): Promise<string | nu
 
   const cached = imageMemoryCache.get(shot.imageKey);
   if (cached) return cached;
+
+  try {
+    const portalImg = await fetchPublicPortalResource<{ dataUrl?: string }>('review_image', {
+      imageKey: shot.imageKey,
+    });
+    if (portalImg?.dataUrl) {
+      const url = String(portalImg.dataUrl);
+      imageMemoryCache.set(shot.imageKey, url);
+      return url;
+    }
+  } catch {}
 
   if (supabase) {
     try {
@@ -506,11 +507,7 @@ export async function loadShotImage(shot: ClientReviewShot): Promise<string | nu
 export async function deleteShotImage(imageKey?: string): Promise<void> {
   if (!imageKey) return;
   imageMemoryCache.delete(imageKey);
-  if (supabase) {
-    try {
-      await supabase.from('taskhub_state').delete().eq('key', imageKey);
-    } catch {}
-  }
+  await deletePrivateStateKeys([imageKey]).catch(() => {});
 }
 
 /**

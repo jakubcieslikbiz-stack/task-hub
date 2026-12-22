@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { parseEmailToTaskWithOpenAI, type ParsedEmailTask } from '../lib/ai';
+import { getAuthHeaders } from '../lib/cloudState';
 import {
   Mail,
   Inbox,
@@ -118,7 +119,7 @@ export const EmailInboxTestView: React.FC<EmailInboxTestViewProps> = ({
     setIsLoading(true);
     setErrorMessage(null);
     try {
-      const res = await fetch('/api/inbox?action=create');
+      const res = await fetch('/api/inbox?action=create', { headers: getAuthHeaders() });
       const data = await res.json();
       if (!res.ok || !data.token) {
         throw new Error(data.error || 'Nie udało się utworzyć adresu');
@@ -140,7 +141,9 @@ export const EmailInboxTestView: React.FC<EmailInboxTestViewProps> = ({
     if (!isSilent) setIsLoading(true);
     setErrorMessage(null);
     try {
-      const res = await fetch(`/api/inbox?action=get&token=${encodeURIComponent(targetToken)}`);
+      const res = await fetch(`/api/inbox?action=get&token=${encodeURIComponent(targetToken)}`, {
+        headers: getAuthHeaders(),
+      });
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || 'Błąd pobierania wiadomości');
@@ -170,7 +173,7 @@ export const EmailInboxTestView: React.FC<EmailInboxTestViewProps> = ({
     try {
       const res = await fetch('/api/inbox', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           action: 'simulate',
           token,

@@ -1,12 +1,14 @@
 // Vercel Cron Job: Daily Morning Briefing at 08:30 Europe/Warsaw
 // Scheduled in vercel.json: "30 7 * * *" (08:30 CET) — also triggerable manually via ?force=true
 
-import { createClient } from '@supabase/supabase-js';
+import {
+  applySecurityHeaders,
+  isAuthorizedCronOrAdmin,
+  sanitizeErrorMessage,
+} from './_lib/security.js';
+import { getSupabaseServerClient } from './_lib/supabaseServer.js';
 
 const DEFAULT_RECIPIENT_EMAIL = 'jakub.cieslik.biz@gmail.com';
-const FALLBACK_SUPABASE_URL = 'https://uaqmfuvqqmlkhjyufvyq.supabase.co';
-const FALLBACK_SUPABASE_ANON_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhcW1mdXZxcW1sa2hqeXVmdnlxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5OTUzNTcsImV4cCI6MjEwOTU3MTM1N30.3DnRobGK1NRZE7MCOnONRlnL-Zp0qlCgMe_ZcEV-WqA';
 
 function escapeHtml(str = '') {
   return String(str)
@@ -53,31 +55,24 @@ function diffDays(dateA, dateB) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  applySecurityHeaders(req, res, {
+    methods: 'GET, POST, OPTIONS',
+    headers: 'Content-Type, Authorization, X-TaskHub-Token',
+  });
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
   }
 
+  const authCheck = isAuthorizedCronOrAdmin(req);
+  if (!authCheck.ok) {
+    return res.status(authCheck.status).json({ error: authCheck.error });
+  }
+
   const isForce = req.query?.force === 'true' || req.body?.force === true;
 
   try {
-    const supabaseUrl =
-      process.env.VITE_SUPABASE_URL ||
-      process.env.VITE_SUPABASE_PROJECT_URL ||
-      process.env.SUPABASE_URL ||
-      FALLBACK_SUPABASE_URL;
-
-    const supabaseKey =
-      process.env.VITE_SUPABASE_ANON_KEY ||
-      process.env.VITE_SUPABASE_KEY ||
-      process.env.SUPABASE_ANON_KEY ||
-      FALLBACK_SUPABASE_ANON_KEY;
-
-    const supabase = createClient(supabaseUrl, supabaseKey);
+    const supabase = getSupabaseServerClient();
 
     const { data, error } = await supabase
       .from('taskhub_state')

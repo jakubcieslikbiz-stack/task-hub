@@ -3,10 +3,8 @@
 // and optionally dispatches an HMAC-SHA256 signed webhook if MCP_WEBHOOK_URL is configured.
 
 import crypto from 'node:crypto';
-
-const FALLBACK_SUPABASE_URL = 'https://uaqmfuvqqmlkhjyufvyq.supabase.co';
-const FALLBACK_SUPABASE_ANON_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhcW1mdXZxcW1sa2hqeXVmdnlxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5OTUzNTcsImV4cCI6MjEwOTU3MTM1N30.3DnRobGK1NRZE7MCOnONRlnL-Zp0qlCgMe_ZcEV-WqA';
+import { readStateKeyServer, upsertStateKeyServer } from './supabaseServer.js';
+import { sanitizeErrorMessage } from './security.js';
 
 export const MCP_EVENTS_KEY = 'mcp_events';
 const MAX_EVENTS_BUFFER = 200;
@@ -23,54 +21,16 @@ export const VALID_EVENT_TYPES = [
   'client_created',
   'client_updated',
   'client_merged',
+  'security_alert',
 ];
 
-function getSupabaseConfig() {
-  const url =
-    process.env.VITE_SUPABASE_URL ||
-    process.env.VITE_SUPABASE_PROJECT_URL ||
-    process.env.SUPABASE_URL ||
-    FALLBACK_SUPABASE_URL;
-  const key =
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    FALLBACK_SUPABASE_ANON_KEY;
-  return { url, key };
-}
-
 async function readEventsList() {
-  const { url, key } = getSupabaseConfig();
-  const res = await fetch(
-    `${url}/rest/v1/taskhub_state?key=eq.${encodeURIComponent(MCP_EVENTS_KEY)}&select=data`,
-    {
-      headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-      },
-    }
-  );
-  if (!res.ok) return [];
-  const rows = await res.json().catch(() => []);
-  return Array.isArray(rows) && Array.isArray(rows[0]?.data) ? rows[0].data : [];
+  const data = await readStateKeyServer(MCP_EVENTS_KEY);
+  return Array.isArray(data) ? data : [];
 }
 
 async function saveEventsList(events) {
-  const { url, key } = getSupabaseConfig();
-  await fetch(`${url}/rest/v1/taskhub_state?on_conflict=key`, {
-    method: 'POST',
-    headers: {
-      apikey: key,
-      Authorization: `Bearer ${key}`,
-      'Content-Type': 'application/json',
-      Prefer: 'resolution=merge-duplicates,return=minimal',
-    },
-    body: JSON.stringify({
-      key: MCP_EVENTS_KEY,
-      data: events,
-      updated_at: new Date().toISOString(),
-    }),
-  });
+  await upsertStateKeyServer(MCP_EVENTS_KEY, events);
 }
 
 async function dispatchOptionalWebhook(event) {
@@ -137,7 +97,7 @@ export async function emitTaskHubEvent(payload = {}) {
     await dispatchOptionalWebhook(event);
     return event;
   } catch (err) {
-    console.warn('emitTaskHubEvent warning:', err?.message || err);
+    console.warn('emitTaskHubEvent warning:', sanitizeErrorMessage(err?.message));
     return null;
   }
 }

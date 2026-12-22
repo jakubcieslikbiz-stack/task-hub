@@ -25,6 +25,7 @@ import {
   type ClientEmailTemplate,
 } from '../lib/clientReview';
 import { supabase } from '../lib/supabase';
+import { getAuthHeaders } from '../lib/cloudState';
 import {
   DEFAULT_TEST_RECIPIENT_EMAIL,
   sendDirectClientEmail,
@@ -202,7 +203,7 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
     let active = true;
     fetch('/api/drive-bridge', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         action: 'sync_task_review_from_drive',
         taskId: task.id,
@@ -565,7 +566,7 @@ export const ClientReviewModal: React.FC<ClientReviewModalProps> = ({
     try {
       const res = await fetch('/api/drive-bridge', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           action: 'sync_task_review_from_drive',
           taskId: task.id,

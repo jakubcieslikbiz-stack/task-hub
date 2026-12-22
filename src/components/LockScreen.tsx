@@ -20,6 +20,7 @@ import {
   saveStoredCredentials,
   setSessionAuthenticated,
   backendLogin,
+  backendVerifyToken,
   type AuthCredentials,
 } from '../lib/auth';
 import {
@@ -60,6 +61,11 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     try {
       const ok = await authenticateWithBiometrics();
       if (ok) {
+        const tokenStillValid = await backendVerifyToken();
+        if (!tokenStillValid) {
+          triggerErrorShake('Sesja bezpieczeństwa wygasła — wpisz raz hasło, aby odnowić dostęp Face ID na 7 dni.');
+          return;
+        }
         setSessionAuthenticated();
         onAuthenticated();
         return;
@@ -93,9 +99,12 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             setIsBioLoading(true);
             const ok = await authenticateWithBiometrics();
             if (ok) {
-              setSessionAuthenticated();
-              onAuthenticated();
-              return;
+              const tokenStillValid = await backendVerifyToken();
+              if (tokenStillValid) {
+                setSessionAuthenticated();
+                onAuthenticated();
+                return;
+              }
             }
           } catch (e) {
             console.log('Automatyczny Face ID wymaga pierwszego dotknięcia ekranu:', e);
@@ -202,7 +211,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
 
       try {
         // Główna walidacja na bezpiecznym backendzie Vercel Serverless
-        const result = await backendLogin(login.trim(), password);
+        const result = await backendLogin(login.trim(), password, enableBioOnLogin || hasBioCred);
         if (result?.success) {
           loginSuccess = true;
         }

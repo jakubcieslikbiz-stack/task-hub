@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import confetti from 'canvas-confetti';
 import { supabase } from '../lib/supabase';
+import { fetchPrivateStateKeys, upsertPrivateState } from '../lib/cloudState';
 
 export type PomodoroMode = 'focus' | 'short_break' | 'long_break';
 
@@ -224,32 +225,23 @@ export const PomodoroProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [selectedTaskId]);
 
   const syncTaskLogsToCloud = useCallback(async (logsToSync: Record<string, TaskTimeLog>) => {
-    if (!supabase) return;
     lastCloudSyncAtRef.current = Date.now();
     try {
-      await supabase.from('taskhub_state').upsert({
-        key: 'task_time_logs',
-        data: logsToSync,
-        updated_at: new Date().toISOString(),
-      });
+      await upsertPrivateState('task_time_logs', logsToSync);
     } catch {}
   }, []);
 
-  // Load & subscribe to Supabase task_time_logs on mount
+  // Load & subscribe to task_time_logs on mount
   useEffect(() => {
     const client = supabase;
-    if (!client) return;
     let mounted = true;
 
     (async () => {
       try {
-        const { data } = await client
-          .from('taskhub_state')
-          .select('data')
-          .eq('key', 'task_time_logs')
-          .maybeSingle();
-        if (mounted && data?.data && typeof data.data === 'object') {
-          const remote = data.data as Record<string, TaskTimeLog>;
+        const map = await fetchPrivateStateKeys(['task_time_logs']);
+        const remoteRaw = map.get('task_time_logs');
+        if (mounted && remoteRaw && typeof remoteRaw === 'object') {
+          const remote = remoteRaw as Record<string, TaskTimeLog>;
           setTaskTimeLogs((prev) => {
             const merged: Record<string, TaskTimeLog> = { ...remote };
             for (const [id, localLog] of Object.entries(prev)) {
@@ -263,6 +255,8 @@ export const PomodoroProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       } catch {}
     })();
+
+    if (!client) return () => { mounted = false; };
 
     const channel = client
       .channel('task_time_logs_sync')

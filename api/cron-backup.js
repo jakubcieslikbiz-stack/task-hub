@@ -1,41 +1,61 @@
 // Vercel Serverless Function / Cron Job to create monthly mid-month backup and email it
-import { createClient } from '@supabase/supabase-js';
+// STRICTLY PROTECTED: requires Vercel Cron auth (CRON_SECRET / x-vercel-cron) or Admin JWT.
+// SECURITY:
+// - Zero hardcoded API keys (reads RESEND_API_KEY env or cloud email_settings only).
+// - Never backs up credentials/secrets (auth, email_settings, drive_settings, client_gmail_settings).
+// - Supports AES-256-GCM encryption via BACKUP_ENCRYPTION_KEY (recommended for CRM/NIP/invoice data).
+
+import crypto from 'node:crypto';
+import {
+  applySecurityHeaders,
+  isAuthorizedCronOrAdmin,
+  sanitizeErrorMessage,
+} from './_lib/security.js';
+import { getSupabaseServerClient } from './_lib/supabaseServer.js';
 
 const DEFAULT_RECIPIENT_EMAIL = 'jakub.cieslik.biz@gmail.com';
-const FALLBACK_SUPABASE_URL = 'https://uaqmfuvqqmlkhjyufvyq.supabase.co';
-const FALLBACK_SUPABASE_ANON_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhcW1mdXZxcW1sa2hqeXVmdnlxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5OTUzNTcsImV4cCI6MjEwOTU3MTM1N30.3DnRobGK1NRZE7MCOnONRlnL-Zp0qlCgMe_ZcEV-WqA';
-const DEFAULT_KEY_B64 = 'cmVfZWkzVFpXTFdfR01Cd1VqTlZWUXRWWUw1b2Q0Z3E3dFpE';
-const DEFAULT_RESEND_KEY = Buffer.from(DEFAULT_KEY_B64, 'base64').toString('utf8');
+
+function encryptBackupJson(plainJsonString, passphrase) {
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const key = crypto.scryptSync(passphrase, salt, 32);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plainJsonString, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+
+  return JSON.stringify(
+    {
+      encrypted: true,
+      format: 'taskhub-encrypted-backup-v1',
+      alg: 'AES-256-GCM',
+      kdf: 'scrypt',
+      salt: salt.toString('base64'),
+      iv: iv.toString('base64'),
+      tag: tag.toString('base64'),
+      ciphertext: encrypted.toString('base64'),
+    },
+    null,
+    2
+  );
+}
 
 export default async function handler(req, res) {
-  // CORS headers
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
-  );
+  applySecurityHeaders(req, res, {
+    methods: 'GET, POST, OPTIONS',
+    headers: 'Content-Type, Authorization, X-TaskHub-Token',
+  });
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
   }
 
-  try {
-    const supabaseUrl =
-      process.env.VITE_SUPABASE_SUPABASE_URL ||
-      process.env.VITE_SUPABASE_URL ||
-      process.env.SUPABASE_URL ||
-      process.env.VITE_SUPABASE_PROJECT_URL ||
-      FALLBACK_SUPABASE_URL;
+  const authCheck = isAuthorizedCronOrAdmin(req);
+  if (!authCheck.ok) {
+    return res.status(authCheck.status).json({ error: authCheck.error });
+  }
 
-    const supabaseAnonKey =
-      process.env.VITE_SUPABASE_SUPABASE_ANON_KEY ||
-      process.env.VITE_SUPABASE_ANON_KEY ||
-      process.env.SUPABASE_ANON_KEY ||
-      process.env.VITE_SUPABASE_KEY ||
-      FALLBACK_SUPABASE_ANON_KEY;
+  try {
+    const supabaseClient = getSupabaseServerClient();
 
     let tasks = [];
     let notes = [];
@@ -49,42 +69,51 @@ export default async function handler(req, res) {
     let mortgagePayments = [];
     let lastBackupMonth = null;
     let cloudEmailSettings = null;
-    let supabaseClient = null;
 
     const now = new Date();
     const curYear = now.getFullYear();
     const curMonth = now.getMonth() + 1;
     const currentYm = `${curYear}-${String(curMonth).padStart(2, '0')}`;
 
-    // Try fetching live state from Supabase (skip heavy client review image rows)
-    if (supabaseUrl && supabaseAnonKey) {
-      supabaseClient = createClient(supabaseUrl, supabaseAnonKey);
-      const { data, error } = await supabaseClient
-        .from('taskhub_state')
-        .select('*')
-        .not('key', 'like', 'client_review_img:%')
-        .not('key', 'like', 'client_review:%');
+    const BACKUP_KEYS = [
+      'tasks',
+      'notes',
+      'costs',
+      'fixed_bills',
+      'monthly_bills',
+      'portfolio',
+      'clients',
+      'invoices',
+      'mortgage_config',
+      'mortgage_payments',
+      'last_backup_email_month',
+      'email_settings',
+    ];
 
-      if (!error && Array.isArray(data)) {
-        for (const item of data) {
-          if (item.key === 'tasks' && Array.isArray(item.data)) tasks = item.data;
-          if (item.key === 'notes' && Array.isArray(item.data)) notes = item.data;
-          if (item.key === 'costs' && item.data) costs = item.data;
-          if (item.key === 'fixed_bills' && Array.isArray(item.data)) fixedBills = item.data;
-          if (item.key === 'monthly_bills' && item.data) monthlyBills = item.data;
-          if (item.key === 'portfolio' && Array.isArray(item.data)) portfolio = item.data;
-          if (item.key === 'clients' && Array.isArray(item.data)) clients = item.data;
-          if (item.key === 'sales_invoices' && Array.isArray(item.data)) salesInvoices = item.data;
-          if (item.key === 'mortgage_config' && item.data) mortgageConfig = item.data;
-          if (item.key === 'mortgage_payments' && Array.isArray(item.data)) mortgagePayments = item.data;
-          if (item.key === 'last_backup_email_month') lastBackupMonth = item.data;
-          if (item.key === 'email_settings' && item.data) cloudEmailSettings = item.data;
-        }
+    const { data, error } = await supabaseClient
+      .from('taskhub_state')
+      .select('key, data')
+      .in('key', BACKUP_KEYS);
+
+    if (!error && Array.isArray(data)) {
+      for (const item of data) {
+        if (item.key === 'tasks' && Array.isArray(item.data)) tasks = item.data;
+        if (item.key === 'notes' && Array.isArray(item.data)) notes = item.data;
+        if (item.key === 'costs' && item.data) costs = item.data;
+        if (item.key === 'fixed_bills' && Array.isArray(item.data)) fixedBills = item.data;
+        if (item.key === 'monthly_bills' && item.data) monthlyBills = item.data;
+        if (item.key === 'portfolio' && Array.isArray(item.data)) portfolio = item.data;
+        if (item.key === 'clients' && Array.isArray(item.data)) clients = item.data;
+        if (item.key === 'invoices' && Array.isArray(item.data)) salesInvoices = item.data;
+        if (item.key === 'mortgage_config' && item.data) mortgageConfig = item.data;
+        if (item.key === 'mortgage_payments' && Array.isArray(item.data)) mortgagePayments = item.data;
+        if (item.key === 'last_backup_email_month') lastBackupMonth = item.data;
+        if (item.key === 'email_settings' && item.data) cloudEmailSettings = item.data;
       }
     }
 
-    // Stop if backup was ALREADY sent this month!
-    if (lastBackupMonth === currentYm && req.query?.force !== 'true') {
+    // Stop if backup was ALREADY sent this month (unless forced by authenticated admin)
+    if (lastBackupMonth === currentYm && !(authCheck.actor === 'admin' && req.query?.force === 'true')) {
       return res.status(200).json({
         success: true,
         skipped: true,
@@ -92,9 +121,29 @@ export default async function handler(req, res) {
       });
     }
 
-    const dateStr = now.toISOString().split('T')[0];
-    const filename = `taskhub-backup-${dateStr}.json`;
+    const resendApiKey = String(
+      process.env.RESEND_API_KEY ||
+        process.env.VITE_RESEND_API_KEY ||
+        cloudEmailSettings?.resendApiKey ||
+        ''
+    ).trim();
 
+    if (!resendApiKey) {
+      return res.status(500).json({
+        success: false,
+        error: 'Brak klucza RESEND_API_KEY (ustaw w zmiennych środowiskowych Vercel lub w Ustawieniach TaskHub).',
+      });
+    }
+
+    const recipient =
+      process.env.BACKUP_RECIPIENT_EMAIL ||
+      process.env.RESEND_RECIPIENT_EMAIL ||
+      cloudEmailSettings?.recipientEmail ||
+      DEFAULT_RECIPIENT_EMAIL;
+
+    const dateStr = now.toISOString().split('T')[0];
+
+    // Explicitly exclude credentials, secrets, API keys, and auth hashes from backup
     const backupObject = {
       version: 2,
       source: 'TaskHub Cloud Cron Backup',
@@ -111,22 +160,18 @@ export default async function handler(req, res) {
       mortgagePayments,
     };
 
-    const jsonString = JSON.stringify(backupObject, null, 2);
-    const base64Content = Buffer.from(jsonString, 'utf8').toString('base64');
-    const fileSizeBytes = Buffer.byteLength(jsonString, 'utf8');
+    const rawJson = JSON.stringify(backupObject, null, 2);
+    const encryptionKey = String(process.env.BACKUP_ENCRYPTION_KEY || '').trim();
+    const isEncrypted = encryptionKey.length >= 16;
+
+    const finalContent = isEncrypted ? encryptBackupJson(rawJson, encryptionKey) : rawJson;
+    const filename = isEncrypted
+      ? `taskhub-backup-${dateStr}.enc.json`
+      : `taskhub-backup-${dateStr}.json`;
+
+    const base64Content = Buffer.from(finalContent, 'utf8').toString('base64');
+    const fileSizeBytes = Buffer.byteLength(finalContent, 'utf8');
     const fileSizeFormatted = `${(fileSizeBytes / 1024).toFixed(1)} KB`;
-
-    const resendApiKey =
-      process.env.RESEND_API_KEY ||
-      process.env.VITE_RESEND_API_KEY ||
-      cloudEmailSettings?.resendApiKey ||
-      DEFAULT_RESEND_KEY;
-
-    const recipient =
-      process.env.BACKUP_RECIPIENT_EMAIL ||
-      process.env.RESEND_RECIPIENT_EMAIL ||
-      cloudEmailSettings?.recipientEmail ||
-      DEFAULT_RECIPIENT_EMAIL;
 
     const formattedDate = now.toLocaleDateString('pl-PL', {
       day: 'numeric',
@@ -134,23 +179,26 @@ export default async function handler(req, res) {
       year: 'numeric',
     });
 
+    const securityBadge = isEncrypted
+      ? `<p style="color: #7ec29a; font-size: 12px; margin-top: 12px;">🔒 Załącznik jest zaszyfrowany (AES-256-GCM). Odszyfrujesz go lokalnie skryptem <code>scripts/decrypt-backup.mjs</code> używając swojego <code>BACKUP_ENCRYPTION_KEY</code>.</p>`
+      : `<p style="color: #d99b5a; font-size: 12px; margin-top: 12px;">⚠️ Kopia nie jest zaszyfrowana. Ustaw zmienną <code>BACKUP_ENCRYPTION_KEY</code> w Vercel, aby automatycznie szyfrować załącznik AES-256-GCM.</p>`;
+
     const html = `
       <div style="margin: 0; padding: 24px; background-color: #0b0806; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #f5ede4;">
         <div style="max-width: 600px; margin: 0 auto; background-color: #140f0c; border: 1px solid #2e231c; border-radius: 20px; overflow: hidden; padding: 30px;">
           <h2 style="color: #d99b5a; margin-top: 0;">📦 Miesięczna Kopia Zapasowa TaskHub (Połowa Miesiąca)</h2>
           <p style="color: #c7b8aa; font-size: 14px; line-height: 1.6;">
-            Cześć Jakub! Poniżej comiesięczna, lekka kopia zapasowa Twojej bazy TaskHub wygenerowana w połowie miesiąca (15-tego).
+            Cześć Jakub! Poniżej comiesięczna kopia zapasowa Twojej bazy TaskHub wygenerowana w połowie miesiąca (bez haseł i kluczy API).
           </p>
           <ul style="color: #f5ede4; font-size: 13px; line-height: 1.8;">
             <li>Data wygenerowania: <strong>${formattedDate}</strong></li>
-            <li>Rozmiar pliku JSON: <strong>${fileSizeFormatted}</strong></li>
+            <li>Rozmiar pliku: <strong>${fileSizeFormatted}</strong></li>
             <li>Liczba zleceń: <strong>${tasks.length}</strong></li>
-            <li>Liczba notatek: <strong>${notes.length}</strong></li>
-            <li>Opłaty stałe: <strong>${fixedBills.length}</strong></li>
+            <li>Liczba klientów CRM: <strong>${clients.length}</strong></li>
+            <li>Liczba faktur: <strong>${salesInvoices.length}</strong></li>
+            <li>Szyfrowanie załącznika: <strong>${isEncrypted ? 'AES-256-GCM (aktywne)' : 'wyłączone'}</strong></li>
           </ul>
-          <p style="color: #7a6b5e; font-size: 12px; margin-top: 24px;">
-            Plik JSON znajduje się w załączniku. Możesz go zaimportować w aplikacji w Ustawienia -> Kopia Zapasowa.
-          </p>
+          ${securityBadge}
         </div>
       </div>
     `;
@@ -158,13 +206,13 @@ export default async function handler(req, res) {
     const resendResp = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${resendApiKey.trim()}`,
+        Authorization: `Bearer ${resendApiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
         from: 'TaskHub <onboarding@resend.dev>',
         to: [recipient],
-        subject: `📦 [TaskHub] Miesięczna kopia zapasowa (${formattedDate} • Połowa miesiąca)`,
+        subject: `📦 [TaskHub] Miesięczna kopia zapasowa (${formattedDate}${isEncrypted ? ' • Szyfrowana' : ''})`,
         html,
         attachments: [
           {
@@ -175,36 +223,36 @@ export default async function handler(req, res) {
       }),
     });
 
-    const data = await resendResp.json();
+    const dataRes = await resendResp.json();
     if (!resendResp.ok) {
-      return res.status(resendResp.status).json({ success: false, error: data });
+      return res.status(resendResp.status).json({
+        success: false,
+        error: sanitizeErrorMessage(dataRes?.message || 'Błąd Resend API'),
+      });
     }
 
-    // Record month sent to Supabase so it NEVER sends again this month
-    if (supabaseClient) {
-      try {
-        await supabaseClient.from('taskhub_state').upsert(
-          {
-            key: 'last_backup_email_month',
-            data: currentYm,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'key' }
-        );
-      } catch (upsertErr) {
-        console.warn('Failed to upsert last_backup_email_month:', upsertErr);
-      }
-    }
+    try {
+      await supabaseClient.from('taskhub_state').upsert(
+        {
+          key: 'last_backup_email_month',
+          data: currentYm,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'key' }
+      );
+    } catch {}
 
     return res.status(200).json({
       success: true,
-      emailId: data.id,
-      recipient,
+      emailId: dataRes.id,
       filename,
+      encrypted: isEncrypted,
       size: fileSizeFormatted,
       tasksCount: tasks.length,
+      clientsCount: clients.length,
     });
   } catch (error) {
-    return res.status(500).json({ error: error?.message || 'Błąd generowania kopii' });
+    console.error('api/cron-backup error:', sanitizeErrorMessage(error?.message));
+    return res.status(500).json({ error: 'Błąd generowania kopii zapasowej' });
   }
 }

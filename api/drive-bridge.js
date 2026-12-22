@@ -2,11 +2,19 @@
 // Verifies client upload tokens in Supabase and communicates with Jakub's private Google Apps Script Web App
 // so client files stream directly into a dedicated Google Drive folder (supporting large DWG/PDF/SKP/ZIP files).
 
+import crypto from 'node:crypto';
 import { emitTaskHubEvent } from './_lib/events.js';
-
-const FALLBACK_SUPABASE_URL = 'https://uaqmfuvqqmlkhjyufvyq.supabase.co';
-const FALLBACK_SUPABASE_ANON_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhcW1mdXZxcW1sa2hqeXVmdnlxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5OTUzNTcsImV4cCI6MjEwOTU3MTM1N30.3DnRobGK1NRZE7MCOnONRlnL-Zp0qlCgMe_ZcEV-WqA';
+import {
+  applySecurityHeaders,
+  checkIpRateLimit,
+  constantTimeEqualStr,
+  generateCryptoToken,
+  getClientIp,
+  isSafeAppsScriptUrl,
+  requireAdminSession,
+  sanitizeErrorMessage,
+} from './_lib/security.js';
+import { readStateKeyServer, upsertStateKeyServer } from './_lib/supabaseServer.js';
 
 const DEFAULT_RECIPIENT = 'jakub.cieslik.biz@gmail.com';
 const DEFAULT_ROOT_FOLDER = 'JC Studio – Materiały od klientów';
@@ -23,12 +31,7 @@ function extractFolderIdFromUrl(url) {
 }
 
 function generateReviewTokenServer() {
-  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
-  let out = 'jc-';
-  for (let i = 0; i < 12; i++) {
-    out += alphabet[Math.floor(Math.random() * alphabet.length)];
-  }
-  return out;
+  return generateCryptoToken('jc', 16);
 }
 
 function cleanShotTitle(fileName) {
@@ -226,62 +229,18 @@ async function syncShotsIntoClientReview({
   };
 }
 
-function getSupabaseConfig() {
-  const url =
-    process.env.VITE_SUPABASE_URL ||
-    process.env.VITE_SUPABASE_PROJECT_URL ||
-    process.env.SUPABASE_URL ||
-    FALLBACK_SUPABASE_URL;
-  const key =
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    FALLBACK_SUPABASE_ANON_KEY;
-  return { url, key };
-}
-
 async function readStateKey(key) {
-  const { url, key: apiKey } = getSupabaseConfig();
-  const res = await fetch(
-    `${url}/rest/v1/taskhub_state?key=eq.${encodeURIComponent(key)}&select=data`,
-    {
-      headers: {
-        apikey: apiKey,
-        Authorization: `Bearer ${apiKey}`,
-      },
-    }
-  );
-  if (!res.ok) return null;
-  const rows = await res.json();
-  if (Array.isArray(rows) && rows.length > 0) {
-    return rows[0]?.data ?? null;
-  }
-  return null;
+  return readStateKeyServer(key);
 }
 
 async function upsertStateKey(key, data) {
-  const { url, key: apiKey } = getSupabaseConfig();
-  const res = await fetch(`${url}/rest/v1/taskhub_state?on_conflict=key`, {
-    method: 'POST',
-    headers: {
-      apikey: apiKey,
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      Prefer: 'resolution=merge-duplicates,return=minimal',
-    },
-    body: JSON.stringify({
-      key,
-      data,
-      updated_at: new Date().toISOString(),
-    }),
-  });
-  if (!res.ok) {
-    const txt = await res.text().catch(() => '');
-    throw new Error(`Supabase upsert error (${res.status}): ${txt}`);
-  }
+  await upsertStateKeyServer(key, data);
 }
 
 async function callAppsScript(webAppUrl, payload) {
+  if (!isSafeAppsScriptUrl(webAppUrl)) {
+    throw new Error('Dozwolone są wyłącznie adresy https://script.google.com/macros/s/...');
+  }
   const response = await fetch(webAppUrl, {
     method: 'POST',
     redirect: 'follow',
@@ -484,13 +443,10 @@ async function sendUploadNotificationEmail({
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Content-Type, Authorization'
-  );
+  applySecurityHeaders(req, res, {
+    methods: 'POST, OPTIONS',
+    headers: 'Content-Type, Authorization, X-TaskHub-Token',
+  });
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -500,9 +456,29 @@ export default async function handler(req, res) {
     return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
   }
 
+  const ip = getClientIp(req);
+  const rate = checkIpRateLimit('api_drive_bridge', ip, 60);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec));
+    return res.status(429).json({ ok: false, error: 'Zbyt wiele zapytań. Spróbuj za chwilę.' });
+  }
+
   try {
     const body = req.body || {};
     const { action } = body;
+
+    // Admin-only actions MUST have a valid session JWT from /api/auth
+    const ADMIN_DRIVE_ACTIONS = new Set([
+      'ping',
+      'sync_task_review_from_drive',
+      'sync_all_from_drive',
+    ]);
+    if (ADMIN_DRIVE_ACTIONS.has(action)) {
+      const session = requireAdminSession(req);
+      if (!session.ok) {
+        return res.status(session.status).json({ ok: false, error: session.error });
+      }
+    }
 
     // 1. Check whether Google Drive bridge is configured (public-safe, never exposes secret/URL)
     if (action === 'status') {
@@ -674,7 +650,7 @@ export default async function handler(req, res) {
     // 2C. Automatic 5-minute trigger callback from Google Apps Script (autoSyncPreviewFolders)
     if (action === 'sync_from_drive_trigger') {
       const driveSettings = await readStateKey(DRIVE_SETTINGS_KEY);
-      if (!driveSettings?.secret || body.secret !== driveSettings.secret) {
+      if (!driveSettings?.secret || !body.secret || !constantTimeEqualStr(body.secret, driveSettings.secret)) {
         return res.status(403).json({ ok: false, error: 'Brak autoryzacji (nieprawidłowy secret).' });
       }
 
@@ -952,7 +928,7 @@ export default async function handler(req, res) {
         );
         if (!already) {
           mergedFiles.push({
-            id: f.id || `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            id: f.id || `file-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
             name: String(f.name),
             size: Number(f.size) || 0,
             mimeType: f.mimeType || 'application/octet-stream',
@@ -1069,7 +1045,7 @@ export default async function handler(req, res) {
           };
           await upsertStateKey('tasks', tasksList);
         } else {
-          const newTaskId = `upload-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          const newTaskId = `upload-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
           linkedTaskId = newTaskId;
           createdNewTask = true;
           const newTask = {
@@ -1177,9 +1153,10 @@ export default async function handler(req, res) {
 
     return res.status(400).json({ ok: false, error: `Nieznana akcja: ${action}` });
   } catch (error) {
+    console.error('api/drive-bridge error:', sanitizeErrorMessage(error?.message));
     return res.status(500).json({
       ok: false,
-      error: error?.message || 'Błąd serwera podczas komunikacji z Dyskiem Google.',
+      error: sanitizeErrorMessage(error?.message || 'Błąd serwera podczas komunikacji z Dyskiem Google.'),
     });
   }
 }

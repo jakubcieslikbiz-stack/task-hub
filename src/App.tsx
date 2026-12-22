@@ -95,8 +95,17 @@ import {
   saveStoredCredentials,
   isSessionAuthenticated,
   clearSessionAuthentication,
+  backendCheckAuthStatus,
+  DEFAULT_LOGIN_HASH,
   type AuthCredentials,
 } from './lib/auth';
+import {
+  fetchAllPrivateState,
+  fetchPrivateStateKeys,
+  getAuthHeaders,
+  upsertPrivateState,
+  upsertPrivateStateBatch,
+} from './lib/cloudState';
 import { Cloud, CloudOff, RefreshCw, Lock, Loader2, Settings, Bell } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import {
@@ -701,51 +710,67 @@ export function App() {
     }
   }, [apiKey]);
 
-  // Step 1: When locked, fetch ONLY `auth` credentials from Supabase (never fetch private panel data before login!)
+  // Step 1: When locked, check ONLY boolean isConfigured via /api/auth (never fetch password hash/salt or private data!)
   useEffect(() => {
-    if (!supabase) {
-      setIsInitialAuthChecked(true);
-      return;
-    }
     if (isAuthenticated) {
       setIsInitialAuthChecked(true);
       return;
     }
 
     let mounted = true;
-    supabase
-      .from('taskhub_state')
-      .select('data')
-      .eq('key', 'auth')
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (!mounted) return;
-        if (!error && data?.data?.hash && data?.data?.salt) {
-          setAuthCredentials(data.data);
-          saveStoredCredentials(data.data);
+    (async () => {
+      const status = await backendCheckAuthStatus();
+      if (!mounted) return;
+      if (status.ok) {
+        if (status.isConfigured && !getStoredCredentials()) {
+          // Placeholder marker so LockScreen shows Login (never Setup); real verification happens on /api/auth
+          setAuthCredentials({
+            loginHash: DEFAULT_LOGIN_HASH,
+            hash: 'server-verified',
+            salt: 'server-verified',
+            updatedAt: new Date().toISOString(),
+          });
         }
         setIsInitialAuthChecked(true);
-      });
+        return;
+      }
+
+      // Offline / local Vite dev fallback only
+      if (supabase) {
+        try {
+          const { data, error } = await supabase
+            .from('taskhub_state')
+            .select('data')
+            .eq('key', 'auth')
+            .maybeSingle();
+          if (mounted && !error && data?.data?.hash && data?.data?.salt) {
+            setAuthCredentials(data.data);
+            saveStoredCredentials(data.data);
+          }
+        } catch {}
+      }
+      if (mounted) setIsInitialAuthChecked(true);
+    })();
 
     return () => {
       mounted = false;
     };
   }, [isAuthenticated]);
 
-  // Step 2: Load private TaskHub data & subscribe to Realtime ONLY after user is authenticated
+  // Step 2: Load private TaskHub data via JWT-authenticated /api/state ONLY after user is authenticated
   useEffect(() => {
-    if (!supabase || !isAuthenticated) return;
+    if (!isAuthenticated) return;
 
     async function loadRemoteData() {
       isInitialRemoteLoad.current = true;
       setIsSyncing(true);
       try {
-        const { data, error } = await supabase!
-          .from('taskhub_state')
-          .select('key, data')
-          .not('key', 'like', 'client_review_img:%')
-          .not('key', 'like', 'client_review:%')
-          .not('key', 'like', 'client_upload:%');
+        const { rows: data, error, unauthorized } = await fetchAllPrivateState();
+        if (unauthorized) {
+          clearSessionAuthentication();
+          setIsAuthenticated(false);
+          return;
+        }
 
         if (!error && data && data.length > 0) {
           const tasksRow = data.find((r) => r.key === 'tasks');
@@ -840,11 +865,7 @@ export function App() {
             setFixedBills(normalizedBills);
             saveStoredFixedBills(normalizedBills);
             if (JSON.stringify(normalizedBills) !== JSON.stringify(fixedBillsRow.data)) {
-              await supabase!.from('taskhub_state').upsert({
-                key: 'fixed_bills',
-                data: normalizedBills,
-                updated_at: new Date().toISOString(),
-              });
+              await upsertPrivateState('fixed_bills', normalizedBills);
             }
           }
           {
@@ -897,11 +918,7 @@ export function App() {
             );
             setGoals2027(cleanedRemote);
             if (cleanedRemote.length !== goals2027Row.data.length) {
-              await supabase!.from('taskhub_state').upsert({
-                key: 'goals_2027',
-                data: cleanedRemote,
-                updated_at: new Date().toISOString(),
-              });
+              await upsertPrivateState('goals_2027', cleanedRemote);
             }
           }
           if (goals2027TrackerRow && goals2027TrackerRow.data) {
@@ -921,11 +938,7 @@ export function App() {
           } else {
             const localReps = getStoredMonthlyReports();
             if (localReps.length > 0) {
-              await supabase!.from('taskhub_state').upsert({
-                key: 'monthly_reports',
-                data: localReps,
-                updated_at: new Date().toISOString(),
-              });
+              await upsertPrivateState('monthly_reports', localReps);
             }
           }
           if (authRow && authRow.data && authRow.data.hash && authRow.data.salt) {
@@ -934,7 +947,7 @@ export function App() {
           }
           setCloudSynced(true);
         } else if (data && data.length === 0) {
-          await supabase!.from('taskhub_state').upsert([
+          await upsertPrivateStateBatch([
             { key: 'tasks', data: tasks },
             { key: 'notes', data: notes },
             { key: 'costs', data: costs },
@@ -960,6 +973,8 @@ export function App() {
     }
 
     loadRemoteData();
+
+    if (!supabase) return;
 
     // Listen to real-time updates from other devices (e.g. phone <-> pc)
     const channel = supabase
@@ -1051,62 +1066,41 @@ export function App() {
     };
   }, [isAuthenticated]);
 
-  // Sync helpers
+  // Sync helpers (routed through JWT-authenticated /api/state)
   const syncFixedBillsToCloud = useCallback(async (updatedBills: FixedBillItem[]) => {
-    if (!supabase || isInitialRemoteLoad.current) return;
+    if (isInitialRemoteLoad.current) return;
     try {
-      await supabase.from('taskhub_state').upsert({
-        key: 'fixed_bills',
-        data: updatedBills,
-        updated_at: new Date().toISOString(),
-      });
-      setCloudSynced(true);
+      const res = await upsertPrivateState('fixed_bills', updatedBills);
+      if (res.ok) setCloudSynced(true);
     } catch {}
   }, []);
 
   const flushMonthlyBillsToCloud = useCallback(async () => {
-    if (!supabase || isInitialRemoteLoad.current) return;
+    if (isInitialRemoteLoad.current) return;
     if (monthlyBillsInFlightRef.current) return;
     if (pendingBillMutationsRef.current.size === 0) return;
 
     monthlyBillsInFlightRef.current = true;
     try {
       while (pendingBillMutationsRef.current.size > 0) {
-        // Zrób migawkę oczekujących mutacji i wyczyść kolejkę — nowe kliknięcia w trakcie requestu wpadną do następnego cyklu
         const batch = new Map(pendingBillMutationsRef.current);
         pendingBillMutationsRef.current.clear();
 
         try {
-          // 1. Pobierz najnowszy stan z chmury (atomowy read-merge-write, aby nigdy nie nadpisać zmian z innego urządzenia!)
-          const { data: remoteRow, error: fetchError } = await supabase
-            .from('taskhub_state')
-            .select('data')
-            .eq('key', 'monthly_bills')
-            .maybeSingle();
-
+          const remoteMap = await fetchPrivateStateKeys(['monthly_bills']);
+          const remoteRaw = remoteMap.get('monthly_bills');
           const remoteData =
-            !fetchError && remoteRow?.data && typeof remoteRow.data === 'object'
-              ? (remoteRow.data as MonthlyBillsData)
+            remoteRaw && typeof remoteRaw === 'object'
+              ? (remoteRaw as MonthlyBillsData)
               : monthlyBillsRef.current;
 
           const { merged } = mergeMonthlyBillsSafe(remoteData, monthlyBillsRef.current, batch);
 
-          const { error: upsertError } = await supabase
-            .from('taskhub_state')
-            .upsert(
-              {
-                key: 'monthly_bills',
-                data: merged,
-                updated_at: new Date().toISOString(),
-              },
-              { onConflict: 'key' }
-            );
-
-          if (upsertError) {
-            throw upsertError;
+          const saveRes = await upsertPrivateState('monthly_bills', merged);
+          if (!saveRes.ok) {
+            throw new Error(saveRes.error || 'Błąd zapisu rachunków');
           }
 
-          // Zaktualizuj stan lokalny o zmergowany wynik z chmury + ewentualne mutacje, które wpadły w trakcie zapisu
           const { merged: latestLocal } = mergeMonthlyBillsSafe(
             merged,
             null,
@@ -1118,7 +1112,6 @@ export function App() {
           setCloudSynced(true);
         } catch (err) {
           console.warn('Nie udało się zapisać opłat do chmury — ponowię automatycznie:', err);
-          // Przywróć niezapisane mutacje do kolejki (bez nadpisywania jeszcze nowszych edycji)
           for (const [k, v] of batch.entries()) {
             if (!pendingBillMutationsRef.current.has(k)) {
               pendingBillMutationsRef.current.set(k, v);
@@ -1137,7 +1130,7 @@ export function App() {
   const syncMonthlyBillsToCloud = useCallback(
     (_updatedData: MonthlyBillsData, immediate = false) => {
       lastLocalMonthlyBillsEditAtRef.current = Date.now();
-      if (!supabase || isInitialRemoteLoad.current) return;
+      if (isInitialRemoteLoad.current) return;
 
       if (monthlyBillsSyncTimerRef.current !== null) {
         window.clearTimeout(monthlyBillsSyncTimerRef.current);
@@ -1181,14 +1174,10 @@ export function App() {
   }, [flushMonthlyBillsToCloud]);
 
   const syncGoals2027ToCloud = useCallback(async (updatedGoals: YearlyGoal[]) => {
-    if (!supabase || isInitialRemoteLoad.current) return;
+    if (isInitialRemoteLoad.current) return;
     try {
-      await supabase.from('taskhub_state').upsert({
-        key: 'goals_2027',
-        data: updatedGoals,
-        updated_at: new Date().toISOString(),
-      });
-      setCloudSynced(true);
+      const res = await upsertPrivateState('goals_2027', updatedGoals);
+      if (res.ok) setCloudSynced(true);
     } catch {}
   }, []);
 
@@ -1201,14 +1190,10 @@ export function App() {
   );
 
   const syncGoals2027TrackerToCloud = useCallback(async (updatedTracker: Goals2027Tracker) => {
-    if (!supabase || isInitialRemoteLoad.current) return;
+    if (isInitialRemoteLoad.current) return;
     try {
-      await supabase.from('taskhub_state').upsert({
-        key: 'goals_2027_tracker',
-        data: updatedTracker,
-        updated_at: new Date().toISOString(),
-      });
-      setCloudSynced(true);
+      const res = await upsertPrivateState('goals_2027_tracker', updatedTracker);
+      if (res.ok) setCloudSynced(true);
     } catch {}
   }, []);
 
@@ -1220,56 +1205,40 @@ export function App() {
     [syncGoals2027TrackerToCloud]
   );
   const syncTasksToCloud = useCallback(async (updatedTasks: Task[]) => {
-    if (!supabase || isInitialRemoteLoad.current) return;
+    if (isInitialRemoteLoad.current) return;
     try {
-      await supabase.from('taskhub_state').upsert({
-        key: 'tasks',
-        data: updatedTasks,
-        updated_at: new Date().toISOString(),
-      });
-      setCloudSynced(true);
+      const res = await upsertPrivateState('tasks', updatedTasks);
+      if (res.ok) setCloudSynced(true);
     } catch {
       // fallback to local
     }
   }, []);
 
   const syncNotesToCloud = useCallback(async (updatedNotes: Note[]) => {
-    if (!supabase || isInitialRemoteLoad.current) return;
+    if (isInitialRemoteLoad.current) return;
     try {
-      await supabase.from('taskhub_state').upsert({
-        key: 'notes',
-        data: updatedNotes,
-        updated_at: new Date().toISOString(),
-      });
-      setCloudSynced(true);
+      const res = await upsertPrivateState('notes', updatedNotes);
+      if (res.ok) setCloudSynced(true);
     } catch {
       // fallback to local
     }
   }, []);
 
   const syncCostsToCloud = useCallback(async (updatedCosts: MonthlyCosts) => {
-    if (!supabase || isInitialRemoteLoad.current) return;
+    if (isInitialRemoteLoad.current) return;
     try {
-      await supabase.from('taskhub_state').upsert({
-        key: 'costs',
-        data: updatedCosts,
-        updated_at: new Date().toISOString(),
-      });
-      setCloudSynced(true);
+      const res = await upsertPrivateState('costs', updatedCosts);
+      if (res.ok) setCloudSynced(true);
     } catch {
       // fallback to local
     }
   }, []);
 
   const syncPortfolioToCloud = useCallback(async (updatedPortfolio: PortfolioProject[]) => {
-    if (!supabase || isInitialRemoteLoad.current) return;
+    if (isInitialRemoteLoad.current) return;
     try {
-      await supabase.from('taskhub_state').upsert({
-        key: 'portfolio',
-        data: updatedPortfolio,
-        updated_at: new Date().toISOString(),
-      });
-      setCloudSynced(true);
+      const res = await upsertPrivateState('portfolio', updatedPortfolio);
+      if (res.ok) setCloudSynced(true);
     } catch {
       // fallback to local
     }
@@ -2576,7 +2545,7 @@ export function App() {
 
     fetch('/api/drive-bridge', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ action: 'sync_all_from_drive' }),
     })
       .then((r) => r.json())
@@ -3393,13 +3362,7 @@ export function App() {
                 );
                 setInvoices(updatedInvoices);
                 try { localStorage.setItem('taskhub_invoices', JSON.stringify(updatedInvoices)); } catch {}
-                if (supabase) {
-                  await supabase.from('taskhub_state').upsert({
-                    key: 'invoices',
-                    data: updatedInvoices,
-                    updated_at: nowIso,
-                  }, { onConflict: 'key' });
-                }
+                await upsertPrivateState('invoices', updatedInvoices);
                 if (nextPaid && target.taskId) {
                   const linked = tasks.find((t) => t.id === target.taskId);
                   if (linked && !linked.isPaid) {
@@ -3422,15 +3385,9 @@ export function App() {
               tasks={tasks}
               clientReviewsIndex={clientReviewsIndex}
               onSaveClients={async (nextClients) => {
-                const nowIso = new Date().toISOString();
                 setClients(nextClients);
                 try { localStorage.setItem('taskhub_clients', JSON.stringify(nextClients)); } catch {}
-                if (supabase) {
-                  await supabase.from('taskhub_state').upsert(
-                    { key: 'clients', data: nextClients, updated_at: nowIso },
-                    { onConflict: 'key' }
-                  );
-                }
+                await upsertPrivateState('clients', nextClients);
               }}
               onMergeClients={async (sourceClientId, targetClientId) => {
                 const nowIso = new Date().toISOString();
@@ -3472,16 +3429,11 @@ export function App() {
                   localStorage.setItem('taskhub_clients', JSON.stringify(nextClients));
                   localStorage.setItem('taskhub_invoices', JSON.stringify(nextInvoices));
                 } catch {}
-                if (supabase) {
-                  await supabase.from('taskhub_state').upsert(
-                    [
-                      { key: 'clients', data: nextClients, updated_at: nowIso },
-                      { key: 'invoices', data: nextInvoices, updated_at: nowIso },
-                      { key: 'tasks', data: nextTasks, updated_at: nowIso },
-                    ],
-                    { onConflict: 'key' }
-                  );
-                }
+                await upsertPrivateStateBatch([
+                  { key: 'clients', data: nextClients },
+                  { key: 'invoices', data: nextInvoices },
+                  { key: 'tasks', data: nextTasks },
+                ]);
               }}
               onToggleInvoicePaid={async (invoiceId: string) => {
                 const nowIso = new Date().toISOString();
@@ -3501,12 +3453,7 @@ export function App() {
                 );
                 setInvoices(updatedInvoices);
                 try { localStorage.setItem('taskhub_invoices', JSON.stringify(updatedInvoices)); } catch {}
-                if (supabase) {
-                  await supabase.from('taskhub_state').upsert(
-                    { key: 'invoices', data: updatedInvoices, updated_at: nowIso },
-                    { onConflict: 'key' }
-                  );
-                }
+                await upsertPrivateState('invoices', updatedInvoices);
                 if (nextPaid && target.taskId) {
                   const linked = tasks.find((t) => t.id === target.taskId);
                   if (linked && !linked.isPaid) {

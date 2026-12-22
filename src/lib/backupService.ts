@@ -1,5 +1,6 @@
 import type { Task, MonthlyCosts, FixedBillItem, MonthlyBillsData } from '../types';
 import { sendEmailWithAttachment, getStoredRecipientEmail } from './email';
+import { upsertPrivateState } from './cloudState';
 import { supabase } from './supabase';
 
 export const STORAGE_KEY_LAST_BACKUP = 'taskhub_last_backup_email_month';
@@ -67,19 +68,10 @@ export function setLastBackupSentMonth(ym: string): void {
 
 export async function recordLastBackupSentMonthCloud(ym: string): Promise<void> {
   setLastBackupSentMonth(ym);
-  if (supabase) {
-    try {
-      await supabase.from('taskhub_state').upsert(
-        {
-          key: 'last_backup_email_month',
-          data: ym,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'key' }
-      );
-    } catch (err) {
-      console.warn('Could not record backup month to Supabase:', err);
-    }
+  try {
+    await upsertPrivateState('last_backup_email_month', ym);
+  } catch (err) {
+    console.warn('Could not record backup month to cloud:', err);
   }
 }
 
