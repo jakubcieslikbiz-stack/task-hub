@@ -2,6 +2,9 @@
 import { createClient } from '@supabase/supabase-js';
 
 const DEFAULT_RECIPIENT_EMAIL = 'jakub.cieslik.biz@gmail.com';
+const FALLBACK_SUPABASE_URL = 'https://uaqmfuvqqmlkhjyufvyq.supabase.co';
+const FALLBACK_SUPABASE_ANON_KEY =
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhcW1mdXZxcW1sa2hqeXVmdnlxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5OTUzNTcsImV4cCI6MjEwOTU3MTM1N30.3DnRobGK1NRZE7MCOnONRlnL-Zp0qlCgMe_ZcEV-WqA';
 const DEFAULT_KEY_B64 = 'cmVfZWkzVFpXTFdfR01Cd1VqTlZWUXRWWUw1b2Q0Z3E3dFpE';
 const DEFAULT_RESEND_KEY = Buffer.from(DEFAULT_KEY_B64, 'base64').toString('utf8');
 
@@ -25,14 +28,14 @@ export default async function handler(req, res) {
       process.env.VITE_SUPABASE_URL ||
       process.env.SUPABASE_URL ||
       process.env.VITE_SUPABASE_PROJECT_URL ||
-      '';
+      FALLBACK_SUPABASE_URL;
 
     const supabaseAnonKey =
       process.env.VITE_SUPABASE_SUPABASE_ANON_KEY ||
       process.env.VITE_SUPABASE_ANON_KEY ||
       process.env.SUPABASE_ANON_KEY ||
       process.env.VITE_SUPABASE_KEY ||
-      '';
+      FALLBACK_SUPABASE_ANON_KEY;
 
     let tasks = [];
     let notes = [];
@@ -40,6 +43,10 @@ export default async function handler(req, res) {
     let fixedBills = [];
     let monthlyBills = {};
     let portfolio = [];
+    let clients = [];
+    let salesInvoices = [];
+    let mortgageConfig = null;
+    let mortgagePayments = [];
     let lastBackupMonth = null;
     let cloudEmailSettings = null;
     let supabaseClient = null;
@@ -66,6 +73,10 @@ export default async function handler(req, res) {
           if (item.key === 'fixed_bills' && Array.isArray(item.data)) fixedBills = item.data;
           if (item.key === 'monthly_bills' && item.data) monthlyBills = item.data;
           if (item.key === 'portfolio' && Array.isArray(item.data)) portfolio = item.data;
+          if (item.key === 'clients' && Array.isArray(item.data)) clients = item.data;
+          if (item.key === 'sales_invoices' && Array.isArray(item.data)) salesInvoices = item.data;
+          if (item.key === 'mortgage_config' && item.data) mortgageConfig = item.data;
+          if (item.key === 'mortgage_payments' && Array.isArray(item.data)) mortgagePayments = item.data;
           if (item.key === 'last_backup_email_month') lastBackupMonth = item.data;
           if (item.key === 'email_settings' && item.data) cloudEmailSettings = item.data;
         }
@@ -85,7 +96,7 @@ export default async function handler(req, res) {
     const filename = `taskhub-backup-${dateStr}.json`;
 
     const backupObject = {
-      version: 1,
+      version: 2,
       source: 'TaskHub Cloud Cron Backup',
       exportedAt: now.toISOString(),
       tasks,
@@ -94,6 +105,10 @@ export default async function handler(req, res) {
       fixedBills,
       monthlyBills,
       portfolio,
+      clients,
+      salesInvoices,
+      mortgageConfig,
+      mortgagePayments,
     };
 
     const jsonString = JSON.stringify(backupObject, null, 2);
