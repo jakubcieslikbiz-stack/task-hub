@@ -363,6 +363,8 @@ export interface ClientUploadIndexItem {
 
 export type InvoiceStatus = 'issued' | 'partially_paid' | 'paid' | 'overdue' | 'cancelled';
 
+export type InvoiceSource = 'infakt_api' | 'infakt_email' | 'manual';
+
 export type ClientSource = 'infakt_invoice' | 'task' | 'manual';
 
 export interface ClientRecord {
@@ -387,9 +389,11 @@ export interface SalesInvoice {
   clientId?: string | null;
   needsClientAssignment?: boolean;
   invoiceNumber: string;
-  source: 'infakt_email' | 'manual';
+  source: InvoiceSource;
+  sourceExternalId?: string | null;
   sourceMessageId?: string | null;
   sourceThreadId?: string | null;
+  paymentSyncSource?: 'infakt_api' | 'manual' | null;
   clientName?: string | null;
   clientEmail?: string | null;
   clientTaxId?: string | null;

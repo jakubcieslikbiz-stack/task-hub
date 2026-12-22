@@ -1112,7 +1112,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
 
             {sortedInvoices.length === 0 ? (
               <div className="text-xs text-[#8a7c70] bg-[#140f0c] border border-[#261d17] rounded-xl px-4 py-3">
-                Brak zapisanych faktur z inFakta. Gdy wyślesz kopię faktury na swojego maila, Muse automatycznie zapisze tu numer faktury, kwotę i osobny termin płatności.
+                Brak zapisanych faktur z inFaktu. Nowe faktury wystawione w inFakcie są wykrywane przez Muse (API read-only) i trafiają tu po dry-runie z osobnym terminem płatności.
               </div>
             ) : (
               <div className="space-y-2">

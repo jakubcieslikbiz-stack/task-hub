@@ -44,7 +44,7 @@ import {
 
 const SERVER_INFO = {
   name: 'taskhub-mcp',
-  version: '6.1.0',
+  version: '6.2.0',
 };
 
 // Sliding-window bulk client read monitor (protects 250+ CRM records from scraping/mass export)
@@ -962,6 +962,7 @@ const MCP_TOOLS = [
               'client_created',
               'client_updated',
               'client_merged',
+              'security_alert',
             ],
           },
           maxItems: 10,
@@ -1008,14 +1009,15 @@ const MCP_TOOLS = [
   {
     name: 'upsert_invoice',
     description:
-      'Creates or updates a sales invoice record (e.g. from inFakt copy email) linked optionally to a TaskHub task. Idempotent by invoiceNumber and sourceMessageId (DB unique index protected). Keeps paymentDueDate separate from task.dueDate. Never stores bank account or card numbers. Requires MCP_WRITE_API_KEY. Supports dryRun.',
+      'Creates or updates a sales invoice record (from inFakt API read-only, inFakt email, or manual entry) linked optionally to a TaskHub task and client. Idempotent by invoiceNumber, sourceExternalId (inFakt ID), and sourceMessageId (DB unique index protected). When source is "infakt_api" and allowOverwrite is false (default), NEVER overwrites manual edits or payment status in TaskHub on re-detection — only backfills empty fields and reports preservedManualFields/paymentStatusDiff. Keeps paymentDueDate separate from task.dueDate. Never stores bank account or card numbers. Requires MCP_WRITE_API_KEY. Supports dryRun.',
     inputSchema: {
       type: 'object',
       properties: {
         taskId: { type: ['string', 'null'], maxLength: 120, description: 'Optional TaskHub task ID (omit or null if not unambiguously matched).' },
         taskTitle: { type: 'string', minLength: 1, maxLength: 300, description: 'Optional unambiguous task title lookup.' },
         invoiceNumber: { type: 'string', minLength: 1, maxLength: 100 },
-        source: { type: 'string', enum: ['infakt_email', 'manual'], default: 'infakt_email' },
+        source: { type: 'string', enum: ['infakt_api', 'infakt_email', 'manual'], default: 'infakt_api' },
+        sourceExternalId: { type: 'string', minLength: 1, maxLength: 120, description: 'Optional external invoice ID from inFakt API for strict deduplication.' },
         sourceMessageId: { type: 'string', minLength: 1, maxLength: 200 },
         sourceThreadId: { type: 'string', minLength: 1, maxLength: 200 },
         clientId: { type: 'string', minLength: 1, maxLength: 120, description: 'Optional known TaskHub client ID.' },
@@ -1058,6 +1060,11 @@ const MCP_TOOLS = [
           default: false,
           description: 'If true and status is "paid" with a linked taskId, sets task.isPaid = true without changing task.status.',
         },
+        allowOverwrite: {
+          type: 'boolean',
+          default: false,
+          description: 'For source="infakt_api", defaults to false so re-detection NEVER overwrites manual edits or payment status in TaskHub. Pass true only after explicit user confirmation.',
+        },
         dryRun: { type: 'boolean', default: false },
       },
       required: ['invoiceNumber', 'paymentDueDate', 'grossAmountPln'],
@@ -1068,7 +1075,7 @@ const MCP_TOOLS = [
   {
     name: 'update_invoice_payment',
     description:
-      'Updates payment status of an existing invoice (issued, partially_paid, paid, overdue, cancelled). When marked paid for a linked task (and syncTaskPaid is true, default), sets task.isPaid = true without modifying task.status. Requires MCP_WRITE_API_KEY. Supports dryRun.',
+      'Updates payment status of an existing invoice (issued, partially_paid, paid, overdue, cancelled) after user confirmation. Returns before/after diff in dryRun and live modes. When marked paid for a linked task (and syncTaskPaid is true, default), sets task.isPaid = true without modifying task.status. Requires MCP_WRITE_API_KEY. Supports dryRun.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1077,6 +1084,7 @@ const MCP_TOOLS = [
         status: { type: 'string', enum: ['issued', 'partially_paid', 'paid', 'overdue', 'cancelled'] },
         paidAmountPln: { type: 'number', minimum: 0 },
         paidAt: { type: 'string', maxLength: 40 },
+        paymentSource: { type: 'string', enum: ['infakt_api', 'manual'], default: 'manual', description: 'Origin of payment status confirmation (e.g. infakt_api after Jakub confirmed).' },
         syncTaskPaid: {
           type: 'boolean',
           default: true,
@@ -1243,6 +1251,12 @@ function getDbInvoiceMsgKey(msgId) {
   const trimmed = String(msgId || '').trim();
   const safe = trimmed.length <= 140 ? trimmed : `sha256:${sha256Hex(trimmed)}`;
   return `mcp_invoice_msg:${safe}`;
+}
+
+function getDbInvoiceExtKey(extId) {
+  const trimmed = String(extId || '').trim();
+  const safe = trimmed.length <= 140 ? trimmed : `sha256:${sha256Hex(trimmed)}`;
+  return `mcp_invoice_ext:${safe}`;
 }
 
 function computeInvoiceMetrics(inv, todayDateStr) {
@@ -4237,8 +4251,10 @@ function formatInvoiceOutput(inv, tasksById, todayDateStr, clientsById = null) {
     clientSummary: linkedClient ? summarizeClientBrief(linkedClient) : null,
     invoiceNumber: inv.invoiceNumber,
     source: inv.source || 'infakt_email',
+    sourceExternalId: inv.sourceExternalId || null,
     sourceMessageId: inv.sourceMessageId || null,
     sourceThreadId: inv.sourceThreadId || null,
+    paymentSyncSource: inv.paymentSyncSource || null,
     clientName: inv.clientName || linkedClient?.name || linkedTask?.clientName || null,
     clientEmail: inv.clientEmail || linkedClient?.email || linkedTask?.clientEmail || null,
     clientTaxId: inv.clientTaxId || linkedClient?.taxId || null,
@@ -4350,6 +4366,7 @@ const UPSERT_INVOICE_KEYS = new Set([
   'clientId',
   'invoiceNumber',
   'source',
+  'sourceExternalId',
   'sourceMessageId',
   'sourceThreadId',
   'clientName',
@@ -4370,6 +4387,7 @@ const UPSERT_INVOICE_KEYS = new Set([
   'pdfUrl',
   'notes',
   'syncTaskPaid',
+  'allowOverwrite',
   'dryRun',
 ]);
 
@@ -4401,8 +4419,11 @@ async function runUpsertInvoice(args = {}, startedAt) {
   if (args.saleDate !== undefined && (typeof args.saleDate !== 'string' || !isValidCalendarDate(args.saleDate.trim()))) {
     errors.push('"saleDate" must be YYYY-MM-DD.');
   }
-  if (args.source !== undefined && !['infakt_email', 'manual'].includes(args.source)) {
-    errors.push('"source" must be "infakt_email" or "manual".');
+  if (args.source !== undefined && !['infakt_api', 'infakt_email', 'manual'].includes(args.source)) {
+    errors.push('"source" must be "infakt_api", "infakt_email", or "manual".');
+  }
+  if (args.sourceExternalId !== undefined && (typeof args.sourceExternalId !== 'string' || !args.sourceExternalId.trim() || args.sourceExternalId.trim().length > 120)) {
+    errors.push('"sourceExternalId" must be a non-empty string up to 120 chars.');
   }
   if (args.status !== undefined && !VALID_INVOICE_STATUSES.includes(args.status)) {
     errors.push(`"status" must be one of: ${VALID_INVOICE_STATUSES.join(', ')}.`);
@@ -4425,7 +4446,7 @@ async function runUpsertInvoice(args = {}, startedAt) {
   if (args.notes !== undefined && (typeof args.notes !== 'string' || args.notes.length > 2000)) {
     errors.push('"notes" must be a string up to 2000 chars.');
   }
-  for (const boolKey of ['syncTaskPaid', 'dryRun']) {
+  for (const boolKey of ['syncTaskPaid', 'allowOverwrite', 'dryRun']) {
     if (args[boolKey] !== undefined && typeof args[boolKey] !== 'boolean') {
       errors.push(`"${boolKey}" must be a boolean.`);
     }
@@ -4440,8 +4461,14 @@ async function runUpsertInvoice(args = {}, startedAt) {
   const syncTaskPaid = Boolean(args.syncTaskPaid);
   const invoiceNumber = args.invoiceNumber.trim();
   const normNum = normalizeInvoiceNumber(invoiceNumber);
+  const sourceExternalId = args.sourceExternalId ? args.sourceExternalId.trim() : null;
   const sourceMessageId = args.sourceMessageId ? args.sourceMessageId.trim() : null;
   const sourceThreadId = args.sourceThreadId ? args.sourceThreadId.trim() : null;
+  const effectiveSource =
+    args.source || (sourceExternalId ? 'infakt_api' : sourceMessageId ? 'infakt_email' : 'infakt_api');
+  // By default, infakt_api re-detection NEVER overwrites existing manual edits or payment status in TaskHub
+  const protectManualEdits =
+    effectiveSource === 'infakt_api' ? args.allowOverwrite !== true : args.allowOverwrite === false;
 
   const state = await fetchTaskHubState([INVOICES_KEY, 'tasks', CLIENTS_KEY]);
   const invoices = Array.isArray(state.get(INVOICES_KEY)) ? state.get(INVOICES_KEY).filter(Boolean).map((i) => ({ ...i })) : [];
@@ -4459,11 +4486,68 @@ async function runUpsertInvoice(args = {}, startedAt) {
     resolvedTaskId = matched.task.id;
   }
 
-  // Idempotent lookup by invoiceNumber AND sourceMessageId
+  // Idempotent lookup by invoiceNumber, sourceExternalId (inFakt API ID), AND sourceMessageId
   const idxByNum = invoices.findIndex((i) => normalizeInvoiceNumber(i.invoiceNumber) === normNum);
+  const idxByExt = sourceExternalId
+    ? invoices.findIndex((i) => i.sourceExternalId && String(i.sourceExternalId).trim() === sourceExternalId)
+    : -1;
   const idxByMsg = sourceMessageId
     ? invoices.findIndex((i) => i.sourceMessageId && String(i.sourceMessageId).trim() === sourceMessageId)
     : -1;
+
+  if (idxByNum >= 0 && idxByExt >= 0 && idxByNum !== idxByExt) {
+    const existing = invoices[idxByNum];
+    auditLog({
+      event: 'mcp_write_action',
+      tool: 'upsert_invoice',
+      targetId: existing.id,
+      invoiceNumber,
+      outcome: 'conflict',
+      conflictingFields: ['invoiceNumber', 'sourceExternalId'],
+      dryRun,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      created: false,
+      updated: false,
+      duplicate: true,
+      conflict: true,
+      conflictingFields: ['invoiceNumber', 'sourceExternalId'],
+      dryRun,
+      clientId: existing.clientId || null,
+      clientCreated: false,
+      clientUpdated: false,
+      clientConflict: null,
+      invoice: formatInvoiceOutput(existing, tasksById, today.dateStr, clientsById),
+    };
+  }
+
+  if (idxByNum < 0 && idxByExt >= 0) {
+    const existing = invoices[idxByExt];
+    auditLog({
+      event: 'mcp_write_action',
+      tool: 'upsert_invoice',
+      targetId: existing.id,
+      invoiceNumber,
+      outcome: 'conflict',
+      conflictingFields: ['invoiceNumber', 'sourceExternalId'],
+      dryRun,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      created: false,
+      updated: false,
+      duplicate: true,
+      conflict: true,
+      conflictingFields: ['invoiceNumber', 'sourceExternalId'],
+      dryRun,
+      clientId: existing.clientId || null,
+      clientCreated: false,
+      clientUpdated: false,
+      clientConflict: null,
+      invoice: formatInvoiceOutput(existing, tasksById, today.dateStr, clientsById),
+    };
+  }
 
   if (idxByNum >= 0 && idxByMsg >= 0 && idxByNum !== idxByMsg) {
     const existing = invoices[idxByNum];
@@ -4519,17 +4603,26 @@ async function runUpsertInvoice(args = {}, startedAt) {
     };
   }
 
-  const existingIdx = idxByNum >= 0 ? idxByNum : idxByMsg;
+  const existingIdx = idxByNum >= 0 ? idxByNum : idxByExt >= 0 ? idxByExt : idxByMsg;
   const existingInv = existingIdx >= 0 ? invoices[existingIdx] : null;
-  const effectiveTaskId = resolvedTaskId !== undefined ? resolvedTaskId : existingInv?.taskId ?? null;
+  const effectiveTaskId =
+    protectManualEdits && existingInv?.taskId
+      ? existingInv.taskId
+      : resolvedTaskId !== undefined
+      ? resolvedTaskId
+      : existingInv?.taskId ?? null;
   const linkedTaskForFallback = effectiveTaskId ? tasksById.get(effectiveTaskId) || null : null;
 
   // Plan automatic client upsert/match from invoice data (NIP -> email -> name)
-  const effectiveClientIdInput = args.clientId
-    ? args.clientId.trim()
-    : existingInv?.clientId && !args.clientTaxId && !args.clientEmail && !args.clientName
-    ? existingInv.clientId
-    : undefined;
+  // When protectManualEdits is active and the existing invoice already has a linked clientId, preserve it
+  const effectiveClientIdInput =
+    protectManualEdits && existingInv?.clientId
+      ? existingInv.clientId
+      : args.clientId
+      ? args.clientId.trim()
+      : existingInv?.clientId && !args.clientTaxId && !args.clientEmail && !args.clientName
+      ? existingInv.clientId
+      : undefined;
   const effectiveClientName =
     args.clientName !== undefined
       ? args.clientName.trim()
@@ -4601,45 +4694,90 @@ async function runUpsertInvoice(args = {}, startedAt) {
     };
   };
 
-  // --- Case A: Existing Invoice (Update / No-op) ---
+  // --- Case A: Existing Invoice (Update / Safe Non-Overwrite Re-detection / No-op) ---
   if (existingIdx >= 0) {
     const existing = invoices[existingIdx];
     const updated = { ...existing };
     const changedFields = [];
+    const preservedManualFields = [];
+    let paymentStatusDiff = null;
 
-    const setIfChanged = (field, nextVal) => {
-      if (nextVal !== undefined && updated[field] !== nextVal) {
-        updated[field] = nextVal;
-        changedFields.push(field);
+    const isEmptyVal = (v) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
+
+    const setIfAllowed = (field, nextVal, { neverAutoChangeOnProtect = false } = {}) => {
+      if (nextVal === undefined || updated[field] === nextVal) return;
+      if (protectManualEdits) {
+        if (neverAutoChangeOnProtect) {
+          preservedManualFields.push(field);
+          return;
+        }
+        // Only backfill previously empty fields; preserve any existing/manual value in TaskHub!
+        if (!isEmptyVal(updated[field])) {
+          preservedManualFields.push(field);
+          return;
+        }
       }
+      updated[field] = nextVal;
+      changedFields.push(field);
     };
 
-    if (resolvedTaskId !== undefined) setIfChanged('taskId', resolvedTaskId);
-    if (resolvedClientId !== (updated.clientId || null)) setIfChanged('clientId', resolvedClientId);
-    if (Boolean(needsClientAssignment) !== Boolean(updated.needsClientAssignment)) {
-      setIfChanged('needsClientAssignment', Boolean(needsClientAssignment));
+    if (resolvedTaskId !== undefined) setIfAllowed('taskId', resolvedTaskId);
+    if (resolvedClientId !== (updated.clientId || null)) {
+      if (protectManualEdits && updated.clientId && resolvedClientId !== updated.clientId) {
+        preservedManualFields.push('clientId');
+      } else if (!hasClientConflict) {
+        setIfAllowed('clientId', resolvedClientId);
+      }
     }
-    if (sourceMessageId !== null) setIfChanged('sourceMessageId', sourceMessageId);
-    if (sourceThreadId !== null) setIfChanged('sourceThreadId', sourceThreadId);
-    if (args.clientName !== undefined) setIfChanged('clientName', args.clientName.trim());
-    if (args.clientEmail !== undefined) setIfChanged('clientEmail', args.clientEmail.trim().toLowerCase());
-    if (args.clientTaxId !== undefined) setIfChanged('clientTaxId', args.clientTaxId.trim() || null);
-    if (args.clientPhone !== undefined) setIfChanged('clientPhone', args.clientPhone.trim() || null);
-    if (args.clientAddress !== undefined) setIfChanged('clientAddress', args.clientAddress.trim() || null);
-    if (args.issueDate !== undefined) setIfChanged('issueDate', args.issueDate.trim());
-    if (args.saleDate !== undefined) setIfChanged('saleDate', args.saleDate.trim());
-    setIfChanged('paymentDueDate', args.paymentDueDate.trim());
-    if (args.netAmountPln !== undefined) setIfChanged('netAmountPln', round2(args.netAmountPln));
-    if (args.vatAmountPln !== undefined) setIfChanged('vatAmountPln', round2(args.vatAmountPln));
-    setIfChanged('grossAmountPln', round2(args.grossAmountPln));
-    if (args.currency !== undefined) setIfChanged('currency', args.currency.trim().toUpperCase());
-    if (args.status !== undefined) setIfChanged('status', args.status);
-    if (args.paidAmountPln !== undefined) setIfChanged('paidAmountPln', round2(args.paidAmountPln));
-    if (args.paidAt !== undefined) setIfChanged('paidAt', args.paidAt.trim());
-    if (args.pdfUrl !== undefined) setIfChanged('pdfUrl', args.pdfUrl.trim() || null);
-    if (args.notes !== undefined) setIfChanged('notes', args.notes.trim() || null);
+    if (!protectManualEdits && Boolean(needsClientAssignment) !== Boolean(updated.needsClientAssignment)) {
+      setIfAllowed('needsClientAssignment', Boolean(needsClientAssignment));
+    } else if (protectManualEdits && !updated.clientId && resolvedClientId && updated.needsClientAssignment) {
+      updated.needsClientAssignment = false;
+      changedFields.push('needsClientAssignment');
+    }
+    if (sourceExternalId !== null) setIfAllowed('sourceExternalId', sourceExternalId);
+    if (sourceMessageId !== null) setIfAllowed('sourceMessageId', sourceMessageId);
+    if (sourceThreadId !== null) setIfAllowed('sourceThreadId', sourceThreadId);
+    if (args.clientName !== undefined) setIfAllowed('clientName', args.clientName.trim());
+    if (args.clientEmail !== undefined) setIfAllowed('clientEmail', args.clientEmail.trim().toLowerCase());
+    if (args.clientTaxId !== undefined) setIfAllowed('clientTaxId', args.clientTaxId.trim() || null);
+    if (args.clientPhone !== undefined) setIfAllowed('clientPhone', args.clientPhone.trim() || null);
+    if (args.clientAddress !== undefined) setIfAllowed('clientAddress', args.clientAddress.trim() || null);
+    if (args.issueDate !== undefined) setIfAllowed('issueDate', args.issueDate.trim());
+    if (args.saleDate !== undefined) setIfAllowed('saleDate', args.saleDate.trim());
+    setIfAllowed('paymentDueDate', args.paymentDueDate.trim());
+    if (args.netAmountPln !== undefined) setIfAllowed('netAmountPln', round2(args.netAmountPln));
+    if (args.vatAmountPln !== undefined) setIfAllowed('vatAmountPln', round2(args.vatAmountPln));
+    setIfAllowed('grossAmountPln', round2(args.grossAmountPln));
+    if (args.currency !== undefined) setIfAllowed('currency', args.currency.trim().toUpperCase());
 
-    if (updated.status === 'paid') {
+    // Payment status is NEVER silently changed on infakt_api re-detection; report diff for Jakub's confirmation via update_invoice_payment
+    if (protectManualEdits) {
+      const incomingStatus = args.status;
+      const incomingPaid = args.paidAmountPln !== undefined ? round2(args.paidAmountPln) : undefined;
+      const statusDiffers = incomingStatus !== undefined && incomingStatus !== existing.status;
+      const paidDiffers = incomingPaid !== undefined && incomingPaid !== round2(existing.paidAmountPln || 0);
+      if (statusDiffers || paidDiffers) {
+        paymentStatusDiff = {
+          currentStatus: existing.status,
+          incomingStatus: incomingStatus ?? existing.status,
+          currentPaidAmountPln: round2(existing.paidAmountPln || 0),
+          incomingPaidAmountPln: incomingPaid ?? round2(existing.paidAmountPln || 0),
+          requiresUpdateInvoicePayment: true,
+        };
+        if (statusDiffers) preservedManualFields.push('status');
+        if (paidDiffers) preservedManualFields.push('paidAmountPln');
+      }
+    } else {
+      if (args.status !== undefined) setIfAllowed('status', args.status);
+      if (args.paidAmountPln !== undefined) setIfAllowed('paidAmountPln', round2(args.paidAmountPln));
+      if (args.paidAt !== undefined) setIfAllowed('paidAt', args.paidAt.trim());
+    }
+
+    if (args.pdfUrl !== undefined) setIfAllowed('pdfUrl', args.pdfUrl.trim() || null);
+    if (args.notes !== undefined) setIfAllowed('notes', args.notes.trim() || null);
+
+    if (!protectManualEdits && updated.status === 'paid') {
       if (!updated.paidAmountPln || updated.paidAmountPln < updated.grossAmountPln) {
         updated.paidAmountPln = updated.grossAmountPln;
       }
@@ -4649,6 +4787,13 @@ async function runUpsertInvoice(args = {}, startedAt) {
     const clientNeedsSave = clientPlan.action === 'create' || clientPlan.action === 'update';
     const projectedInvoices = invoices.slice();
     projectedInvoices[existingIdx] = updated;
+    const hasAnyConflict = hasClientConflict || preservedManualFields.length > 0;
+    const combinedConflictingFields = Array.from(
+      new Set([
+        ...(hasClientConflict ? clientPlan.conflict.conflictingFields : []),
+        ...preservedManualFields,
+      ])
+    );
 
     if (changedFields.length === 0 && !clientNeedsSave) {
       auditLog({
@@ -4656,8 +4801,9 @@ async function runUpsertInvoice(args = {}, startedAt) {
         tool: 'upsert_invoice',
         targetId: existing.id,
         invoiceNumber: existing.invoiceNumber,
-        clientId: resolvedClientId,
-        outcome: hasClientConflict ? 'duplicate_with_client_conflict' : 'duplicate',
+        clientId: updated.clientId || resolvedClientId,
+        preservedManualFields,
+        outcome: hasAnyConflict ? 'duplicate_preserved' : 'duplicate',
         dryRun,
         durationMs: Date.now() - startedAt,
       });
@@ -4665,8 +4811,10 @@ async function runUpsertInvoice(args = {}, startedAt) {
         created: false,
         updated: false,
         duplicate: true,
-        conflict: hasClientConflict,
-        conflictingFields: hasClientConflict ? clientPlan.conflict.conflictingFields : [],
+        conflict: hasAnyConflict,
+        conflictingFields: combinedConflictingFields,
+        preservedManualFields,
+        paymentStatusDiff,
         dryRun,
         ...buildClientResponseFields(invoices, tasks, dryRun),
         invoice: formatInvoiceOutput(existing, tasksById, today.dateStr, nextClientsById),
@@ -4681,6 +4829,7 @@ async function runUpsertInvoice(args = {}, startedAt) {
         targetId: existing.id,
         invoiceNumber: existing.invoiceNumber,
         changedFields,
+        preservedManualFields,
         outcome: 'dry_run',
         dryRun: true,
         durationMs: Date.now() - startedAt,
@@ -4690,9 +4839,11 @@ async function runUpsertInvoice(args = {}, startedAt) {
         updated: false,
         wouldUpdate: true,
         duplicate: true,
-        conflict: hasClientConflict,
-        conflictingFields: hasClientConflict ? clientPlan.conflict.conflictingFields : changedFields,
+        conflict: hasAnyConflict,
+        conflictingFields: hasAnyConflict ? combinedConflictingFields : changedFields,
         changedFields,
+        preservedManualFields,
+        paymentStatusDiff,
         dryRun: true,
         ...buildClientResponseFields(projectedInvoices, tasks, true),
         invoice: formatInvoiceOutput(updated, tasksById, today.dateStr, nextClientsById),
@@ -4703,6 +4854,13 @@ async function runUpsertInvoice(args = {}, startedAt) {
     const upserts = [{ key: INVOICES_KEY, data: invoices, updated_at: nowIso }];
     if (clientNeedsSave) {
       upserts.push({ key: CLIENTS_KEY, data: nextClientsList, updated_at: nowIso });
+    }
+    if (sourceExternalId && !existing.sourceExternalId) {
+      upserts.push({
+        key: getDbInvoiceExtKey(sourceExternalId),
+        data: { invoiceId: updated.id, invoiceNumber: updated.invoiceNumber, sourceExternalId, createdAt: nowIso },
+        updated_at: nowIso,
+      });
     }
 
     let taskSyncedPaid = false;
@@ -4774,9 +4932,11 @@ async function runUpsertInvoice(args = {}, startedAt) {
       created: false,
       updated: true,
       duplicate: true,
-      conflict: hasClientConflict,
-      conflictingFields: hasClientConflict ? clientPlan.conflict.conflictingFields : changedFields,
+      conflict: hasAnyConflict,
+      conflictingFields: hasAnyConflict ? combinedConflictingFields : changedFields,
       changedFields,
+      preservedManualFields,
+      paymentStatusDiff,
       taskSyncedPaid,
       taskLinkedClient,
       dryRun: false,
@@ -4800,9 +4960,11 @@ async function runUpsertInvoice(args = {}, startedAt) {
     clientId: resolvedClientId,
     needsClientAssignment,
     invoiceNumber,
-    source: args.source || 'infakt_email',
+    source: effectiveSource,
+    sourceExternalId,
     sourceMessageId,
     sourceThreadId,
+    paymentSyncSource: status === 'paid' || status === 'partially_paid' ? (effectiveSource === 'infakt_api' ? 'infakt_api' : 'manual') : null,
     clientName: effectiveClientName || null,
     clientEmail: effectiveClientEmail || null,
     clientTaxId: effectiveClientTaxId || null,
@@ -4849,8 +5011,9 @@ async function runUpsertInvoice(args = {}, startedAt) {
     };
   }
 
-  // Atomic DB-level uniqueness locks (invoiceNumber + optional sourceMessageId)
+  // Atomic DB-level uniqueness locks (invoiceNumber + optional sourceExternalId + optional sourceMessageId)
   const numLockKey = getDbInvoiceNumKey(normNum);
+  const extLockKey = sourceExternalId ? getDbInvoiceExtKey(sourceExternalId) : null;
   const msgLockKey = sourceMessageId ? getDbInvoiceMsgKey(sourceMessageId) : null;
   const acquiredLocks = [];
 
@@ -4878,6 +5041,34 @@ async function runUpsertInvoice(args = {}, startedAt) {
     throw new Error(`Invoice uniqueness lock failed: ${numLockErr.message}`);
   }
   acquiredLocks.push(numLockKey);
+
+  if (extLockKey) {
+    const { error: extLockErr } = await supabase.from('taskhub_state').insert({
+      key: extLockKey,
+      data: { invoiceId: newId, invoiceNumber, sourceExternalId, createdAt: nowIso },
+      updated_at: nowIso,
+    });
+    if (extLockErr) {
+      await supabase.from('taskhub_state').delete().in('key', acquiredLocks);
+      if (extLockErr.code === '23505') {
+        return {
+          created: false,
+          updated: false,
+          duplicate: true,
+          conflict: true,
+          conflictingFields: ['sourceExternalId'],
+          dryRun: false,
+          clientId: resolvedClientId,
+          clientCreated: false,
+          clientUpdated: false,
+          clientConflict: null,
+          invoice: formatInvoiceOutput(newInvoice, tasksById, today.dateStr, nextClientsById),
+        };
+      }
+      throw new Error(`Invoice external ID lock failed: ${extLockErr.message}`);
+    }
+    acquiredLocks.push(extLockKey);
+  }
 
   if (msgLockKey) {
     const { error: msgLockErr } = await supabase.from('taskhub_state').insert({
@@ -5006,7 +5197,7 @@ async function runUpsertInvoice(args = {}, startedAt) {
 async function runUpdateInvoicePayment(args = {}, startedAt) {
   assertAllowedKeys(
     args,
-    new Set(['invoiceId', 'invoiceNumber', 'status', 'paidAmountPln', 'paidAt', 'syncTaskPaid', 'dryRun']),
+    new Set(['invoiceId', 'invoiceNumber', 'status', 'paidAmountPln', 'paidAt', 'paymentSource', 'syncTaskPaid', 'dryRun']),
     'update_invoice_payment arguments'
   );
   if (!args.invoiceId && !args.invoiceNumber) {
@@ -5014,6 +5205,9 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
   }
   if (!VALID_INVOICE_STATUSES.includes(args.status)) {
     throw new McpValidationError(`"status" must be one of: ${VALID_INVOICE_STATUSES.join(', ')}.`);
+  }
+  if (args.paymentSource !== undefined && !['infakt_api', 'manual'].includes(args.paymentSource)) {
+    throw new McpValidationError('"paymentSource" must be "infakt_api" or "manual".');
   }
   if (args.paidAmountPln !== undefined && (typeof args.paidAmountPln !== 'number' || !Number.isFinite(args.paidAmountPln) || args.paidAmountPln < 0)) {
     throw new McpValidationError('"paidAmountPln" must be a finite number >= 0.');
@@ -5025,6 +5219,7 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
   }
 
   const syncTaskPaid = args.syncTaskPaid !== false;
+  const paymentSource = args.paymentSource || 'manual';
   const dryRun = Boolean(args.dryRun);
   const today = getWarsawToday();
   const nowIso = new Date().toISOString();
@@ -5044,7 +5239,10 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
     throw new McpValidationError(`Invoice not found (${args.invoiceId || args.invoiceNumber}).`);
   }
 
-  const updated = { ...invoices[idx], status: args.status, updatedAt: nowIso };
+  const prev = invoices[idx];
+  const previousStatus = prev.status || 'issued';
+  const previousPaidAmountPln = round2(prev.paidAmountPln || 0);
+  const updated = { ...prev, status: args.status, paymentSyncSource: paymentSource, updatedAt: nowIso };
   if (args.status === 'paid') {
     updated.paidAmountPln = round2(args.paidAmountPln !== undefined ? args.paidAmountPln : updated.grossAmountPln);
     updated.paidAt = args.paidAt ? String(args.paidAt).trim() : updated.paidAt || nowIso;
@@ -5074,6 +5272,7 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
       targetId: updated.id,
       invoiceNumber: updated.invoiceNumber,
       status: updated.status,
+      paymentSource,
       outcome: 'dry_run',
       dryRun: true,
       durationMs: Date.now() - startedAt,
@@ -5081,6 +5280,11 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
     return {
       updated: false,
       wouldUpdate: true,
+      previousStatus,
+      newStatus: updated.status,
+      previousPaidAmountPln,
+      newPaidAmountPln: round2(updated.paidAmountPln || 0),
+      paymentSource,
       wouldSyncTaskPaid: willSyncTaskPaid,
       dryRun: true,
       clientStats: linkedClient ? computeClientStats(linkedClient, projectedInvoices, tasks, today.dateStr) : null,
@@ -5113,7 +5317,7 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
       projectTitle: updated.taskId ? tasksById.get(updated.taskId)?.title || null : null,
       clientName: updated.clientName || null,
       summary: `Faktura ${updated.invoiceNumber} oznaczona jako opłacona (${updated.paidAmountPln} ${updated.currency})`,
-      meta: { invoiceId: updated.id, invoiceNumber: updated.invoiceNumber, clientId: updated.clientId || null, taskSyncedPaid: willSyncTaskPaid },
+      meta: { invoiceId: updated.id, invoiceNumber: updated.invoiceNumber, clientId: updated.clientId || null, paymentSource, taskSyncedPaid: willSyncTaskPaid },
     });
   }
 
@@ -5123,6 +5327,7 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
     targetId: updated.id,
     invoiceNumber: updated.invoiceNumber,
     status: updated.status,
+    paymentSource,
     taskSyncedPaid: willSyncTaskPaid,
     outcome: 'updated',
     dryRun: false,
@@ -5131,6 +5336,11 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
 
   return {
     updated: true,
+    previousStatus,
+    newStatus: updated.status,
+    previousPaidAmountPln,
+    newPaidAmountPln: round2(updated.paidAmountPln || 0),
+    paymentSource,
     taskSyncedPaid: willSyncTaskPaid,
     dryRun: false,
     clientStats: linkedClient ? computeClientStats(linkedClient, invoices, nextTasks, today.dateStr) : null,
@@ -5189,6 +5399,7 @@ async function runDeleteInvoice(args = {}, startedAt) {
   if (saveErr) throw new Error(`Failed to delete invoice: ${saveErr.message}`);
 
   const lockKeysToDelete = [getDbInvoiceNumKey(normalizeInvoiceNumber(target.invoiceNumber))];
+  if (target.sourceExternalId) lockKeysToDelete.push(getDbInvoiceExtKey(target.sourceExternalId));
   if (target.sourceMessageId) lockKeysToDelete.push(getDbInvoiceMsgKey(target.sourceMessageId));
   await supabase.from('taskhub_state').delete().in('key', lockKeysToDelete);
 
@@ -6017,7 +6228,7 @@ async function handleJsonRpcMessage(msg, auth, requestCtx = {}) {
           },
           serverInfo: SERVER_INFO,
           instructions:
-            'TaskHub MCP server v6.1.0. Provides 11 read-only tools (MCP_API_KEY / MCP_API_KEY_NEXT) including paginated list_clients (max 50/page with export rate guard), get_client, list_invoices, get_client_review, and list_events, plus 17 write tools strictly requiring separate MCP_WRITE_API_KEY / MCP_WRITE_API_KEY_NEXT. Never modifies app code, auth, or credentials. Does not connect to any bank account.',
+            'TaskHub MCP server v6.2.0. Provides 11 read-only tools (MCP_API_KEY / MCP_API_KEY_NEXT) including paginated list_clients (max 50/page with export rate guard), get_client, list_invoices, get_client_review, and list_events, plus 17 write tools strictly requiring separate MCP_WRITE_API_KEY / MCP_WRITE_API_KEY_NEXT. Supports source="infakt_api" + sourceExternalId with default non-overwrite protection for manual TaskHub edits and confirmation-gated payment status updates. Never modifies app code, auth, or credentials. Does not connect to any bank account.',
         },
       },
     };
