@@ -44,7 +44,7 @@ import {
 
 const SERVER_INFO = {
   name: 'taskhub-mcp',
-  version: '6.2.0',
+  version: '6.3.0',
 };
 
 // Sliding-window bulk client read monitor (protects 250+ CRM records from scraping/mass export)
@@ -533,7 +533,7 @@ const MCP_TOOLS = [
   {
     name: 'get_mortgage_and_goals_summary',
     description:
-      'Returns TaskHub internal mortgage tracker stats (remaining capital, interest rate, regular installment, overpayment pacing) and 2027 goals summary (IKE ETFSP500 units/value, cushion tracker, custom goals completion).',
+      'Read-only. Returns TaskHub internal mortgage tracker stats (remaining capital, interest rate, regular installment, overpayment pacing) plus FULL 2027 goals details: IKE ETF S&P 500 and Financial Cushion monthly/annual targets and checked months, 2027 annual revenue (300k PLN) and mortgage average overpayment (5k PLN/mo) targets, custom goals list (id, title, category, targetQuarter, deadline, status, notes), and a unified goals2027.goals array.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -1882,18 +1882,38 @@ async function runGetClientReviewsStatus(args = {}) {
   };
 }
 
+function quarterTo2027Deadline(quarter) {
+  switch (quarter) {
+    case 'Q1':
+      return '2027-03-31';
+    case 'Q2':
+      return '2027-06-30';
+    case 'Q3':
+      return '2027-09-30';
+    case 'Q4':
+      return '2027-12-31';
+    default:
+      return null;
+  }
+}
+
 async function runGetMortgageAndGoalsSummary() {
+  const today = getWarsawToday();
   const state = await fetchTaskHubState([
     'mortgage_config',
     'mortgage_payments',
     'goals_2027',
     'goals_2027_tracker',
+    'tasks',
+    'monthly_reports',
   ]);
 
   const mortgageConfig = state.get('mortgage_config') || {};
   const mortgagePayments = Array.isArray(state.get('mortgage_payments')) ? state.get('mortgage_payments') : [];
-  const goals2027 = Array.isArray(state.get('goals_2027')) ? state.get('goals_2027') : [];
+  const goals2027 = Array.isArray(state.get('goals_2027')) ? state.get('goals_2027').filter(Boolean) : [];
   const tracker = state.get('goals_2027_tracker') || {};
+  const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks').filter(Boolean) : [];
+  const monthlyReports = Array.isArray(state.get('monthly_reports')) ? state.get('monthly_reports').filter(Boolean) : [];
 
   const totalOverpaid = round2(
     mortgagePayments.reduce((sum, p) => sum + (Number(p?.overpayment) || 0), 0)
@@ -1909,11 +1929,175 @@ async function runGetMortgageAndGoalsSummary() {
       }
     : null;
 
+  // 1. Annual revenue 2027 goal (300 000 PLN) — matches PersonalErrandsView calculation
+  const REVENUE_2027_TARGET = 300000;
+  const reports2027 = monthlyReports.filter((r) => Number(r?.year) === 2027);
+  const archivedMonths2027 = new Set(reports2027.map((r) => Number(r.month)));
+  let revenue2027Total = reports2027.reduce((sum, r) => sum + (Number(r?.financials?.paidRevenue) || 0), 0);
+  for (const t of tasks) {
+    if (t.category === 'personal') continue;
+    if (!t.isPaid && t.status !== 'paid') continue;
+    const dateStr = t.completedAt || t.dueDate || t.startDate || t.createdAt;
+    if (!dateStr || typeof dateStr !== 'string') continue;
+    const y = parseInt(dateStr.slice(0, 4), 10);
+    const m = parseInt(dateStr.slice(5, 7), 10);
+    if (y === 2027 && !archivedMonths2027.has(m)) {
+      revenue2027Total += Number(t.price) || 0;
+    }
+  }
+  revenue2027Total = round2(revenue2027Total);
+  const revenue2027Remaining = round2(Math.max(0, REVENUE_2027_TARGET - revenue2027Total));
+  const revenue2027ProgressPercent = Math.min(100, Math.round((revenue2027Total / REVENUE_2027_TARGET) * 1000) / 10);
+
+  // 2. Mortgage average overpayment 2027 goal (5 000 PLN/month)
+  const MORTGAGE_AVG_2027_TARGET = 5000;
+  const overpaymentMonths = new Set(
+    mortgagePayments
+      .filter((p) => (Number(p?.overpayment) || 0) > 0 && typeof p?.date === 'string')
+      .map((p) => p.date.slice(0, 7))
+  );
+  const overpaymentMonthsCount = Math.max(overpaymentMonths.size, mortgagePayments.length > 0 ? 1 : 0);
+  const averageOverpaymentPln = overpaymentMonthsCount > 0 ? round2(totalOverpaid / overpaymentMonthsCount) : 0;
+  const monthsLeftIn2027 =
+    today.year < 2027 ? 12 : today.year === 2027 ? Math.max(1, 13 - today.month) : 1;
+  const targetTotalByEnd2027 = (overpaymentMonthsCount + monthsLeftIn2027) * MORTGAGE_AVG_2027_TARGET;
+  const neededPerRemainingMonthPln = Math.max(
+    0,
+    Math.ceil((targetTotalByEnd2027 - totalOverpaid) / monthsLeftIn2027)
+  );
+  const mortgage2027ProgressPercent = Math.min(
+    100,
+    Math.round((averageOverpaymentPln / MORTGAGE_AVG_2027_TARGET) * 100)
+  );
+
+  // 3. IKE ETF S&P 500 (1 unit/month)
+  const IKE_MONTHLY_TARGET_UNITS = 1;
+  const IKE_ANNUAL_TARGET_UNITS_2027 = 12;
   const ikeUnits = typeof tracker.ikeUnits === 'number' ? tracker.ikeUnits : 2;
   const ikeInvestedCost = typeof tracker.ikeInvestedCost === 'number' ? round2(tracker.ikeInvestedCost) : 590;
   const ikeLastPrice = typeof tracker.ikeLastPrice === 'number' ? round2(tracker.ikeLastPrice) : null;
+  const ikeCheckedMonths = Array.isArray(tracker.ikeCheckedMonths)
+    ? [...tracker.ikeCheckedMonths].filter((m) => typeof m === 'string').sort()
+    : [];
+  const ikeChecked2027 = ikeCheckedMonths.filter((m) => m.startsWith('2027-'));
+  const ikeEstimatedValue = ikeLastPrice ? round2(ikeUnits * ikeLastPrice) : null;
+  const ikeEstimatedMonthlyTargetPln = ikeLastPrice ? round2(ikeLastPrice * IKE_MONTHLY_TARGET_UNITS) : null;
+  const ikeEstimatedAnnualTargetPln2027 = ikeLastPrice ? round2(ikeLastPrice * IKE_ANNUAL_TARGET_UNITS_2027) : null;
+  const ikeProgressPercent = Math.min(100, Math.round((ikeChecked2027.length / IKE_ANNUAL_TARGET_UNITS_2027) * 100));
+
+  // 4. Financial Cushion (150 PLN/month, 1 800 PLN/year in 2027)
+  const CUSHION_MONTHLY_TARGET_PLN = 150;
+  const CUSHION_ANNUAL_TARGET_PLN_2027 = CUSHION_MONTHLY_TARGET_PLN * 12;
+  const cushionCheckedMonths = Array.isArray(tracker.cushionCheckedMonths)
+    ? [...tracker.cushionCheckedMonths].filter((m) => typeof m === 'string').sort()
+    : [];
+  const cushionChecked2027 = cushionCheckedMonths.filter((m) => m.startsWith('2027-'));
+  const cushionSavedTotalPln = round2(cushionCheckedMonths.length * CUSHION_MONTHLY_TARGET_PLN);
+  const cushionSaved2027Pln = round2(cushionChecked2027.length * CUSHION_MONTHLY_TARGET_PLN);
+  const cushionProgressPercent = Math.min(
+    100,
+    Math.round((cushionSaved2027Pln / CUSHION_ANNUAL_TARGET_PLN_2027) * 100)
+  );
+
+  // 5. Custom 2027 goals
+  const customItems = goals2027.map((g) => {
+    const completed = Boolean(g.completed);
+    const targetQuarter = g.targetQuarter || null;
+    const deadline = quarterTo2027Deadline(targetQuarter);
+    return {
+      id: g.id,
+      title: g.title,
+      type: 'custom',
+      category: g.category || 'personal',
+      targetAmountPln: null,
+      currentAmountPln: null,
+      monthlyTargetPln: null,
+      progressPercent: completed ? 100 : 0,
+      targetQuarter,
+      deadline,
+      status: completed ? 'completed' : 'active',
+      completed,
+      notes: g.notes || null,
+      createdAt: g.createdAt || null,
+      completedAt: g.completedAt || null,
+    };
+  });
+
+  // Unified full list of all 2027 goals (built-in pillars + custom goals)
+  const unifiedGoals = [
+    {
+      id: 'builtin-revenue-2027',
+      title: 'Roczny przychód JC Studio 2027 (300 000 zł)',
+      type: 'revenue_2027',
+      category: 'business',
+      targetAmountPln: REVENUE_2027_TARGET,
+      currentAmountPln: revenue2027Total,
+      monthlyTargetPln: round2(REVENUE_2027_TARGET / 12),
+      progressPercent: revenue2027ProgressPercent,
+      targetQuarter: 'Q4',
+      deadline: '2027-12-31',
+      status: revenue2027Total >= REVENUE_2027_TARGET ? 'completed' : 'active',
+      completed: revenue2027Total >= REVENUE_2027_TARGET,
+      notes: `Pozostało ${revenue2027Remaining} zł do celu rocznego 2027.`,
+      createdAt: null,
+      completedAt: null,
+    },
+    {
+      id: 'builtin-mortgage-avg-2027',
+      title: 'Średnia nadpłat kredytu 2027 (5 000 zł/mc)',
+      type: 'mortgage_overpayment',
+      category: 'finance',
+      targetAmountPln: round2(MORTGAGE_AVG_2027_TARGET * 12),
+      currentAmountPln: totalOverpaid,
+      monthlyTargetPln: MORTGAGE_AVG_2027_TARGET,
+      progressPercent: mortgage2027ProgressPercent,
+      targetQuarter: 'Q4',
+      deadline: '2027-12-31',
+      status: averageOverpaymentPln >= MORTGAGE_AVG_2027_TARGET && today.year >= 2027 ? 'completed' : 'active',
+      completed: averageOverpaymentPln >= MORTGAGE_AVG_2027_TARGET && today.year >= 2027,
+      notes: `Aktualna średnia: ${averageOverpaymentPln} zł/mc; wymagane w kolejnych miesiącach 2027: ${neededPerRemainingMonthPln} zł/mc.`,
+      createdAt: null,
+      completedAt: null,
+    },
+    {
+      id: 'builtin-ike-etf-sp500',
+      title: 'IKE ETF S&P 500 (1 szt. miesięcznie)',
+      type: 'ike',
+      category: 'finance',
+      targetAmountPln: ikeEstimatedAnnualTargetPln2027,
+      currentAmountPln: ikeEstimatedValue ?? ikeInvestedCost,
+      monthlyTargetPln: ikeEstimatedMonthlyTargetPln,
+      progressPercent: ikeProgressPercent,
+      targetQuarter: null,
+      deadline: '2027-12-31',
+      status: ikeChecked2027.length >= IKE_ANNUAL_TARGET_UNITS_2027 ? 'completed' : 'active',
+      completed: ikeChecked2027.length >= IKE_ANNUAL_TARGET_UNITS_2027,
+      notes: `Posiadane: ${ikeUnits} szt. (koszt ${ikeInvestedCost} zł). Odhaczone miesiące 2027: ${ikeChecked2027.length}/12 (bieżący miesiąc ${today.ym}: ${ikeCheckedMonths.includes(today.ym) ? 'odhaczony' : 'nieodhaczony'}).`,
+      createdAt: null,
+      completedAt: null,
+    },
+    {
+      id: 'builtin-financial-cushion',
+      title: 'Poduszka finansowa (150 zł miesięcznie)',
+      type: 'cushion',
+      category: 'finance',
+      targetAmountPln: CUSHION_ANNUAL_TARGET_PLN_2027,
+      currentAmountPln: cushionSaved2027Pln,
+      monthlyTargetPln: CUSHION_MONTHLY_TARGET_PLN,
+      progressPercent: cushionProgressPercent,
+      targetQuarter: null,
+      deadline: '2027-12-31',
+      status: cushionChecked2027.length >= 12 ? 'completed' : 'active',
+      completed: cushionChecked2027.length >= 12,
+      notes: `Odłożone łącznie: ${cushionSavedTotalPln} zł (${cushionCheckedMonths.length} mies.), w 2027: ${cushionSaved2027Pln} zł (${cushionChecked2027.length}/12 mies., bieżący miesiąc ${today.ym}: ${cushionCheckedMonths.includes(today.ym) ? 'odhaczony' : 'nieodhaczony'}).`,
+      createdAt: null,
+      completedAt: null,
+    },
+    ...customItems,
+  ];
 
   return {
+    today: today.dateStr,
     currency: 'PLN',
     mortgage: {
       loanName: mortgageConfig.loanName || 'Kredyt hipoteczny',
@@ -1927,20 +2111,55 @@ async function runGetMortgageAndGoalsSummary() {
       lastPayment,
     },
     goals2027: {
+      annualRevenue2027: {
+        targetAmountPln: REVENUE_2027_TARGET,
+        currentAmountPln: revenue2027Total,
+        remainingPln: revenue2027Remaining,
+        progressPercent: revenue2027ProgressPercent,
+        deadline: '2027-12-31',
+      },
+      mortgageOverpayment2027: {
+        monthlyTargetPln: MORTGAGE_AVG_2027_TARGET,
+        currentAveragePln: averageOverpaymentPln,
+        totalOverpaidPln: totalOverpaid,
+        monthsCount: overpaymentMonthsCount,
+        monthsLeftIn2027,
+        neededPerRemainingMonthPln,
+        progressPercent: mortgage2027ProgressPercent,
+        deadline: '2027-12-31',
+      },
       ikeEtfSp500: {
         units: ikeUnits,
         investedCost: ikeInvestedCost,
         lastUnitPrice: ikeLastPrice,
-        estimatedValue: ikeLastPrice ? round2(ikeUnits * ikeLastPrice) : null,
-        checkedMonthsCount: Array.isArray(tracker.ikeCheckedMonths) ? tracker.ikeCheckedMonths.length : 0,
+        estimatedValue: ikeEstimatedValue,
+        checkedMonthsCount: ikeCheckedMonths.length,
+        checkedMonths: ikeCheckedMonths,
+        checkedMonths2027Count: ikeChecked2027.length,
+        currentMonthChecked: ikeCheckedMonths.includes(today.ym),
+        monthlyTargetUnits: IKE_MONTHLY_TARGET_UNITS,
+        annualTargetUnits2027: IKE_ANNUAL_TARGET_UNITS_2027,
+        estimatedMonthlyTargetPln: ikeEstimatedMonthlyTargetPln,
+        estimatedAnnualTargetPln2027: ikeEstimatedAnnualTargetPln2027,
+        progressPercent2027: ikeProgressPercent,
       },
       financialCushion: {
-        checkedMonthsCount: Array.isArray(tracker.cushionCheckedMonths) ? tracker.cushionCheckedMonths.length : 0,
+        checkedMonthsCount: cushionCheckedMonths.length,
+        checkedMonths: cushionCheckedMonths,
+        checkedMonths2027Count: cushionChecked2027.length,
+        currentMonthChecked: cushionCheckedMonths.includes(today.ym),
+        monthlyTargetPln: CUSHION_MONTHLY_TARGET_PLN,
+        annualTargetPln2027: CUSHION_ANNUAL_TARGET_PLN_2027,
+        savedTotalPln: cushionSavedTotalPln,
+        saved2027Pln: cushionSaved2027Pln,
+        progressPercent2027: cushionProgressPercent,
       },
       customGoals: {
-        completed: goals2027.filter((g) => Boolean(g?.completed)).length,
-        total: goals2027.length,
+        completed: customItems.filter((g) => g.completed).length,
+        total: customItems.length,
+        items: customItems,
       },
+      goals: unifiedGoals,
     },
   };
 }
@@ -6252,7 +6471,7 @@ async function handleJsonRpcMessage(msg, auth, requestCtx = {}) {
           },
           serverInfo: SERVER_INFO,
           instructions:
-            'TaskHub MCP server v6.2.0. Provides 11 read-only tools (MCP_API_KEY / MCP_API_KEY_NEXT) including paginated list_clients (max 50/page with export rate guard), get_client, list_invoices, get_client_review, and list_events, plus 17 write tools strictly requiring separate MCP_WRITE_API_KEY / MCP_WRITE_API_KEY_NEXT. Supports source="infakt_api" + sourceExternalId with default non-overwrite protection for manual TaskHub edits and confirmation-gated payment status updates. Never modifies app code, auth, or credentials. Does not connect to any bank account.',
+            'TaskHub MCP server v6.3.0. Provides 11 read-only tools (MCP_API_KEY / MCP_API_KEY_NEXT) including full 2027 goals in get_mortgage_and_goals_summary, paginated list_clients (max 50/page with export rate guard), get_client, list_invoices, get_client_review, and list_events, plus 17 write tools strictly requiring separate MCP_WRITE_API_KEY / MCP_WRITE_API_KEY_NEXT. Supports source="infakt_api" + sourceExternalId with default non-overwrite protection for manual TaskHub edits and confirmation-gated payment status updates. Never modifies app code, auth, or credentials. Does not connect to any bank account.',
         },
       },
     };
