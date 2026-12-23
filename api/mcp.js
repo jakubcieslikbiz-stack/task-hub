@@ -5257,15 +5257,35 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
     }
   }
 
-  const linkedTaskIdx = updated.taskId ? tasks.findIndex((t) => t.id === updated.taskId) : -1;
+  const linkedTaskIdx = updated.taskId
+    ? tasks.findIndex((t) => String(t.id) === String(updated.taskId))
+    : -1;
+  const linkedTaskBefore = linkedTaskIdx >= 0 ? tasks[linkedTaskIdx] : null;
+  const linkedTaskAlreadyPaid = Boolean(
+    linkedTaskBefore && (linkedTaskBefore.isPaid || linkedTaskBefore.status === 'paid')
+  );
   const willSyncTaskPaid = Boolean(
-    syncTaskPaid && updated.status === 'paid' && linkedTaskIdx >= 0 && !tasks[linkedTaskIdx].isPaid
+    syncTaskPaid && updated.status === 'paid' && linkedTaskIdx >= 0 && !linkedTaskAlreadyPaid
   );
   const linkedClient = updated.clientId ? clientsById.get(updated.clientId) || null : null;
   const projectedInvoices = invoices.slice();
   projectedInvoices[idx] = updated;
 
+  const formatSyncedTask = (t) =>
+    t
+      ? {
+          id: t.id,
+          title: t.title,
+          status: t.status,
+          isPaid: Boolean(t.isPaid || t.status === 'paid'),
+          paidAt: t.paidAt || null,
+        }
+      : null;
+
   if (dryRun) {
+    const projectedTask = willSyncTaskPaid
+      ? { ...linkedTaskBefore, isPaid: true, paidAt: updated.paidAt || nowIso }
+      : linkedTaskBefore;
     auditLog({
       event: 'mcp_write_action',
       tool: 'update_invoice_payment',
@@ -5286,6 +5306,7 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
       newPaidAmountPln: round2(updated.paidAmountPln || 0),
       paymentSource,
       wouldSyncTaskPaid: willSyncTaskPaid,
+      syncedTask: formatSyncedTask(projectedTask),
       dryRun: true,
       clientStats: linkedClient ? computeClientStats(linkedClient, projectedInvoices, tasks, today.dateStr) : null,
       invoice: formatInvoiceOutput(updated, tasksById, today.dateStr, clientsById),
@@ -5295,14 +5316,16 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
   invoices[idx] = updated;
   const upserts = [{ key: INVOICES_KEY, data: invoices, updated_at: nowIso }];
   let nextTasks = tasks;
+  let updatedLinkedTask = linkedTaskBefore;
   if (willSyncTaskPaid) {
     nextTasks = tasks.slice();
     // Strictly set isPaid = true WITHOUT modifying task.status
-    nextTasks[linkedTaskIdx] = {
+    updatedLinkedTask = {
       ...tasks[linkedTaskIdx],
       isPaid: true,
       paidAt: updated.paidAt || nowIso,
     };
+    nextTasks[linkedTaskIdx] = updatedLinkedTask;
     upserts.push({ key: 'tasks', data: nextTasks, updated_at: nowIso });
   }
 
@@ -5342,6 +5365,7 @@ async function runUpdateInvoicePayment(args = {}, startedAt) {
     newPaidAmountPln: round2(updated.paidAmountPln || 0),
     paymentSource,
     taskSyncedPaid: willSyncTaskPaid,
+    syncedTask: formatSyncedTask(updatedLinkedTask),
     dryRun: false,
     clientStats: linkedClient ? computeClientStats(linkedClient, invoices, nextTasks, today.dateStr) : null,
     invoice: formatInvoiceOutput(updated, tasksById, today.dateStr, clientsById),

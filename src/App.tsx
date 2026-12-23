@@ -674,6 +674,8 @@ export function App() {
   const pendingBillMutationsRef = useRef<Map<string, MonthlyBillEntry>>(new Map());
   const flushMonthlyBillsRef = useRef<() => Promise<void>>(async () => {});
   const lastLocalMonthlyBillsEditAtRef = useRef<number>(0);
+  const lastLocalCoreEditAtRef = useRef<number>(0);
+  const lastCoreRefreshAtRef = useRef<number>(0);
 
   useEffect(() => {
     monthlyBillsRef.current = monthlyBills;
@@ -1206,6 +1208,7 @@ export function App() {
   );
   const syncTasksToCloud = useCallback(async (updatedTasks: Task[]) => {
     if (isInitialRemoteLoad.current) return;
+    lastLocalCoreEditAtRef.current = Date.now();
     try {
       const res = await upsertPrivateState('tasks', updatedTasks);
       if (res.ok) setCloudSynced(true);
@@ -1216,6 +1219,7 @@ export function App() {
 
   const syncNotesToCloud = useCallback(async (updatedNotes: Note[]) => {
     if (isInitialRemoteLoad.current) return;
+    lastLocalCoreEditAtRef.current = Date.now();
     try {
       const res = await upsertPrivateState('notes', updatedNotes);
       if (res.ok) setCloudSynced(true);
@@ -1226,6 +1230,7 @@ export function App() {
 
   const syncCostsToCloud = useCallback(async (updatedCosts: MonthlyCosts) => {
     if (isInitialRemoteLoad.current) return;
+    lastLocalCoreEditAtRef.current = Date.now();
     try {
       const res = await upsertPrivateState('costs', updatedCosts);
       if (res.ok) setCloudSynced(true);
@@ -2558,9 +2563,105 @@ export function App() {
       .catch(() => {});
   }, [isAuthenticated]);
 
+  // Live authenticated refresh via /api/state (keeps panel in sync with Muse MCP & other devices even with strict Supabase RLS!)
+  const refreshCoreStateFromCloud = useCallback(async (force = false) => {
+    if (!isAuthenticated || isInitialRemoteLoad.current) return;
+    const nowMs = Date.now();
+    if (!force && nowMs - lastCoreRefreshAtRef.current < 4000) return;
+    if (nowMs - lastLocalCoreEditAtRef.current < 4000) return;
+    lastCoreRefreshAtRef.current = nowMs;
+
+    try {
+      const map = await fetchPrivateStateKeys([
+        'tasks',
+        'invoices',
+        'clients',
+        'monthly_bills',
+        'costs',
+        'notes',
+        'mortgage_config',
+        'mortgage_payments',
+      ]);
+      // Re-check after network fetch so we never clobber an edit made while the request was in flight
+      if (Date.now() - lastLocalCoreEditAtRef.current < 4000) return;
+
+      const remoteTasks = map.get('tasks');
+      if (Array.isArray(remoteTasks)) {
+        const sanitized = sanitizeTasks(remoteTasks);
+        setTasks((prev) =>
+          JSON.stringify(prev) === JSON.stringify(sanitized) ? prev : sanitized
+        );
+      }
+
+      const remoteInvoices = map.get('invoices');
+      if (Array.isArray(remoteInvoices)) {
+        setInvoices((prev) => {
+          if (JSON.stringify(prev) === JSON.stringify(remoteInvoices)) return prev;
+          try { localStorage.setItem('taskhub_invoices', JSON.stringify(remoteInvoices)); } catch {}
+          return remoteInvoices;
+        });
+      }
+
+      const remoteClients = map.get('clients');
+      if (Array.isArray(remoteClients)) {
+        setClients((prev) => {
+          if (JSON.stringify(prev) === JSON.stringify(remoteClients)) return prev;
+          try { localStorage.setItem('taskhub_clients', JSON.stringify(remoteClients)); } catch {}
+          return remoteClients;
+        });
+      }
+
+      const remoteCosts = map.get('costs');
+      if (remoteCosts && typeof remoteCosts === 'object') {
+        setCosts((prev) => (JSON.stringify(prev) === JSON.stringify(remoteCosts) ? prev : remoteCosts));
+      }
+
+      const remoteNotes = map.get('notes');
+      if (Array.isArray(remoteNotes)) {
+        setNotes((prev) => (JSON.stringify(prev) === JSON.stringify(remoteNotes) ? prev : remoteNotes));
+      }
+
+      const remoteBills = map.get('monthly_bills');
+      if (
+        remoteBills &&
+        typeof remoteBills === 'object' &&
+        !monthlyBillsInFlightRef.current &&
+        monthlyBillsSyncTimerRef.current === null &&
+        pendingBillMutationsRef.current.size === 0 &&
+        Date.now() - lastLocalMonthlyBillsEditAtRef.current > 4000
+      ) {
+        const incoming = cloneMonthlyBills(remoteBills as MonthlyBillsData);
+        if (JSON.stringify(monthlyBillsRef.current) !== JSON.stringify(incoming)) {
+          monthlyBillsRef.current = incoming;
+          setMonthlyBills(incoming);
+          saveStoredMonthlyBills(incoming);
+        }
+      }
+
+      const remoteMortgageCfg = map.get('mortgage_config');
+      if (remoteMortgageCfg && typeof remoteMortgageCfg === 'object') {
+        setMortgageConfig((prev) => {
+          if (JSON.stringify(prev) === JSON.stringify(remoteMortgageCfg)) return prev;
+          saveStoredMortgageConfig(remoteMortgageCfg);
+          return remoteMortgageCfg;
+        });
+      }
+
+      const remoteMortgagePmts = map.get('mortgage_payments');
+      if (Array.isArray(remoteMortgagePmts)) {
+        setMortgagePayments((prev) => {
+          if (JSON.stringify(prev) === JSON.stringify(remoteMortgagePmts)) return prev;
+          saveStoredMortgagePayments(remoteMortgagePmts);
+          return remoteMortgagePmts;
+        });
+      }
+    } catch {}
+  }, [isAuthenticated]);
+
   useEffect(() => {
-    if (!supabase || !isAuthenticated) return;
-    const refreshClientData = () => {
+    if (!isAuthenticated) return;
+    const refreshAllData = () => {
+      void refreshCoreStateFromCloud(false);
       fetchReviewsIndexFromCloud().then((list) => {
         setClientReviewsIndex(list);
       });
@@ -2570,25 +2671,29 @@ export function App() {
       triggerDriveAutoSync();
     };
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible') refreshClientData();
+      if (document.visibilityState === 'visible') refreshAllData();
     };
-    // Initial check shortly after login + gentle 60s background check while tab is visible
+    // Initial Drive check shortly after login + 20s live state sync + 60s Drive check while tab is visible
     const initialTimer = window.setTimeout(() => {
       if (document.visibilityState === 'visible') triggerDriveAutoSync();
     }, 2500);
-    const intervalId = window.setInterval(() => {
+    const coreSyncInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshCoreStateFromCloud(false);
+    }, 20000);
+    const driveInterval = window.setInterval(() => {
       if (document.visibilityState === 'visible') triggerDriveAutoSync();
     }, 60000);
 
-    window.addEventListener('focus', refreshClientData);
+    window.addEventListener('focus', refreshAllData);
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       window.clearTimeout(initialTimer);
-      window.clearInterval(intervalId);
-      window.removeEventListener('focus', refreshClientData);
+      window.clearInterval(coreSyncInterval);
+      window.clearInterval(driveInterval);
+      window.removeEventListener('focus', refreshAllData);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [isAuthenticated, triggerDriveAutoSync]);
+  }, [isAuthenticated, triggerDriveAutoSync, refreshCoreStateFromCloud]);
 
   useEffect(() => {
     if (currentView === 'portfolio_manager' && supabase && isAuthenticated) {
@@ -3360,6 +3465,7 @@ export function App() {
                       }
                     : inv
                 );
+                lastLocalCoreEditAtRef.current = Date.now();
                 setInvoices(updatedInvoices);
                 try { localStorage.setItem('taskhub_invoices', JSON.stringify(updatedInvoices)); } catch {}
                 await upsertPrivateState('invoices', updatedInvoices);
@@ -3385,6 +3491,7 @@ export function App() {
               tasks={tasks}
               clientReviewsIndex={clientReviewsIndex}
               onSaveClients={async (nextClients) => {
+                lastLocalCoreEditAtRef.current = Date.now();
                 setClients(nextClients);
                 try { localStorage.setItem('taskhub_clients', JSON.stringify(nextClients)); } catch {}
                 await upsertPrivateState('clients', nextClients);
@@ -3451,6 +3558,7 @@ export function App() {
                       }
                     : inv
                 );
+                lastLocalCoreEditAtRef.current = Date.now();
                 setInvoices(updatedInvoices);
                 try { localStorage.setItem('taskhub_invoices', JSON.stringify(updatedInvoices)); } catch {}
                 await upsertPrivateState('invoices', updatedInvoices);
