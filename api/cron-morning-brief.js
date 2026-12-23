@@ -102,11 +102,12 @@ export default async function handler(req, res) {
 
     const today = getWarsawTodayInfo(new Date());
 
-    if (!isForce && emailSettings.morningBriefEnabled === false) {
+    // Disabled by default (Meta Muse sends the 08:30 operational briefing). Only runs if explicitly enabled or admin ?force=true.
+    if (!isForce && emailSettings.morningBriefEnabled !== true) {
       return res.status(200).json({
         success: true,
         skipped: true,
-        message: 'Poranny Briefing jest wyłączony w ustawieniach.',
+        message: 'Poranny Briefing jest wyłączony (przejęty przez Muse).',
       });
     }
 

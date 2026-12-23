@@ -166,9 +166,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [isSendingBrief, setIsSendingBrief] = useState(false);
   const [morningBriefEnabled, setMorningBriefEnabled] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('taskhub_morning_brief_enabled') !== 'false';
+      return localStorage.getItem('taskhub_morning_brief_enabled') === 'true';
     } catch {
-      return true;
+      return false;
     }
   });
   const [uploadEmailEnabled, setUploadEmailEnabled] = useState<boolean>(() => {

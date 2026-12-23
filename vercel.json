@@ -3,10 +3,6 @@
     {
       "path": "/api/cron-backup",
       "schedule": "0 10 15 * *"
-    },
-    {
-      "path": "/api/cron-morning-brief",
-      "schedule": "30 7 * * *"
     }
   ],
   "headers": [

@@ -21,7 +21,7 @@ export function syncEmailSettingsToCloud(
   const storedBrief =
     morningBriefEnabled !== undefined
       ? morningBriefEnabled
-      : localStorage.getItem('taskhub_morning_brief_enabled') !== 'false';
+      : localStorage.getItem('taskhub_morning_brief_enabled') === 'true';
   const storedUploadEmail =
     extraToggles?.uploadEmailEnabled !== undefined
       ? extraToggles.uploadEmailEnabled
@@ -36,15 +36,17 @@ export function syncEmailSettingsToCloud(
       const existingRaw = map.get('email_settings');
       const existing = existingRaw && typeof existingRaw === 'object' ? existingRaw : {};
       const finalKey = keyToSave || String(existing.resendApiKey || '').trim();
-      if (!finalKey) return;
-      return upsertPrivateState('email_settings', {
+      const nextPayload: Record<string, any> = {
         ...existing,
-        resendApiKey: finalKey,
         recipientEmail: emailToSave || existing.recipientEmail || DEFAULT_RECIPIENT_EMAIL,
         morningBriefEnabled: storedBrief,
         uploadEmailEnabled: storedUploadEmail,
         reviewFeedbackEmailEnabled: storedReviewEmail,
-      });
+      };
+      if (finalKey) {
+        nextPayload.resendApiKey = finalKey;
+      }
+      return upsertPrivateState('email_settings', nextPayload);
     })
     .catch(() => {});
 }
