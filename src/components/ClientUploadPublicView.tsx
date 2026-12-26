@@ -128,7 +128,6 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
 
   const [queue, setQueue] = useState<QueuedFileItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
-  const [projectTitleInput, setProjectTitleInput] = useState('');
   const [clientName, setClientName] = useState('');
   const [clientEmail, setClientEmail] = useState('');
   const [clientNotes, setClientNotes] = useState('');
@@ -280,7 +279,7 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
               action: 'init_upload',
               token: isUniversal ? UNIVERSAL_UPLOAD_TOKEN : uploadReq.token,
               submissionId,
-              projectTitle: isUniversal ? projectTitleInput.trim() || undefined : uploadReq.projectTitle,
+              projectTitle: isUniversal ? clientName.trim() || undefined : uploadReq.projectTitle,
               clientName: clientName.trim() || undefined,
               clientEmail: clientEmail.trim() || undefined,
               fileName: item.file.name,
@@ -324,7 +323,7 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
                   action: 'upload_small',
                   token: isUniversal ? UNIVERSAL_UPLOAD_TOKEN : uploadReq.token,
                   submissionId,
-                  projectTitle: isUniversal ? projectTitleInput.trim() || undefined : uploadReq.projectTitle,
+                  projectTitle: isUniversal ? clientName.trim() || undefined : uploadReq.projectTitle,
                   clientName: clientName.trim() || undefined,
                   clientEmail: clientEmail.trim() || undefined,
                   fileName: item.file.name,
@@ -395,7 +394,7 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
           action: 'finalize',
           token: isUniversal ? UNIVERSAL_UPLOAD_TOKEN : uploadReq.token,
           submissionId,
-          projectTitle: isUniversal ? projectTitleInput.trim() || undefined : uploadReq.projectTitle,
+          projectTitle: isUniversal ? clientName.trim() || undefined : uploadReq.projectTitle,
           clientName: clientName.trim() || undefined,
           clientEmail: clientEmail.trim() || undefined,
           clientNotes: clientNotes.trim(),
@@ -704,22 +703,6 @@ export const ClientUploadPublicView: React.FC<ClientUploadPublicViewProps> = ({ 
                 />
               </div>
             </div>
-
-            {isUniversal && (
-              <div>
-                <label className="block text-[11px] text-[#9e8f82] mb-1.5">
-                  Nazwa inwestycji / projektu (opcjonalnie)
-                </label>
-                <input
-                  type="text"
-                  value={projectTitleInput}
-                  onChange={(e) => setProjectTitleInput(e.target.value)}
-                  disabled={isSubmitting}
-                  placeholder="np. Osiedle Parkowe – 4 ujęcia zewnętrzne"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0f0b09] border border-[#2e231c] focus:border-[#d99b5a] text-sm text-[#f5ede4] placeholder-[#5e5248] outline-none transition-colors"
-                />
-              </div>
-            )}
 
             <div>
               <label className="block text-[11px] text-[#9e8f82] mb-1.5 flex items-center gap-1">
