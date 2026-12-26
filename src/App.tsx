@@ -14,8 +14,6 @@ import { FinancesView } from './components/FinancesView';
 import { ClientsView } from './components/ClientsView';
 import { PublicPortfolioView } from './components/PublicPortfolioView';
 import { PortfolioManagerView } from './components/PortfolioManagerView';
-import { PomodoroView } from './components/PomodoroView';
-import { PomodoroFloatingWidget } from './components/PomodoroFloatingWidget';
 import { RecentActivityAndGoals } from './components/RecentActivityAndGoals';
 import { TaskModal } from './components/TaskModal';
 import { ClientReviewModal } from './components/ClientReviewModal';
@@ -423,7 +421,6 @@ export function App() {
         'personal',
         'mortgage',
         'reminders',
-        'pomodoro',
         'finances',
         'clients',
         'portfolio_manager',
@@ -515,7 +512,6 @@ export function App() {
       'finances',
       'mortgage',
       'timeline',
-      'pomodoro',
       'portfolio_manager',
       'settings',
     ];
@@ -3533,11 +3529,6 @@ export function App() {
               tasks={tasks}
               onEditTask={handleOpenEdit}
             />
-          ) : currentView === 'pomodoro' ? (
-            <PomodoroView
-              tasks={tasks}
-              onToggleStatus={handleToggleStatus}
-            />
           ) : currentView === 'personal' ? (
             <PersonalErrandsView
               tasks={tasks}
@@ -3792,13 +3783,6 @@ export function App() {
         tasks={tasks}
         costs={costs}
         onConfirmCloseMonth={handleCloseMonth}
-      />
-
-      {/* Floating Pomodoro Widget when working in other views */}
-      <PomodoroFloatingWidget
-        currentView={currentView}
-        onNavigateToPomodoro={() => setCurrentView('pomodoro')}
-        tasks={tasks}
       />
 
       {/* Subtle green screen pulse when AI task is added */}

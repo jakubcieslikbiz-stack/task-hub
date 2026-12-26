@@ -4,7 +4,6 @@ import './index.css'
 import App from './App.tsx'
 import { ErrorBoundary } from './components/ErrorBoundary.tsx'
 import { PrivacyProvider } from './context/PrivacyContext.tsx'
-import { PomodoroProvider } from './context/PomodoroContext.tsx'
 import { ClientReviewPublicView } from './components/ClientReviewPublicView.tsx'
 import { ClientUploadPublicView } from './components/ClientUploadPublicView.tsx'
 import { PublicPortfolioRoute } from './components/PublicPortfolioRoute.tsx'
@@ -37,9 +36,7 @@ createRoot(document.getElementById('root')!).render(
     ) : (
       <ErrorBoundary fallbackMessage="Wystąpił nieoczekiwany błąd w aplikacji">
         <PrivacyProvider>
-          <PomodoroProvider>
-            <App />
-          </PomodoroProvider>
+          <App />
         </PrivacyProvider>
       </ErrorBoundary>
     )}

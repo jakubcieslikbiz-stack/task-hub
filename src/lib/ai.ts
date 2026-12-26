@@ -26,7 +26,6 @@ export type AiNavigateView =
   | 'finances'
   | 'mortgage'
   | 'timeline'
-  | 'pomodoro'
   | 'portfolio_manager'
   | 'settings';
 
@@ -165,7 +164,7 @@ Dozwolone akcje (elementy tablicy "actions"):
    Format: {"action":"query","topic":"summary"|"today"|"bills"|"goals"|"mortgage"}
 
 11. "navigate" — przejście do zakładki ("otwórz finanse", "pokaż moje sprawy", "przejdź do kredytu", "otwórz zlecenia", "otwórz ustawienia", "pokaż harmonogram"):
-   view: "today"|"all"|"personal"|"finances"|"mortgage"|"timeline"|"pomodoro"|"portfolio_manager"|"settings"
+   view: "today"|"all"|"personal"|"finances"|"mortgage"|"timeline"|"portfolio_manager"|"settings"
    Format: {"action":"navigate","view":"..."}
 
 12. "end_month" — zamknięcie miesiąca / raport miesięczny ("zamknij miesiąc", "podsumuj i zamknij miesiąc"):

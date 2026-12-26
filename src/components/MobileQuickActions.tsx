@@ -7,7 +7,6 @@ import {
   Loader2,
   Calendar,
   CheckSquare,
-  Timer,
   Clock,
   DollarSign,
   Globe,
@@ -105,14 +104,13 @@ interface RadialNavItem {
 }
 
 const RADIAL_NAV_ITEMS: RadialNavItem[] = [
-  // Outer arc (7 core daily views)
+  // Outer arc (6 core daily views)
   { id: 'today', label: 'Mój Dzień', shortLabel: 'Dzień', ring: 'outer', icon: <Calendar className="w-4 h-4" /> },
   { id: 'all', label: 'Zlecenia & Projekty', shortLabel: 'Zlecenia', ring: 'outer', icon: <CheckSquare className="w-4 h-4" /> },
   { id: 'personal', label: 'Moje Sprawy', shortLabel: 'Sprawy', ring: 'outer', accent: 'text-[#7ec29a]', icon: <User className="w-4 h-4" /> },
   { id: 'finances', label: 'Finanse & Koszty', shortLabel: 'Finanse', ring: 'outer', accent: 'text-[#7ec29a]', icon: <DollarSign className="w-4 h-4" /> },
   { id: 'mortgage', label: 'Kredyt Mieszkaniowy', shortLabel: 'Kredyt', ring: 'outer', accent: 'text-[#d99b5a]', icon: <Landmark className="w-4 h-4" /> },
   { id: 'clients', label: 'Baza Klientów', shortLabel: 'Klienci', ring: 'outer', accent: 'text-[#7ec29a]', icon: <Users className="w-4 h-4" /> },
-  { id: 'pomodoro', label: 'Stoper Sesji 1h', shortLabel: 'Stoper', ring: 'outer', icon: <Timer className="w-4 h-4" /> },
   // Inner arc (2 tools & settings — Harmonogram Powiadomień moved into Settings)
   { id: 'portfolio_manager', label: 'Portfolio Klienta', shortLabel: 'Portfolio', ring: 'inner', icon: <Globe className="w-3.5 h-3.5" /> },
   { id: 'settings', label: 'Ustawienia', shortLabel: 'Opcje', ring: 'inner', accent: 'text-[#d99b5a]', icon: <Settings className="w-3.5 h-3.5" /> },
@@ -123,7 +121,6 @@ const VIEW_ICONS: Record<ViewMode, React.ReactNode> = {
   all: <CheckSquare className="w-4 h-4" />,
   personal: <User className="w-4 h-4 text-[#7ec29a]" />,
   reminders: <Bell className="w-4 h-4 text-[#d99b5a]" />,
-  pomodoro: <Timer className="w-4 h-4" />,
   timeline: <Clock className="w-4 h-4" />,
   finances: <DollarSign className="w-4 h-4 text-[#7ec29a]" />,
   clients: <Users className="w-4 h-4 text-[#7ec29a]" />,

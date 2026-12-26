@@ -91,7 +91,6 @@ export type ViewMode =
   | 'personal'
   | 'mortgage'
   | 'reminders'
-  | 'pomodoro'
   | 'timeline'
   | 'finances'
   | 'clients'
