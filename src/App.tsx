@@ -12,8 +12,6 @@ import { TaskTable } from './components/TaskTable';
 import { TimelineView } from './components/TimelineView';
 import { FinancesView } from './components/FinancesView';
 import { ClientsView } from './components/ClientsView';
-import { ImageConverterView } from './components/ImageConverterView';
-import { DwgConverterView } from './components/DwgConverterView';
 import { PublicPortfolioView } from './components/PublicPortfolioView';
 import { PortfolioManagerView } from './components/PortfolioManagerView';
 import { PomodoroView } from './components/PomodoroView';
@@ -428,8 +426,6 @@ export function App() {
         'pomodoro',
         'finances',
         'clients',
-        'converter',
-        'dwg_converter',
         'portfolio_manager',
         'settings',
       ];
@@ -3400,10 +3396,6 @@ export function App() {
               onAddTask={handleAiAddTask}
               onNavigateToPersonal={() => setCurrentView('personal')}
             />
-          ) : currentView === 'converter' ? (
-            <ImageConverterView />
-          ) : currentView === 'dwg_converter' ? (
-            <DwgConverterView />
           ) : currentView === 'finances' ? (
             <FinancesView
               tasks={tasks}

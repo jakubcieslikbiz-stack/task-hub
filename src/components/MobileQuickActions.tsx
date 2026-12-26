@@ -10,8 +10,6 @@ import {
   Timer,
   Clock,
   DollarSign,
-  Image as ImageIcon,
-  DraftingCompass,
   Globe,
   Sparkles,
   User,
@@ -115,9 +113,7 @@ const RADIAL_NAV_ITEMS: RadialNavItem[] = [
   { id: 'mortgage', label: 'Kredyt Mieszkaniowy', shortLabel: 'Kredyt', ring: 'outer', accent: 'text-[#d99b5a]', icon: <Landmark className="w-4 h-4" /> },
   { id: 'clients', label: 'Baza Klientów', shortLabel: 'Klienci', ring: 'outer', accent: 'text-[#7ec29a]', icon: <Users className="w-4 h-4" /> },
   { id: 'pomodoro', label: 'Stoper Sesji 1h', shortLabel: 'Stoper', ring: 'outer', icon: <Timer className="w-4 h-4" /> },
-  // Inner arc (4 tools & settings — Harmonogram Powiadomień moved into Settings)
-  { id: 'converter', label: 'Konwerter Grafiki', shortLabel: 'Grafika', ring: 'inner', icon: <ImageIcon className="w-3.5 h-3.5" /> },
-  { id: 'dwg_converter', label: 'Konwerter DWG → PDF', shortLabel: 'DWG', ring: 'inner', accent: 'text-[#d99b5a]', icon: <DraftingCompass className="w-3.5 h-3.5" /> },
+  // Inner arc (2 tools & settings — Harmonogram Powiadomień moved into Settings)
   { id: 'portfolio_manager', label: 'Portfolio Klienta', shortLabel: 'Portfolio', ring: 'inner', icon: <Globe className="w-3.5 h-3.5" /> },
   { id: 'settings', label: 'Ustawienia', shortLabel: 'Opcje', ring: 'inner', accent: 'text-[#d99b5a]', icon: <Settings className="w-3.5 h-3.5" /> },
 ];
@@ -132,8 +128,6 @@ const VIEW_ICONS: Record<ViewMode, React.ReactNode> = {
   finances: <DollarSign className="w-4 h-4 text-[#7ec29a]" />,
   clients: <Users className="w-4 h-4 text-[#7ec29a]" />,
   mortgage: <Landmark className="w-4 h-4 text-[#d99b5a]" />,
-  converter: <ImageIcon className="w-4 h-4" />,
-  dwg_converter: <DraftingCompass className="w-4 h-4 text-[#d99b5a]" />,
   portfolio_manager: <Globe className="w-4 h-4" />,
   settings: <Settings className="w-4 h-4 text-[#d99b5a]" />,
 };
@@ -218,7 +212,7 @@ export const MobileQuickActions: React.FC<MobileQuickActionsProps> = ({
       innerRadius,
       nodes: [
         ...mapRing(outerItems, outerRadius, -166, -14),
-        ...mapRing(innerItems, innerRadius, -158, -22),
+        ...mapRing(innerItems, innerRadius, -125, -55),
       ],
     };
   };

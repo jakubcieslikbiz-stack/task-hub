@@ -90,7 +90,7 @@ export const EmailInboxTestView: React.FC<EmailInboxTestViewProps> = ({
   const [showPermanentGuide, setShowPermanentGuide] = useState(false);
 
   // Auto-refresh interval ref
-  const intervalRef = useRef<NodeJS.Timeout | null>(null);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Initialize or fetch on mount
   useEffect(() => {

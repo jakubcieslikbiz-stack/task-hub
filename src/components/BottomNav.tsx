@@ -1,6 +1,6 @@
 import React from 'react';
 import type { ViewMode } from '../types';
-import { Calendar, CheckSquare, Timer, Users, DollarSign, Plus, Image as ImageIcon } from 'lucide-react';
+import { Calendar, CheckSquare, Timer, Users, DollarSign, Plus } from 'lucide-react';
 import { usePomodoro } from '../context/PomodoroContext';
 
 interface BottomNavProps {
@@ -88,16 +88,6 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       >
         <DollarSign className="w-4 h-4" />
         <span className="text-[9px]">Finanse</span>
-      </button>
-
-      <button
-        onClick={() => onViewChange('converter')}
-        className={`flex flex-col items-center gap-0.5 py-1 px-1.5 transition-all duration-150 active:scale-90 ${
-          currentView === 'converter' ? 'text-[#f5ede4] font-semibold scale-105' : 'text-[#9e8f82] hover:text-[#f5ede4]'
-        }`}
-      >
-        <ImageIcon className="w-4 h-4" />
-        <span className="text-[9px]">Grafika</span>
       </button>
     </nav>
   );

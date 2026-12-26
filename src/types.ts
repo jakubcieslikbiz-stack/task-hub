@@ -95,8 +95,6 @@ export type ViewMode =
   | 'timeline'
   | 'finances'
   | 'clients'
-  | 'converter'
-  | 'dwg_converter'
   | 'portfolio_manager'
   | 'settings';
 

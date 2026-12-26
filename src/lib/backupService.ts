@@ -99,7 +99,13 @@ export function toBase64Unicode(str: string): string {
     }
     return window.btoa(binary);
   }
-  return Buffer.from(str, 'utf8').toString('base64');
+  const g = globalThis as unknown as {
+    Buffer?: { from(input: string, encoding: string): { toString(encoding: string): string } };
+  };
+  if (g.Buffer) {
+    return g.Buffer.from(str, 'utf8').toString('base64');
+  }
+  throw new Error('Base64 encoding unavailable in this environment');
 }
 
 /**
