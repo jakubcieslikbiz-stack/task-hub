@@ -194,6 +194,8 @@ export interface MonthlyReport {
   };
   orders: MonthlyReportOrder[];
   executiveNotes?: string;
+  isClosedMonth?: boolean;
+  closedBy?: string;
 }
 
 export type YearlyGoalCategory = 'business' | 'finance' | 'health' | 'personal' | 'travel';

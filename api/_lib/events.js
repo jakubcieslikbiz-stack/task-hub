@@ -21,6 +21,7 @@ export const VALID_EVENT_TYPES = [
   'client_created',
   'client_updated',
   'client_merged',
+  'month_closed',
   'security_alert',
 ];
 
