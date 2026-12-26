@@ -13,7 +13,6 @@ import {
   DollarSign,
   Image as ImageIcon,
   DraftingCompass,
-  MailCheck,
   Globe,
   Plus,
   Search,
@@ -247,21 +246,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <Landmark className="w-4 h-4" />
           <span className="pointer-events-none absolute right-14 md:right-auto md:left-14 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#1a1410] text-[#f5ede4] border border-[#382b20] shadow-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-50">
             Kredyt Hipoteczny & Nadpłaty
-          </span>
-        </button>
-
-        <button
-          onClick={() => handleNav('offers')}
-          title="Oferty & Generator Umów AI"
-          className={`group relative p-2.5 rounded-full transition-all ${
-            currentView === 'offers'
-              ? 'bg-[#2a1e16] text-[#d99b5a] border border-[#d99b5a]/40'
-              : 'text-[#9e8f82] hover:text-[#d99b5a] hover:bg-[#221a14]/60'
-          }`}
-        >
-          <MailCheck className="w-4 h-4" />
-          <span className="pointer-events-none absolute right-14 md:right-auto md:left-14 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#1a1410] text-[#f5ede4] border border-[#382b20] shadow-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-50">
-            Oferty & Generator Umów AI
           </span>
         </button>
 

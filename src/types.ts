@@ -97,7 +97,6 @@ export type ViewMode =
   | 'clients'
   | 'converter'
   | 'dwg_converter'
-  | 'offers'
   | 'portfolio_manager'
   | 'settings';
 

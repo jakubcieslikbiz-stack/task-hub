@@ -14,7 +14,6 @@ import { FinancesView } from './components/FinancesView';
 import { ClientsView } from './components/ClientsView';
 import { ImageConverterView } from './components/ImageConverterView';
 import { DwgConverterView } from './components/DwgConverterView';
-import { EmailOfferDrafterView } from './components/EmailOfferDrafterView';
 import { PublicPortfolioView } from './components/PublicPortfolioView';
 import { PortfolioManagerView } from './components/PortfolioManagerView';
 import { PomodoroView } from './components/PomodoroView';
@@ -432,7 +431,6 @@ export function App() {
         'clients',
         'converter',
         'dwg_converter',
-        'offers',
         'portfolio_manager',
         'settings',
       ];
@@ -523,7 +521,6 @@ export function App() {
       'mortgage',
       'timeline',
       'pomodoro',
-      'offers',
       'portfolio_manager',
       'settings',
     ];
@@ -3368,8 +3365,6 @@ export function App() {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
             />
-          ) : currentView === 'offers' ? (
-            <EmailOfferDrafterView apiKey={apiKey} onAddTask={handleAiAddTask} />
           ) : currentView === 'settings' || currentView === 'reminders' ? (
             <SettingsView
               storedCredentials={authCredentials}

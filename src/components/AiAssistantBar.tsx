@@ -491,7 +491,6 @@ export const AiAssistantBar: React.FC<AiAssistantBarProps> = ({
                 mortgage: 'Kredyt hipoteczny',
                 timeline: 'Timeline',
                 pomodoro: 'Stoper',
-                offers: 'Oferty',
                 portfolio_manager: 'Portfolio',
                 settings: 'Ustawienia',
               };
