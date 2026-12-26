@@ -42,7 +42,6 @@ import {
 } from './lib/clientUpload';
 import { getUnpaidCompletedOrders } from './lib/paymentReminders';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { AiAssistantBar } from './components/AiAssistantBar';
 import { AiTaskModal } from './components/AiTaskModal';
 import { ConnectPhoneModal } from './components/ConnectPhoneModal';
 import { FinanceSummaryBoxes } from './components/FinanceSummaryBoxes';
@@ -66,7 +65,7 @@ import {
   formatScheduledReminder,
   syncEmailSettingsToCloud,
 } from './lib/email';
-import type { AiQueryTopic, AiTargetStatus, AiNavigateView } from './lib/ai';
+import type { AiQueryTopic, AiTargetStatus } from './lib/ai';
 import {
   getStoredFixedBills,
   saveStoredFixedBills,
@@ -1888,15 +1887,6 @@ export function App() {
     return { text, spoken };
   };
 
-  const handleGetFinancialSummary = () => {
-    return {
-      income: monthlyIncome,
-      paid: monthlyPaid,
-      expenses: monthlyTotalCosts,
-      net: monthlyNet,
-    };
-  };
-
   // Task Actions
   const handleToggleStatus = (id: string) => {
     setTasks((prev) => {
@@ -3202,29 +3192,6 @@ export function App() {
               </div>
             </div>
           )}
-
-          {/* AI Voice & Text Assistant Bar (from JC Studio) */}
-          <AiAssistantBar
-            apiKey={apiKey}
-            onSaveApiKey={setApiKey}
-            onAddTask={handleAiAddTask}
-            onAddTodo={handleAiAddTodo}
-            onAddCost={handleAiAddCost}
-            onPayBill={handleAiPayBill}
-            onAddMortgageOverpayment={handleAiAddMortgageOverpayment}
-            onLogGoal2027={handleAiLogGoal2027}
-            onUpdateTaskStatus={handleAiUpdateTaskStatus}
-            onUpdateTask={handleAiUpdateTask}
-            onDeleteTask={handleAiDeleteTask}
-            onAddNoteToTask={handleAiAddNoteToTask}
-            onGetFinancialSummary={handleGetFinancialSummary}
-            onQuery={handleAiQuery}
-            onNavigate={(view: AiNavigateView) => {
-              setCurrentView(view);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onOpenCloseMonth={() => setIsCloseMonthModalOpen(true)}
-          />
 
           <Header
             currentView={currentView}
