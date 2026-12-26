@@ -3474,10 +3474,6 @@ export function App() {
               onSaveCosts={handleSaveCosts}
               onCloseMonth={handleCloseMonth}
               onTogglePaid={handleTogglePaid}
-              onBookMortgageOverpayment={(amount) => handleAiAddMortgageOverpayment({ amount })}
-              ikeUnitPrice={goals2027Tracker.ikeLastPrice || 311.6}
-              ikeCheckedMonths={goals2027Tracker.ikeCheckedMonths}
-              cushionCheckedMonths={goals2027Tracker.cushionCheckedMonths}
             />
           ) : currentView === 'clients' ? (
             <ClientsView
