@@ -1,6 +1,6 @@
 import React from 'react';
 import type { ViewMode } from '../types';
-import { Calendar, CheckSquare, Users, DollarSign, Plus } from 'lucide-react';
+import { Calendar, CheckSquare, User, DollarSign, Plus } from 'lucide-react';
 
 interface BottomNavProps {
   currentView: ViewMode;
@@ -47,13 +47,13 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       </div>
 
       <button
-        onClick={() => onViewChange('clients')}
+        onClick={() => onViewChange('personal')}
         className={`flex flex-col items-center gap-0.5 py-1 px-1.5 transition-all duration-150 active:scale-90 ${
-          currentView === 'clients' ? 'text-[#7ec29a] font-semibold scale-105' : 'text-[#9e8f82] hover:text-[#f5ede4]'
+          currentView === 'personal' ? 'text-[#7ec29a] font-semibold scale-105' : 'text-[#9e8f82] hover:text-[#f5ede4]'
         }`}
       >
-        <Users className="w-4 h-4" />
-        <span className="text-[9px]">Klienci</span>
+        <User className="w-4 h-4" />
+        <span className="text-[9px]">Sprawy</span>
       </button>
 
       <button

@@ -3414,9 +3414,14 @@ export function App() {
               fixedBills={fixedBills}
               monthlyBills={monthlyBills}
               monthlyReports={monthlyReportsState}
+              clientsCount={clients.filter((c) => !c.isArchived).length}
               onUpdateTask={handleSaveTask}
               onAddTask={handleAiAddTask}
               onNavigateToPersonal={() => setCurrentView('personal')}
+              onNavigateToClients={() => {
+                setCurrentView('clients');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
             />
           ) : currentView === 'finances' ? (
             <FinancesView
