@@ -3413,6 +3413,7 @@ export function App() {
               tasks={tasks}
               fixedBills={fixedBills}
               monthlyBills={monthlyBills}
+              monthlyReports={monthlyReportsState}
               onUpdateTask={handleSaveTask}
               onAddTask={handleAiAddTask}
               onNavigateToPersonal={() => setCurrentView('personal')}
