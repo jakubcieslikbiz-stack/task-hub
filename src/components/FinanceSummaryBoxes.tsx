@@ -5,7 +5,6 @@ import { useAnimatedCounter } from '../hooks/useAnimatedCounter';
 import {
   Clock,
   Layers,
-  ZoomIn,
   MoveHorizontal,
   Flag
 } from 'lucide-react';
@@ -44,7 +43,6 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
     setTempTax(costs.tax.toString());
   }, [costs.zus, costs.tax]);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
-  const [chartZoom, setChartZoom] = useState<'1x' | '1.5x' | '2x'>('1.5x');
   const chartScrollRef = useRef<HTMLDivElement>(null);
 
   const now = new Date();
@@ -300,7 +298,7 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
   const activeCoords = coords.filter((c) => !c.pt.isFuture);
   const todayCoord = coords.find((c) => c.pt.isToday) || activeCoords[activeCoords.length - 1] || coords[0];
 
-  // Auto-center chart on today on mount & when zoom changes
+  // Auto-center chart on today on mount
   useEffect(() => {
     const timer = setTimeout(() => {
       if (chartScrollRef.current && todayCoord) {
@@ -313,7 +311,7 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
       }
     }, 120);
     return () => clearTimeout(timer);
-  }, [chartZoom, curDate]);
+  }, [curDate]);
 
   // Construct SVG Path (tylko do dzisiejszego dnia)
   const linePathD = activeCoords
@@ -453,51 +451,26 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
           </div>
         </div>
 
-        {/* Interactive Dynamic SVG Line Chart (Scrollable & Zoomable on Mobile) */}
+        {/* Interactive Dynamic SVG Line Chart (Single Fixed Scale) */}
         <div className="pt-3 space-y-2 select-none privacy-mask">
-          {/* Zoom Controls & Mobile Swipe Hint Bar */}
           <div className="flex items-center justify-between text-xs px-1">
             <div className="flex items-center gap-1.5 text-[#9e8f82] text-[11px] font-mono">
-              <MoveHorizontal className="w-3.5 h-3.5 text-[#d99b5a] animate-pulse" />
+              <MoveHorizontal className="w-3.5 h-3.5 text-[#d99b5a]" />
               <span className="hidden sm:inline">Wykres zrealizowanego przychodu (tylko opłacone):</span>
               <span className="sm:hidden">Opłacone:</span>
               <span className="text-[10px] text-[#7a6b5e] hidden xs:inline">
                 (od 1 do {daysInMonth} {monthNamePolish.slice(0, 3)})
               </span>
             </div>
-
-            <div className="flex items-center gap-1 bg-[#140f0c] border border-[#2e231c] px-2 py-0.5 rounded-full text-[11px] font-mono">
-              <ZoomIn className="w-3 h-3 text-[#d99b5a]" />
-              <span className="text-[#7a6b5e] text-[10px] mr-0.5 hidden xs:inline">Zoom:</span>
-              {(['1x', '1.5x', '2x'] as const).map((z) => (
-                <button
-                  key={z}
-                  onClick={() => setChartZoom(z)}
-                  className={`px-2 py-0.5 rounded-full transition-all ${
-                    chartZoom === z
-                      ? 'bg-[#d99b5a]/25 text-[#f1c38e] font-semibold border border-[#d99b5a]/40 shadow-sm'
-                      : 'text-[#7a6b5e] hover:text-[#f5ede4]'
-                  }`}
-                >
-                  {z}
-                </button>
-              ))}
-            </div>
           </div>
 
-          {/* Horizontally Scrollable Chart Track */}
+          {/* Horizontally Scrollable Chart Track (single fixed scale) */}
           <div
             ref={chartScrollRef}
             className="overflow-x-auto scrollbar-thin scrollbar-thumb-[#3d2f24] scrollbar-track-transparent rounded-2xl bg-[#140f0c]/50 border border-[#261d17] p-2.5 touch-pan-x"
           >
             <div
-              className={`relative py-1 transition-all duration-200 ${
-                chartZoom === '1x'
-                  ? 'min-w-[740px] lg:min-w-full'
-                  : chartZoom === '1.5x'
-                  ? 'min-w-[1050px]'
-                  : 'min-w-[1450px]'
-              }`}
+              className="relative py-1 min-w-[740px] lg:min-w-full"
               style={{ height: '175px' }}
             >
               {/* Floating Tooltip */}
@@ -771,63 +744,63 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
         </div>
       </div>
 
-      {/* 2 Unikalne boksy statusu realizacji zleceń (bez powielania Opłaconych i Zysku netto z góry) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {/* Box 1: W toku */}
-        <div
+      {/* Kompaktowy jednoliniowy pasek statusów realizacji (kliknięcie filtruje zadania) */}
+      <div className="glass-panel rounded-2xl border border-[#2e231c] p-1.5 shadow-lg grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+        {/* W toku */}
+        <button
+          type="button"
           onClick={() => onFilterChange(statusFilter === 'in_progress' ? 'all' : 'in_progress')}
-          className={`cursor-pointer rounded-2xl p-4 transition-all duration-200 hover:-translate-y-1 active:scale-[0.98] border shadow-lg relative group stagger-1 ${
+          title={
+            carriedOverCount > 0
+              ? `Kliknij, aby przefiltrować zlecenia w toku (w tym ${carriedOverCount} z poprz. m-ca: ${carriedOverValue.toLocaleString('pl-PL')} zł)`
+              : 'Kliknij, aby przefiltrować zlecenia w toku'
+          }
+          className={`w-full flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl text-xs transition-all active:scale-[0.99] border ${
             statusFilter === 'in_progress'
-              ? 'bg-[#2a1e16] border-[#d99b5a]/60 shadow-[#d99b5a]/10 ring-1 ring-[#d99b5a]/30'
-              : 'glass-panel hover:border-[#3d2f24] hover:shadow-xl'
+              ? 'bg-[#2a1e16] border-[#d99b5a]/60 ring-1 ring-[#d99b5a]/25'
+              : 'bg-[#140f0c]/70 border-transparent hover:border-[#3d2f24] hover:bg-[#1a1410]'
           }`}
         >
-          <div className="flex items-center justify-between text-xs text-[#d99b5a] font-medium mb-1">
-            <span className="flex items-center gap-1.5 truncate">
-              <Clock className="w-3.5 h-3.5 shrink-0 transition-transform group-hover:rotate-12 duration-200" />
-              W toku
+          <span className="flex items-center gap-2 min-w-0">
+            <Clock className="w-3.5 h-3.5 text-[#d99b5a] shrink-0" />
+            <span className="text-[#d99b5a] font-medium whitespace-nowrap">W toku:</span>
+            <span className="font-mono font-medium text-[#f5ede4] privacy-mask whitespace-nowrap">
+              {animInProgressValue.toLocaleString('pl-PL')} zł
             </span>
-            <span className="shrink-0 text-xs font-mono font-semibold px-2 py-0.5 rounded-full bg-[#d99b5a]/15 text-[#f1c38e] border border-[#d99b5a]/30 transition-transform group-hover:scale-105">
+            <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-full bg-[#d99b5a]/15 text-[#f1c38e] border border-[#d99b5a]/25 whitespace-nowrap">
               {animInProgressCount}
             </span>
-          </div>
-          <div className="text-xl sm:text-2xl font-light text-[#f5ede4] tracking-tight font-mono privacy-mask">
-            {animInProgressValue.toLocaleString('pl-PL')} zł
-          </div>
-          <div className="mt-1 text-[11px] text-[#9e8f82] flex items-center justify-between">
-            <span title={carriedOverCount > 0 ? `${carriedOverCount} ${carriedOverCount === 1 ? 'zlecenie' : 'zlecenia'} (${carriedOverValue.toLocaleString('pl-PL')} zł) przeszło automatycznie z poprz. miesiąca` : undefined}>
-              {carriedOverCount > 0 ? `w tym ${carriedOverCount} z poprz. m-ca` : 'W trakcie realizacji'}
-            </span>
-            <span className="text-[10px] text-[#d99b5a] group-hover:underline transition-all">filtruj →</span>
-          </div>
-        </div>
+          </span>
+          <span className="text-[10px] font-mono text-[#9e8f82] shrink-0 hidden sm:inline">
+            {statusFilter === 'in_progress' ? 'aktywny filtr ✕' : 'filtruj →'}
+          </span>
+        </button>
 
-        {/* Box 2: Gotowe */}
-        <div
+        {/* Gotowe */}
+        <button
+          type="button"
           onClick={() => onFilterChange(statusFilter === 'done' ? 'all' : 'done')}
-          className={`cursor-pointer rounded-2xl p-4 transition-all duration-200 hover:-translate-y-1 active:scale-[0.98] border shadow-lg relative group stagger-2 ${
+          title="Kliknij, aby przefiltrować gotowe zlecenia"
+          className={`w-full flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl text-xs transition-all active:scale-[0.99] border ${
             statusFilter === 'done'
-              ? 'bg-[#2a1e16] border-[#7ec29a]/60 shadow-[#7ec29a]/10 ring-1 ring-[#7ec29a]/30'
-              : 'glass-panel hover:border-[#3d2f24] hover:shadow-xl'
+              ? 'bg-[#2a1e16] border-[#7ec29a]/60 ring-1 ring-[#7ec29a]/25'
+              : 'bg-[#140f0c]/70 border-transparent hover:border-[#3d2f24] hover:bg-[#1a1410]'
           }`}
         >
-          <div className="flex items-center justify-between text-xs text-[#7ec29a] font-medium mb-1">
-            <span className="flex items-center gap-1.5 truncate">
-              <Layers className="w-3.5 h-3.5 shrink-0 transition-transform group-hover:rotate-12 duration-200" />
-              Gotowe
+          <span className="flex items-center gap-2 min-w-0">
+            <Layers className="w-3.5 h-3.5 text-[#7ec29a] shrink-0" />
+            <span className="text-[#7ec29a] font-medium whitespace-nowrap">Gotowe:</span>
+            <span className="font-mono font-medium text-[#f5ede4] privacy-mask whitespace-nowrap">
+              {animDoneValue.toLocaleString('pl-PL')} zł
             </span>
-            <span className="shrink-0 text-xs font-mono font-semibold px-2 py-0.5 rounded-full bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/30 transition-transform group-hover:scale-105">
+            <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-full bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/25 whitespace-nowrap">
               {animDoneCount}
             </span>
-          </div>
-          <div className="text-xl sm:text-2xl font-light text-[#f5ede4] tracking-tight font-mono privacy-mask">
-            {animDoneValue.toLocaleString('pl-PL')} zł
-          </div>
-          <div className="mt-1 text-[11px] text-[#9e8f82] flex items-center justify-between">
-            <span>Czeka na rozliczenie</span>
-            <span className="text-[10px] text-[#7ec29a] group-hover:underline transition-all">filtruj →</span>
-          </div>
-        </div>
+          </span>
+          <span className="text-[10px] font-mono text-[#9e8f82] shrink-0 hidden sm:inline">
+            {statusFilter === 'done' ? 'aktywny filtr ✕' : 'filtruj →'}
+          </span>
+        </button>
       </div>
 
       {/* Modal Settings for ZUS & Tax */}
