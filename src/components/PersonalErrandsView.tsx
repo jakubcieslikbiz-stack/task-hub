@@ -35,11 +35,10 @@ import {
   Trash2,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Mail,
   Sparkles,
-  AlertCircle,
   X,
-  Info,
   Pencil,
   StickyNote as StickyIcon,
   Target,
@@ -228,13 +227,13 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
   // Notification feedback
   const [alertNotice, setAlertNotice] = useState<string | null>(null);
 
-  // Active info popover for fixed bills
-  const [activeInfoBillId, setActiveInfoBillId] = useState<string | null>(null);
-
-  // Inline edit state for slim constant fixed-amount bills (Czynsz, Rata kredytu, Księgowość)
-  const [editingFixedBillId, setEditingFixedBillId] = useState<string | null>(null);
+  // Inline edit state for all compact monthly bill cards (click on amount to edit in place)
+  const [editingBillId, setEditingBillId] = useState<string | null>(null);
   // Local draft strings for bill amount inputs (prevents snapping to 0 while typing/clearing & prevents sync races)
   const [draftBillAmounts, setDraftBillAmounts] = useState<Record<string, string>>({});
+
+  // Expandable detail drawer for compact 2027 goals strip
+  const [expandedGoal2027, setExpandedGoal2027] = useState<'revenue' | 'mortgage' | 'ike' | 'cushion' | null>(null);
 
   // Cele na 2027 state
   const [isAddingGoal, setIsAddingGoal] = useState(false);
@@ -718,32 +717,6 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
     });
   };
 
-  // Immediate email reminder send for fixed bill
-  const handleSendEmailReminder = async (bill: FixedBillItem) => {
-    const entry = currentMonthEntries[bill.id];
-    const effectiveAmount = getEffectiveBillAmount(bill, entry);
-    const amountText = effectiveAmount > 0 ? `${effectiveAmount.toLocaleString('pl-PL')} zł` : 'kwota do uzupełnienia';
-    try {
-      setAlertNotice(`Wysyłanie przypomnienia dla: ${bill.title}...`);
-      await sendTaskReminderEmail({
-        title: `Stała opłata: ${bill.title}`,
-        description: `Przypomnienie o opłaceniu: ${bill.title} za miesiąc ${POLISH_MONTH_NAMES[currentMonth]} ${currentYear}. Kwota: ${amountText}. ${bill.dueDayDescription}.`,
-        dueDate: `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${
-          bill.dueDay === -1 ? 'ostatni dzień' : String(bill.dueDay).padStart(2, '0')
-        }`,
-        price: effectiveAmount,
-        category: 'Sprawy Osobiste / Rachunki',
-        notes: bill.notes,
-        forceImmediate: true,
-      });
-      setAlertNotice(`Wysłano przypomnienie e-mail dla: ${bill.title}!`);
-      setTimeout(() => setAlertNotice(null), 4000);
-    } catch {
-      setAlertNotice(`Nie udało się wysłać e-maila. Sprawdź konfigurację Resend.`);
-      setTimeout(() => setAlertNotice(null), 4000);
-    }
-  };
-
   // Add new sticky note
   const handleCreateStickyNote = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -859,7 +832,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
   };
 
   return (
-    <div className="space-y-8 animate-fade-in">
+    <div className="space-y-5 animate-fade-in">
       {/* Alert toast if present */}
       {alertNotice && (
         <div className="fixed top-5 right-5 z-50 glass-panel border border-[#d99b5a]/60 bg-[#1f1610]/95 px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-3 text-xs text-[#f5ede4] animate-in fade-in slide-in-from-top-3">
@@ -1002,394 +975,231 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
         </div>
       </div>
 
-      {/* FIXED BILLS SECTION: 1) SLIM CONSTANT BILLS ROW + 2) VARIABLE BILLS GRID */}
+      {/* UNIFIED COMPACT MONTHLY BILLS GRID (stałe i zmienne w jednym spójnym, niskim układzie) */}
       {(() => {
-        const FIXED_AMOUNT_ORDER = ['rent', 'mortgage_installment', 'accounting'];
-        const constantBills = fixedBills
-          .filter((b) => FIXED_AMOUNT_ORDER.includes(b.id) || (b.defaultAmount && b.defaultAmount > 0))
-          .sort((a, b) => {
-            const ia = FIXED_AMOUNT_ORDER.indexOf(a.id);
-            const ib = FIXED_AMOUNT_ORDER.indexOf(b.id);
-            return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
-          });
-        const variableBills = fixedBills.filter((b) => !constantBills.some((cb) => cb.id === b.id));
+        const BILL_DISPLAY_ORDER = [
+          'rent',
+          'mortgage_installment',
+          'accounting',
+          'electricity',
+          'taxes_zus',
+          'mortgage_overpayment',
+        ];
+        const orderedBills = [...fixedBills].sort((a, b) => {
+          const ia = BILL_DISPLAY_ORDER.indexOf(a.id);
+          const ib = BILL_DISPLAY_ORDER.indexOf(b.id);
+          return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        });
 
         return (
-          <div className="space-y-4">
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between px-1">
-              <h2 className="text-sm font-semibold uppercase tracking-wider text-[#9e8f82]">
-                Karty opłat comiesięcznych ({fixedBills.length})
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-[#9e8f82]">
+                Opłaty za {POLISH_MONTH_NAMES[currentMonth]} ({paidCount}/{fixedBills.length} opłacone)
               </h2>
-              <span className="text-xs text-[#7a6b5e]">
-                Stałe kwoty u góry • zmienne poniżej ({POLISH_MONTH_NAMES[currentMonth]})
+              <span className="text-[11px] text-[#7a6b5e]">
+                Kliknij kwotę, aby edytować • ikonka statusu przełącza opłacenie
               </span>
             </div>
 
-            {/* ROW 1: WĄSKIE, CZYSTE BOKSY DLA STAŁYCH KWOT (CZYNSZ, RATA KREDYTU, KSIĘGOWOŚĆ) */}
-            {constantBills.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {constantBills.map((bill) => {
-                  const entry = currentMonthEntries[bill.id];
-                  const isPaid = entry?.paid || false;
-                  const effectiveAmount = getEffectiveBillAmount(bill, entry);
-                  const inputAmount = getDisplayAmountValue(bill, entry);
-                  const isEditing = editingFixedBillId === bill.id;
-                  const accent = BILL_ACCENTS[bill.id] || {
-                    color: '#d99b5a',
-                    bg: 'rgba(217,155,90,0.12)',
-                    border: 'rgba(217,155,90,0.35)',
-                  };
-                  const iconElement = BILL_ICONS[bill.iconName] || <FileText className="w-4 h-4" />;
-
-                  return (
-                    <div
-                      key={bill.id}
-                      className={`px-4 py-3.5 rounded-2xl border transition-all duration-200 select-none flex flex-col justify-between ${
-                        isPaid
-                          ? 'border-[#7ec29a]/40 bg-[#151c16]/85 shadow-md'
-                          : 'border-[#33271e] hover:border-[#4d3a2b] bg-[#16110d]/95 shadow-md'
-                      }`}
-                    >
-                      {/* Górny wiersz: Nazwa + małe ikony edycji i opłacenia */}
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <div
-                            className="w-7 h-7 rounded-xl flex items-center justify-center flex-shrink-0 [&>svg]:w-3.5 [&>svg]:h-3.5"
-                            style={{
-                              backgroundColor: accent.bg,
-                              color: accent.color,
-                              border: `1px solid ${accent.border}`,
-                            }}
-                          >
-                            {iconElement}
-                          </div>
-                          <h3 className="text-sm font-medium text-[#e7dccf] truncate">
-                            {bill.title}
-                          </h3>
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => setEditingFixedBillId(isEditing ? null : bill.id)}
-                            title={isEditing ? 'Zakończ edycję kwoty' : 'Edytuj kwotę dla tego miesiąca'}
-                            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all ${
-                              isEditing
-                                ? 'bg-[#d99b5a]/25 text-[#f1c38e] border border-[#d99b5a]/50'
-                                : 'text-[#8c7b6d] hover:text-[#f5ede4] hover:bg-[#251b14] border border-transparent hover:border-[#382b20]'
-                            }`}
-                          >
-                            {isEditing ? <Check className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleTogglePaid(bill.id)}
-                            title={isPaid ? 'Oznaczone jako opłacone (kliknij, aby cofnąć)' : 'Oznacz jako opłacone'}
-                            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all active:scale-95 ${
-                              isPaid
-                                ? 'bg-[#7ec29a]/20 text-[#7ec29a] border border-[#7ec29a]/40'
-                                : 'text-[#7a6b5e] hover:text-[#7ec29a] hover:bg-[#1a241c] border border-[#2e231c]'
-                            }`}
-                          >
-                            {isPaid ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Dolny wiersz: Duża czytelna kwota lub kompaktowe pole edycji */}
-                      <div className="mt-2.5">
-                        {isEditing ? (
-                          <div className="relative flex items-center">
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              autoFocus
-                              placeholder="0.00"
-                              value={inputAmount}
-                              onChange={(e) => handleAmountChange(bill.id, e.target.value)}
-                              onBlur={() => handleAmountBlur(bill.id)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === 'Escape') {
-                                  handleAmountBlur(bill.id);
-                                  setEditingFixedBillId(null);
-                                }
-                              }}
-                              className="w-full bg-[#100c09] border border-[#d99b5a]/60 focus:border-[#d99b5a] rounded-xl px-3 py-1.5 text-base font-mono font-semibold text-[#f5ede4] outline-none pr-9 privacy-mask"
-                            />
-                            <span className="absolute right-3 text-xs text-[#9e8f82] font-mono pointer-events-none">
-                              zł
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="flex items-baseline justify-between gap-2">
-                            <div className="text-2xl font-light font-mono text-[#f5ede4] tracking-tight privacy-mask whitespace-nowrap">
-                              {effectiveAmount.toLocaleString('pl-PL', {
-                                minimumFractionDigits: effectiveAmount % 1 === 0 ? 0 : 2,
-                                maximumFractionDigits: 2,
-                              })}{' '}
-                              <span className="text-xs text-[#9e8f82] font-normal">zł</span>
-                            </div>
-                            <span
-                              className={`text-[10px] font-mono whitespace-nowrap ${
-                                isPaid ? 'text-[#7ec29a]' : 'text-[#7a6b5e]'
-                              }`}
-                            >
-                              {isPaid
-                                ? 'Opłacono ✓'
-                                : bill.dueDay === -1
-                                ? 'Automatycznie'
-                                : `Do ${bill.dueDay}.`}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* ROW 2: PEŁNE KARTY OPŁAT ZMIENNYCH (PRĄD, NADPŁATA KREDYTU, PODATKI I ZUS) */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {variableBills.map((bill) => {
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {orderedBills.map((bill) => {
                 const entry = currentMonthEntries[bill.id];
                 const isPaid = entry?.paid || false;
-                const amount = getDisplayAmountValue(bill, entry);
+                const effectiveAmount = getEffectiveBillAmount(bill, entry);
+                const inputAmount = getDisplayAmountValue(bill, entry);
                 const statusInfo = getBillStatus(bill, entry, currentYear, currentMonth);
+                const isEditing = editingBillId === bill.id;
                 const accent = BILL_ACCENTS[bill.id] || {
                   color: '#d99b5a',
                   bg: 'rgba(217,155,90,0.12)',
                   border: 'rgba(217,155,90,0.35)',
                 };
-                const iconElement = BILL_ICONS[bill.iconName] || <FileText className="w-5 h-5" />;
+                const iconElement = BILL_ICONS[bill.iconName] || <FileText className="w-4 h-4" />;
+                const displayTitle = bill.id === 'mortgage_overpayment' ? 'Dyspozycja' : bill.title;
+
+                const statusText = isPaid
+                  ? 'Opłacono'
+                  : statusInfo.status === 'overdue'
+                  ? 'Po terminie'
+                  : statusInfo.status === 'reminder_active'
+                  ? 'Do opłacenia'
+                  : bill.dueDay === -1
+                  ? 'Koniec m-ca'
+                  : `Do ${bill.dueDay}.`;
 
                 return (
                   <div
                     key={bill.id}
-                    className={`glass-panel p-5 rounded-3xl border transition-all duration-200 relative flex flex-col justify-between select-none ${
+                    className={`relative px-3.5 py-3 rounded-2xl border transition-all duration-200 select-none flex flex-col justify-between min-h-[92px] overflow-hidden ${
                       isPaid
-                        ? 'border-[#7ec29a]/30 bg-[#161a16]/70 shadow-lg'
-                        : statusInfo.status === 'reminder_active'
-                        ? 'border-[#d99b5a]/50 bg-[#211812]/90 shadow-xl'
+                        ? 'border-[#7ec29a]/35 bg-[#151c16]/85 shadow-sm'
                         : statusInfo.status === 'overdue'
-                        ? 'border-[#e07a68]/50 bg-[#251513]/90 shadow-xl'
-                        : 'border-[#382b20] hover:border-[#4d3a2b] bg-[#140f0c]/90 shadow-md'
+                        ? 'border-[#e07a68]/45 bg-[#221412]/90 shadow-sm'
+                        : statusInfo.status === 'reminder_active'
+                        ? 'border-[#d99b5a]/45 bg-[#1e1610]/90 shadow-sm'
+                        : 'border-[#2f241c] hover:border-[#4a3729] bg-[#16110d]/95 shadow-sm'
                     }`}
                   >
-                {/* Header: Icon, Title & Status Pill */}
-                <div>
-                  <div className="flex items-start justify-between gap-3 mb-3">
-                    <div className="flex items-center gap-3">
-                      <div
-                        className="w-10 h-10 rounded-2xl flex items-center justify-center flex-shrink-0 transition-transform hover:scale-105"
-                        style={{
-                          backgroundColor: accent.bg,
-                          color: accent.color,
-                          border: `1px solid ${accent.border}`,
-                        }}
-                      >
-                        {iconElement}
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-base font-semibold text-[#f5ede4] leading-tight">
-                            {bill.id === 'mortgage_overpayment' ? 'Dyspozycja' : bill.title}
-                          </h3>
-                          {bill.id === 'mortgage_overpayment' && (
-                            <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-[#b49be2]/20 text-[#d4bcf6] border border-[#b49be2]/35">
-                              Auto-sync z Kredytem
-                            </span>
-                          )}
-                          {bill.defaultAmount && bill.defaultAmount > 0 && (
-                            <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/35">
-                              Stała: {bill.defaultAmount.toLocaleString('pl-PL')} zł
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
+                    {/* Cienki górny pasek statusu */}
+                    <div
+                      className="absolute top-0 left-0 right-0 h-[2px]"
+                      style={{
+                        backgroundColor: isPaid
+                          ? '#7ec29a'
+                          : statusInfo.status === 'overdue'
+                          ? '#e07a68'
+                          : statusInfo.status === 'reminder_active'
+                          ? '#d99b5a'
+                          : 'transparent',
+                      }}
+                    />
 
-                    {/* Top right corner: Info 'i' button & Delete for custom bills */}
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {/* Info 'i' button with Popover & native tooltip */}
-                      <div className="relative">
+                    {/* Górny wiersz: Ikona + Nazwa + Status toggle (+ delete dla custom) */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div
+                          className="w-6 h-6 rounded-lg flex items-center justify-center flex-shrink-0 [&>svg]:w-3.5 [&>svg]:h-3.5"
+                          style={{
+                            backgroundColor: accent.bg,
+                            color: accent.color,
+                            border: `1px solid ${accent.border}`,
+                          }}
+                        >
+                          {iconElement}
+                        </div>
+                        <h3
+                          className="text-sm font-medium text-[#e7dccf] truncate"
+                          title={`${displayTitle} — ${bill.dueDayDescription}`}
+                        >
+                          {displayTitle}
+                        </h3>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {bill.id.startsWith('custom_') && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteFixedBill(bill.id)}
+                            className="w-6 h-6 rounded-lg flex items-center justify-center text-[#7a6b5e] hover:text-[#e07a68] hover:bg-[#2a1411] transition-colors"
+                            title="Usuń tę opłatę"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+
                         <button
                           type="button"
-                          onClick={() => setActiveInfoBillId(activeInfoBillId === bill.id ? null : bill.id)}
-                          title={`Termin płatności: ${bill.dueDayDescription}\nPrzypomnienie: ${bill.reminderDayDescription}`}
-                          className={`w-7 h-7 rounded-full flex items-center justify-center transition-all ${
-                            activeInfoBillId === bill.id
-                              ? 'bg-[#d99b5a]/25 text-[#d99b5a] border border-[#d99b5a]/50 shadow-sm'
-                              : 'text-[#8c7b6d] hover:text-[#d99b5a] hover:bg-[#251b14] border border-[#382b20]/60'
+                          onClick={() => handleTogglePaid(bill.id)}
+                          title={
+                            isPaid
+                              ? `Opłacone (${bill.dueDayDescription}) — kliknij, aby cofnąć`
+                              : `${statusInfo.badgeText} — kliknij, aby oznaczyć jako opłacone`
+                          }
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono border transition-all active:scale-95 ${
+                            isPaid
+                              ? 'bg-[#7ec29a]/20 text-[#9ee2b9] border-[#7ec29a]/40 hover:bg-[#7ec29a]/30'
+                              : statusInfo.status === 'overdue'
+                              ? 'bg-[#e07a68]/15 text-[#f39585] border-[#e07a68]/40 hover:bg-[#7ec29a]/15 hover:text-[#7ec29a] hover:border-[#7ec29a]/40'
+                              : statusInfo.status === 'reminder_active'
+                              ? 'bg-[#d99b5a]/15 text-[#f1c38e] border-[#d99b5a]/40 hover:bg-[#7ec29a]/15 hover:text-[#7ec29a] hover:border-[#7ec29a]/40'
+                              : 'bg-[#1c1510] text-[#8c7b6d] border-[#33271e] hover:text-[#7ec29a] hover:border-[#7ec29a]/40'
                           }`}
                         >
-                          <Info className="w-3.5 h-3.5" />
+                          {isPaid ? (
+                            <CheckCircle2 className="w-3 h-3 text-[#7ec29a]" />
+                          ) : (
+                            <Check className="w-3 h-3" />
+                          )}
+                          <span>{statusText}</span>
                         </button>
-
-                        {/* Floating Info Popover */}
-                        {activeInfoBillId === bill.id && (
-                          <div
-                            className="absolute right-0 top-8 z-30 w-64 p-3 rounded-2xl bg-[#140f0c]/98 backdrop-blur-xl border border-[#3d2c20] shadow-[0_12px_36px_rgba(0,0,0,0.85)] space-y-2 animate-in fade-in zoom-in-95 duration-150"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <div className="flex items-center justify-between pb-1.5 border-b border-[#251b14]">
-                              <span className="text-[10px] font-mono uppercase text-[#d99b5a] font-semibold flex items-center gap-1.5">
-                                <Info className="w-3 h-3 text-[#d99b5a]" />
-                                Harmonogram opłaty
-                              </span>
-                              <button
-                                onClick={() => setActiveInfoBillId(null)}
-                                className="text-[#7a6b5e] hover:text-[#f5ede4] p-0.5 rounded-full hover:bg-[#251b14]"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
-                            </div>
-                            <div className="text-xs space-y-1.5 pt-0.5">
-                              <div>
-                                <span className="block text-[10px] uppercase font-mono text-[#7a6b5e]">Termin płatności:</span>
-                                <span className="font-mono text-[#f5ede4] text-xs font-medium">
-                                  {bill.dueDayDescription}
-                                </span>
-                              </div>
-                              <div>
-                                <span className="block text-[10px] uppercase font-mono text-[#7a6b5e]">Przypomnienie:</span>
-                                <span className="font-mono text-[#d99b5a] text-xs font-medium">
-                                  {bill.reminderDayDescription}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        )}
                       </div>
+                    </div>
 
-                      {/* Delete button for custom bills */}
-                      {bill.id.startsWith('custom_') && (
+                    {/* Dolny wiersz: Duża kwota klikalna do edycji w miejscu */}
+                    <div className="mt-2">
+                      {isEditing ? (
+                        <div className="relative flex items-center">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            autoFocus
+                            placeholder="0.00"
+                            value={inputAmount}
+                            onChange={(e) => handleAmountChange(bill.id, e.target.value)}
+                            onBlur={() => {
+                              handleAmountBlur(bill.id);
+                              setEditingBillId(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === 'Escape') {
+                                handleAmountBlur(bill.id);
+                                setEditingBillId(null);
+                              }
+                            }}
+                            className="w-full bg-[#100c09] border border-[#d99b5a]/70 focus:border-[#d99b5a] rounded-xl px-2.5 py-1 text-lg font-mono font-semibold text-[#f5ede4] outline-none pr-8 privacy-mask"
+                          />
+                          <span className="absolute right-2.5 text-xs text-[#9e8f82] font-mono pointer-events-none">
+                            zł
+                          </span>
+                        </div>
+                      ) : (
                         <button
-                          onClick={() => onDeleteFixedBill(bill.id)}
-                          className="p-1 rounded-full text-[#7a6b5e] hover:text-[#e07a68] transition-colors"
-                          title="Usuń tę stałą opłatę"
+                          type="button"
+                          onClick={() => setEditingBillId(bill.id)}
+                          title="Kliknij, aby wpisać lub zmienić kwotę"
+                          className="w-full flex items-baseline justify-between gap-2 text-left group/amt rounded-xl px-1 -mx-1 py-0.5 hover:bg-white/[0.04] transition-colors"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <div className="text-xl sm:text-2xl font-light font-mono tracking-tight privacy-mask whitespace-nowrap">
+                            {effectiveAmount > 0 ? (
+                              <>
+                                <span className="text-[#f5ede4]">
+                                  {effectiveAmount.toLocaleString('pl-PL', {
+                                    minimumFractionDigits: effectiveAmount % 1 === 0 ? 0 : 2,
+                                    maximumFractionDigits: 2,
+                                  })}
+                                </span>{' '}
+                                <span className="text-xs text-[#9e8f82] font-normal">zł</span>
+                              </>
+                            ) : (
+                              <span className="text-base text-[#6d5e52] group-hover/amt:text-[#d99b5a] transition-colors">
+                                Wpisz kwotę...
+                              </span>
+                            )}
+                          </div>
+                          <Pencil className="w-3 h-3 text-[#6d5e52] opacity-0 group-hover/amt:opacity-100 group-hover/amt:text-[#d99b5a] transition-all shrink-0" />
                         </button>
                       )}
                     </div>
                   </div>
-
-                  {/* Status Badge */}
-                  <div className="mb-3">
-                    <span
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium transition-all ${
-                        statusInfo.badgeStyle === 'paid'
-                          ? 'bg-[#7ec29a]/15 text-[#7ec29a] border border-[#7ec29a]/30'
-                          : statusInfo.badgeStyle === 'active'
-                          ? 'bg-[#d99b5a]/20 text-[#f5ede4] border border-[#d99b5a]/50 animate-pulse'
-                          : statusInfo.badgeStyle === 'overdue'
-                          ? 'bg-[#e07a68]/20 text-[#f39585] border border-[#e07a68]/40'
-                          : 'bg-[#251b14] text-[#9e8f82] border border-[#382b20]'
-                      }`}
-                    >
-                      {statusInfo.badgeStyle === 'paid' ? (
-                        <Check className="w-3 h-3 stroke-[2.5]" />
-                      ) : statusInfo.badgeStyle === 'active' ? (
-                        <Bell className="w-3 h-3 text-[#d99b5a]" />
-                      ) : statusInfo.badgeStyle === 'overdue' ? (
-                        <AlertCircle className="w-3 h-3 text-[#e07a68]" />
-                      ) : (
-                        <Clock className="w-3 h-3" />
-                      )}
-                      <span>{statusInfo.badgeText}</span>
-                    </span>
-                  </div>
-                </div>
-
-                {/* Amount Input & Actions */}
-                <div className="pt-2 border-t border-[#2e231c] space-y-3">
-                  <div>
-                    <label className="text-[11px] uppercase tracking-wider text-[#9e8f82] font-semibold block mb-1">
-                      Kwota za {POLISH_MONTH_NAMES[currentMonth].toLowerCase()} (PLN):
-                    </label>
-                    <div className="relative flex items-center">
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        placeholder="0.00"
-                        value={amount}
-                        onChange={(e) => handleAmountChange(bill.id, e.target.value)}
-                        onBlur={() => handleAmountBlur(bill.id)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            handleAmountBlur(bill.id);
-                            (e.target as HTMLInputElement).blur();
-                          }
-                        }}
-                        className="w-full bg-[#100c09] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-3 py-2 text-sm font-mono font-semibold text-[#f5ede4] placeholder-[#5a4c40] outline-none transition-all pr-10 privacy-mask"
-                      />
-                      <span className="absolute right-3 text-xs text-[#7a6b5e] font-mono pointer-events-none">
-                        zł
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Actions: Mark Paid toggle & Email reminder */}
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => handleTogglePaid(bill.id)}
-                      className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-medium transition-all active:scale-95 ${
-                        isPaid
-                          ? 'bg-[#7ec29a]/20 text-[#7ec29a] border border-[#7ec29a]/40 hover:bg-[#7ec29a]/30'
-                          : 'bg-[#251b14] hover:bg-[#2e2016] text-[#f5ede4] border border-[#382b20] hover:border-[#7ec29a]/50'
-                      }`}
-                    >
-                      {isPaid ? (
-                        <>
-                          <CheckCircle2 className="w-4 h-4 text-[#7ec29a]" />
-                          <span>Opłacono ✓</span>
-                        </>
-                      ) : (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-[#9e8f82]" />
-                          <span>Oznacz jako opłacone</span>
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      onClick={() => handleSendEmailReminder(bill)}
-                      title="Wyślij natychmiastowe przypomnienie e-mail"
-                      className="p-2 rounded-xl bg-[#251b14] hover:bg-[#2e2016] text-[#9e8f82] hover:text-[#d99b5a] border border-[#382b20] transition-all active:scale-95 flex-shrink-0"
-                    >
-                      <Bell className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+                );
+              })}
             </div>
           </div>
         );
       })()}
 
-      {/* SECTION 2: STICKY NOTES FOR PERSONAL ERRANDS */}
-      <div className="pt-6 border-t border-[#2e231c]">
-        {/* Sticky Notes Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-          <div>
-            <h2 className="text-2xl font-light text-[#f5ede4] tracking-tight flex items-center gap-2">
-              <StickyIcon className="w-5 h-5 text-[#d99b5a]" />
-              <span>Sprawy bieżące i notatki</span>
+      {/* SECTION 2: COMPACT STRIP — SPRAWY BIEŻĄCE I NOTATKI */}
+      <div className="glass-panel rounded-2xl border border-[#2e231c] p-3.5 sm:p-4 space-y-2.5 shadow-lg">
+        {/* Compact Single-Row Header */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <StickyIcon className="w-4 h-4 text-[#d99b5a] shrink-0" />
+            <h2 className="text-sm font-medium text-[#f5ede4] tracking-tight">
+              Sprawy bieżące i notatki
             </h2>
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-[#1e1712] text-[#9e8f82] border border-[#32261e]">
+              {activePersonalTasks.length} akt.
+            </span>
           </div>
 
-          {/* Controls: Filter Tabs + New Sticky Note Button */}
-          <div className="flex items-center gap-2 flex-wrap">
-            <div className="flex items-center glass-pill rounded-full border border-[#382b20] p-1 bg-[#140f0c] text-xs">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="flex items-center rounded-full border border-[#32261e] p-0.5 bg-[#120e0a] text-[11px]">
               <button
                 onClick={() => setStickyFilter('all')}
-                className={`px-3 py-1 rounded-full transition-all ${
+                className={`px-2.5 py-0.5 rounded-full transition-all ${
                   stickyFilter === 'all'
-                    ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
+                    ? 'bg-[#f5ede4] text-[#120e0a] font-medium'
                     : 'text-[#9e8f82] hover:text-[#f5ede4]'
                 }`}
               >
@@ -1397,9 +1207,9 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
               </button>
               <button
                 onClick={() => setStickyFilter('todo')}
-                className={`px-3 py-1 rounded-full transition-all ${
+                className={`px-2.5 py-0.5 rounded-full transition-all ${
                   stickyFilter === 'todo'
-                    ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
+                    ? 'bg-[#f5ede4] text-[#120e0a] font-medium'
                     : 'text-[#9e8f82] hover:text-[#f5ede4]'
                 }`}
               >
@@ -1407,9 +1217,9 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
               </button>
               <button
                 onClick={() => setStickyFilter('done')}
-                className={`px-3 py-1 rounded-full transition-all ${
+                className={`px-2.5 py-0.5 rounded-full transition-all ${
                   stickyFilter === 'done'
-                    ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
+                    ? 'bg-[#f5ede4] text-[#120e0a] font-medium'
                     : 'text-[#9e8f82] hover:text-[#f5ede4]'
                 }`}
               >
@@ -1419,10 +1229,10 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
 
             <button
               onClick={() => setIsAddingSticky((prev) => !prev)}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#d99b5a] hover:bg-[#e6a867] text-[#120e0a] text-xs font-semibold shadow-lg shadow-[#d99b5a]/20 transition-all active:scale-95"
+              className="flex items-center gap-1 px-3 py-1 rounded-full bg-[#d99b5a] hover:bg-[#e6a867] text-[#120e0a] text-[11px] font-semibold shadow-sm transition-all active:scale-95"
             >
-              <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-              <span>Nowa sprawa</span>
+              <Plus className="w-3 h-3 stroke-[2.5]" />
+              <span>Nowa</span>
             </button>
           </div>
         </div>
@@ -1431,108 +1241,88 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
         {isAddingSticky && (
           <form
             onSubmit={handleCreateStickyNote}
-            className="mb-6 p-5 rounded-3xl border border-[#d99b5a]/50 bg-[#1e1712]/95 shadow-2xl relative overflow-hidden animate-in fade-in slide-in-from-top-2 duration-300"
+            className="p-3.5 rounded-2xl border border-[#d99b5a]/45 bg-[#1a130e]/95 shadow-xl space-y-2.5 animate-in fade-in slide-in-from-top-1 duration-200"
           >
-            {/* Washi tape decoration */}
-            <div className="w-20 h-4 bg-white/10 rounded-sm absolute -top-2 left-1/2 -translate-x-1/2 backdrop-blur-md shadow-sm border border-white/20 rotate-[-1deg]" />
-
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#d99b5a]" />
-                <h3 className="text-sm font-semibold text-[#f5ede4]">
-                  Nowa karteczka osobista
-                </h3>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#d99b5a]" />
+                <h3 className="text-xs font-semibold text-[#f5ede4]">Nowa sprawa / notatka</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setIsAddingSticky(false)}
                 className="text-[#9e8f82] hover:text-[#f5ede4]"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <div className="space-y-3">
-              <div>
-                <input
-                  type="text"
-                  required
-                  placeholder="np. Fryzjer - piątek o 15:30, Badania okresowe..."
-                  value={newStickyTitle}
-                  onChange={(e) => setNewStickyTitle(e.target.value)}
-                  className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-3.5 py-2.5 text-sm text-[#f5ede4] placeholder-[#6b5b4f] outline-none"
-                  autoFocus
-                />
-              </div>
+            <div className="space-y-2.5">
+              <input
+                type="text"
+                required
+                placeholder="np. Fryzjer - piątek o 15:30, Badania okresowe..."
+                value={newStickyTitle}
+                onChange={(e) => setNewStickyTitle(e.target.value)}
+                className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-3 py-2 text-xs sm:text-sm text-[#f5ede4] placeholder-[#6b5b4f] outline-none"
+                autoFocus
+              />
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="flex items-center gap-2">
-                  <Calendar className="w-4 h-4 text-[#9e8f82] flex-shrink-0" />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-[#9e8f82] shrink-0" />
                   <input
                     type="date"
                     value={newStickyDate}
                     onChange={(e) => setNewStickyDate(e.target.value)}
-                    className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-3 py-2 text-xs text-[#f5ede4] outline-none"
+                    className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-2.5 py-1.5 text-xs text-[#f5ede4] outline-none"
                   />
                 </div>
-                <div className="flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-[#9e8f82] flex-shrink-0" />
+                <div className="flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-[#9e8f82] shrink-0" />
                   <input
                     type="time"
                     value={newStickyTime}
                     onChange={(e) => setNewStickyTime(e.target.value)}
-                    className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-3 py-2 text-xs text-[#f5ede4] outline-none"
+                    className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-2.5 py-1.5 text-xs text-[#f5ede4] outline-none"
                   />
                 </div>
-              </div>
-
-              <div>
-                <textarea
-                  rows={2}
+                <input
+                  type="text"
                   placeholder="Notatka / szczegóły (opcjonalnie)..."
                   value={newStickyNotes}
                   onChange={(e) => setNewStickyNotes(e.target.value)}
-                  className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-3.5 py-2 text-xs text-[#f5ede4] placeholder-[#6b5b4f] outline-none resize-none"
+                  className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-2.5 py-1.5 text-xs text-[#f5ede4] placeholder-[#6b5b4f] outline-none"
                 />
               </div>
 
-              {/* Recurrence selector */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs text-[#9e8f82] flex items-center gap-1 mr-1">
-                  <RefreshCw className="w-3.5 h-3.5 text-[#d99b5a]" />
-                  Cykliczność:
-                </span>
-                {(
-                  [
-                    { val: '', label: 'Jednorazowa' },
-                    { val: 'daily', label: 'Co dzień' },
-                    { val: 'weekly', label: 'Co tydzień' },
-                    { val: 'monthly', label: 'Co miesiąc' },
-                  ] as { val: TaskRecurrence | ''; label: string }[]
-                ).map((opt) => {
-                  const active = newStickyRecurrence === opt.val;
-                  return (
-                    <button
-                      key={opt.val || 'once'}
-                      type="button"
-                      onClick={() => setNewStickyRecurrence(opt.val)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-all ${
-                        active
-                          ? 'bg-[#d99b5a]/20 border-[#d99b5a]/60 text-[#f1c38e]'
-                          : 'bg-[#120e0a] border-[#382b20] text-[#9e8f82] hover:text-[#f5ede4]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#2e231c]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        { val: '', label: 'Raz' },
+                        { val: 'daily', label: 'Dzień' },
+                        { val: 'weekly', label: 'Tydz.' },
+                        { val: 'monthly', label: 'Mies.' },
+                      ] as { val: TaskRecurrence | ''; label: string }[]
+                    ).map((opt) => (
+                      <button
+                        key={opt.val || 'once'}
+                        type="button"
+                        onClick={() => setNewStickyRecurrence(opt.val)}
+                        className={`px-2 py-0.5 rounded-lg text-[10px] font-medium border transition-all ${
+                          newStickyRecurrence === opt.val
+                            ? 'bg-[#d99b5a]/20 border-[#d99b5a]/60 text-[#f1c38e]'
+                            : 'bg-[#120e0a] border-[#382b20] text-[#9e8f82] hover:text-[#f5ede4]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
 
-              {/* Color picker & Email reminder checkbox */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#2e231c]">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-[#9e8f82]">Kolor karteczki:</span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1">
                     {(Object.keys(STICKY_COLOR_THEMES) as StickyNoteColor[]).map((col) => {
                       const theme = STICKY_COLOR_THEMES[col];
                       const isSelected = newStickyColor === col;
@@ -1541,8 +1331,8 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                           key={col}
                           type="button"
                           onClick={() => setNewStickyColor(col)}
-                          className={`w-6 h-6 rounded-full transition-transform ${
-                            isSelected ? 'scale-125 ring-2 ring-white ring-offset-2 ring-offset-[#1e1712]' : 'hover:scale-110'
+                          className={`w-4 h-4 rounded-full transition-transform ${
+                            isSelected ? 'scale-125 ring-2 ring-white ring-offset-1 ring-offset-[#1a130e]' : 'hover:scale-110'
                           }`}
                           style={{ backgroundColor: theme.dotBg }}
                           title={theme.name}
@@ -1550,62 +1340,58 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                       );
                     })}
                   </div>
+
+                  <label className="flex items-center gap-1.5 text-[11px] text-[#9e8f82] cursor-pointer hover:text-[#f5ede4]">
+                    <input
+                      type="checkbox"
+                      checked={newStickyEmailReminder}
+                      onChange={(e) => setNewStickyEmailReminder(e.target.checked)}
+                      className="rounded border-[#382b20] bg-[#120e0a] text-[#d99b5a] focus:ring-0"
+                    />
+                    <span>E-mail</span>
+                  </label>
                 </div>
 
-                <label className="flex items-center gap-2 text-xs text-[#9e8f82] cursor-pointer hover:text-[#f5ede4]">
-                  <input
-                    type="checkbox"
-                    checked={newStickyEmailReminder}
-                    onChange={(e) => setNewStickyEmailReminder(e.target.checked)}
-                    className="rounded border-[#382b20] bg-[#120e0a] text-[#d99b5a] focus:ring-0"
-                  />
-                  <span>Powiadom mnie e-mailem</span>
-                </label>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsAddingSticky(false)}
-                  className="px-4 py-2 rounded-xl text-xs text-[#9e8f82] hover:text-[#f5ede4]"
-                >
-                  Anuluj
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl bg-[#d99b5a] hover:bg-[#e6a867] text-[#120e0a] text-xs font-semibold shadow-md active:scale-95 transition-all"
-                >
-                  Dodaj karteczkę
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsAddingSticky(false)}
+                    className="px-3 py-1 rounded-lg text-[11px] text-[#9e8f82] hover:text-[#f5ede4]"
+                  >
+                    Anuluj
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-3.5 py-1 rounded-lg bg-[#d99b5a] hover:bg-[#e6a867] text-[#120e0a] text-[11px] font-semibold active:scale-95 transition-all"
+                  >
+                    Dodaj
+                  </button>
+                </div>
               </div>
             </div>
           </form>
         )}
 
-        {/* STICKY NOTES GRID */}
+        {/* COMPACT NOTES LIST STRIP (zero empty vertical bloat even with 0 or 1 note) */}
         {filteredStickyNotes.length === 0 ? (
-          <div className="py-16 text-center flex flex-col items-center justify-center border border-dashed border-[#2e231c] rounded-3xl p-6 bg-[#140f0c]/40">
-            <StickyIcon className="w-8 h-8 text-[#5a4a3e] mb-2" />
-            <h3 className="text-sm font-medium text-[#f5ede4]">
+          <div className="py-2 px-3 rounded-xl border border-dashed border-[#2b211a] bg-[#110d0a]/60 flex items-center justify-between gap-2 text-xs text-[#8a7c70]">
+            <span>
               {stickyFilter === 'done'
-                ? 'Brak załatwionych spraw'
+                ? 'Brak załatwionych spraw.'
                 : stickyFilter === 'todo'
-                ? 'Wszystkie sprawy załatwione! 🎉'
-                : 'Brak spraw osobistych'}
-            </h3>
-            <p className="text-xs text-[#9e8f82] max-w-sm mt-1">
-              Dodaj pierwszą karteczkę na fryzjera, wizytę, zakupy lub powiedz do asystenta:
-              „Fryzjer za tydzień o 15”.
-            </p>
+                ? 'Wszystkie sprawy załatwione!'
+                : 'Brak spraw bieżących i notatek.'}
+            </span>
             <button
+              type="button"
               onClick={() => setIsAddingSticky(true)}
-              className="mt-4 px-4 py-2 rounded-full bg-[#f5ede4] hover:bg-white text-[#120e0a] text-xs font-medium shadow-md transition-all active:scale-95"
+              className="text-[11px] text-[#d99b5a] hover:underline font-medium shrink-0"
             >
-              + Dodaj pierwszą karteczkę
+              + Dodaj sprawę
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          <div className="space-y-1.5">
             {filteredStickyNotes.map((task, idx) => {
               const colorKey: StickyNoteColor =
                 task.stickyColor ||
@@ -1623,134 +1409,119 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
 
               const theme = STICKY_COLOR_THEMES[colorKey];
               const isDone = task.status === 'done' || task.status === 'paid';
-              const tiltDegree = idx % 2 === 0 ? -1 : 1;
+              const noteText = task.notes || task.description;
 
               return (
                 <div
                   key={task.id}
                   style={{
-                    background: theme.bg,
                     borderColor: theme.border,
-                    transform: `rotate(${tiltDegree}deg)`,
+                    background: theme.bg,
                   }}
-                  className={`group rounded-3xl border p-5 shadow-xl transition-all duration-300 hover:rotate-0 hover:scale-[1.02] hover:shadow-2xl relative flex flex-col justify-between select-none ${
-                    isDone ? 'opacity-70 hover:opacity-100' : ''
+                  className={`group rounded-xl border px-3 py-2 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 transition-all ${
+                    isDone ? 'opacity-65 hover:opacity-100' : ''
                   }`}
                 >
-                  {/* Washi tape decoration at top */}
-                  <div className="w-14 h-3.5 bg-white/10 rounded-sm absolute -top-1.5 left-1/2 -translate-x-1/2 backdrop-blur-md shadow-sm border border-white/15 rotate-[-0.5deg]" />
-
-                  {/* Top bar: Checkbox, Color dots, Delete */}
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-3">
-                      <button
-                        onClick={() => onToggleStatus(task.id)}
-                        className={`w-6 h-6 rounded-full flex items-center justify-center border transition-all active:scale-90 ${
-                          isDone
-                            ? 'bg-[#7ec29a] border-[#7ec29a] text-[#120e0a]'
-                            : 'border-[#7a6b5e] hover:border-white text-transparent hover:text-[#7a6b5e]'
-                        }`}
-                        title={isDone ? 'Oznacz jako do zrobienia' : 'Oznacz jako załatwione'}
-                      >
-                        <Check className="w-3.5 h-3.5 stroke-[3]" />
-                      </button>
-
-                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                        {(Object.keys(STICKY_COLOR_THEMES) as StickyNoteColor[]).slice(0, 4).map((col) => (
-                          <button
-                            key={col}
-                            type="button"
-                            onClick={() => handleChangeStickyColor(task, col)}
-                            className="w-3 h-3 rounded-full hover:scale-125 transition-transform"
-                            style={{ backgroundColor: STICKY_COLOR_THEMES[col].dotBg }}
-                            title={STICKY_COLOR_THEMES[col].name}
-                          />
-                        ))}
-                      </div>
-
-                      <button
-                        onClick={() => onDeleteTask(task.id)}
-                        className="p-1 rounded-full text-[#9e8f82] hover:text-[#e07a68] transition-colors"
-                        title="Usuń sprawę"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    {/* Task Title */}
-                    <h3
-                      className={`text-base font-medium leading-snug transition-all ${
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={() => onToggleStatus(task.id)}
+                      className={`w-5 h-5 rounded-full flex items-center justify-center border shrink-0 transition-all active:scale-90 ${
                         isDone
-                          ? 'line-through text-[#9e8f82]'
-                          : 'text-[#f5ede4]'
+                          ? 'bg-[#7ec29a] border-[#7ec29a] text-[#120e0a]'
+                          : 'border-[#7a6b5e] hover:border-white text-transparent hover:text-[#7a6b5e]'
                       }`}
+                      title={isDone ? 'Oznacz jako do zrobienia' : 'Oznacz jako załatwione'}
                     >
-                      {task.title}
-                    </h3>
+                      <Check className="w-3 h-3 stroke-[3]" />
+                    </button>
 
-                    {/* Task Notes / Description */}
-                    {(task.description || task.notes) && (
-                      <p className="text-xs text-[#b8a89a] mt-2 whitespace-pre-wrap leading-relaxed line-clamp-3">
-                        {task.notes || task.description}
-                      </p>
-                    )}
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: theme.dotBg }}
+                    />
+
+                    <div className="min-w-0 flex-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      <span
+                        className={`text-xs sm:text-sm font-medium truncate ${
+                          isDone ? 'line-through text-[#9e8f82]' : 'text-[#f5ede4]'
+                        }`}
+                      >
+                        {task.title}
+                      </span>
+                      {noteText && (
+                        <span className="text-[11px] text-[#b8a89a] truncate max-w-md" title={noteText}>
+                          — {noteText}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Bottom Footer: Date/Time & Badges */}
-                  <div className="pt-4 mt-3 border-t border-white/10 flex items-center justify-between gap-2 text-[11px]">
-                    <div className="flex items-center gap-1.5 text-[#d5c6b8] flex-wrap">
-                      {task.dueDate && (
-                        <span className="flex items-center gap-1 font-mono">
-                          <Calendar className="w-3 h-3 text-[#d99b5a]" />
-                          <span>
-                            {new Date(task.dueDate).toLocaleDateString('pl-PL', {
-                              day: 'numeric',
-                              month: 'short',
-                            })}
-                          </span>
-                        </span>
-                      )}
-
-                      {task.dueTime && (
-                        <span className="flex items-center gap-1 font-mono">
-                          <Clock className="w-3 h-3 text-[#7ec29a]" />
-                          <span>{task.dueTime}</span>
-                        </span>
-                      )}
-
-                      {task.recurrence && (
-                        <span
-                          className="flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] bg-[#b49be2]/20 text-[#d4bcf6] border border-[#b49be2]/30"
-                          title="Karteczka cykliczna — po odhaczeniu przesuwa się automatycznie"
-                        >
-                          <RefreshCw className="w-2.5 h-2.5" />
-                          <span>
-                            {task.recurrence === 'daily'
-                              ? 'Co dzień'
-                              : task.recurrence === 'weekly'
-                              ? 'Co tydzień'
-                              : 'Co miesiąc'}
-                          </span>
-                        </span>
-                      )}
-
-                      {task.remindByEmail && (
-                        <span
-                          className="flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px]"
-                          style={{ backgroundColor: theme.badgeBg, color: theme.accent }}
-                          title="Powiadomienie e-mail aktywne"
-                        >
-                          <Mail className="w-2.5 h-2.5" />
-                          <span>E-mail</span>
-                        </span>
-                      )}
-                    </div>
-
-                    {isDone && (
-                      <span className="text-[10px] uppercase font-bold tracking-wider text-[#7ec29a]">
-                        Załatwione ✓
+                  <div className="flex items-center gap-2 shrink-0 text-[11px]">
+                    {task.dueDate && (
+                      <span className="flex items-center gap-1 font-mono text-[#d5c6b8]">
+                        <Calendar className="w-3 h-3 text-[#d99b5a]" />
+                        {new Date(task.dueDate).toLocaleDateString('pl-PL', {
+                          day: 'numeric',
+                          month: 'short',
+                        })}
                       </span>
                     )}
+
+                    {task.dueTime && (
+                      <span className="flex items-center gap-1 font-mono text-[#d5c6b8]">
+                        <Clock className="w-3 h-3 text-[#7ec29a]" />
+                        {task.dueTime}
+                      </span>
+                    )}
+
+                    {task.recurrence && (
+                      <span
+                        className="flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] bg-[#b49be2]/20 text-[#d4bcf6] border border-[#b49be2]/30"
+                        title="Cykliczna"
+                      >
+                        <RefreshCw className="w-2.5 h-2.5" />
+                        <span>
+                          {task.recurrence === 'daily'
+                            ? 'Co dzień'
+                            : task.recurrence === 'weekly'
+                            ? 'Co tydz.'
+                            : 'Co mies.'}
+                        </span>
+                      </span>
+                    )}
+
+                    {task.remindByEmail && (
+                      <span
+                        className="flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px]"
+                        style={{ backgroundColor: theme.badgeBg, color: theme.accent }}
+                        title="Powiadomienie e-mail aktywne"
+                      >
+                        <Mail className="w-2.5 h-2.5" />
+                      </span>
+                    )}
+
+                    <div className="hidden sm:flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      {(Object.keys(STICKY_COLOR_THEMES) as StickyNoteColor[]).slice(0, 4).map((col) => (
+                        <button
+                          key={col}
+                          type="button"
+                          onClick={() => handleChangeStickyColor(task, col)}
+                          className="w-2.5 h-2.5 rounded-full hover:scale-125 transition-transform"
+                          style={{ backgroundColor: STICKY_COLOR_THEMES[col].dotBg }}
+                          title={STICKY_COLOR_THEMES[col].name}
+                        />
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onDeleteTask(task.id)}
+                      className="p-1 rounded-lg text-[#9e8f82] hover:text-[#e07a68] hover:bg-black/20 transition-colors"
+                      title="Usuń sprawę"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
               );
@@ -1759,97 +1530,277 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
         )}
       </div>
 
-      {/* SECTION 3: CELE NA 2027 */}
-      <div className="pt-8 border-t border-[#2e231c]/70 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-[#2a1e16] border border-[#d99b5a]/40 flex items-center justify-center text-[#d99b5a] shadow-sm">
-              <Target className="w-4 h-4" />
-            </div>
-            <h2 className="text-lg font-light text-[#f5ede4] flex items-center gap-2">
-              <span>Cele na 2027</span>
-            </h2>
+      {/* SECTION 3: COMPACT CELE NA 2027 (jeden rząd pasków postępu + rozwijane szczegóły po kliknięciu) */}
+      <div className="glass-panel rounded-2xl border border-[#2e231c] p-3.5 sm:p-4 space-y-3 shadow-lg">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Target className="w-4 h-4 text-[#d99b5a] shrink-0" />
+            <h2 className="text-sm font-medium text-[#f5ede4]">Cele na 2027</h2>
+            <span className="text-[11px] text-[#7a6b5e] hidden sm:inline">
+              • kliknij cel, aby rozwinąć szczegóły
+            </span>
           </div>
 
           <button
             type="button"
             onClick={() => setIsAddingGoal((prev) => !prev)}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#d99b5a] hover:bg-[#e6a867] text-[#120e0a] text-xs font-semibold shadow-lg shadow-[#d99b5a]/20 transition-all active:scale-95 whitespace-nowrap"
+            className="flex items-center gap-1 px-3 py-1 rounded-full bg-[#d99b5a] hover:bg-[#e6a867] text-[#120e0a] text-[11px] font-semibold shadow-sm transition-all active:scale-95 whitespace-nowrap"
           >
-            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+            <Plus className="w-3 h-3 stroke-[2.5]" />
             <span>Nowy cel</span>
           </button>
         </div>
 
-        {/* STAŁE CELE 1 & 2 OBOK SIEBIE: ROCZNY PRZYCHÓD 300K + ŚREDNIA NADPŁAT 5 000 ZŁ */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {/* STAŁY CEL 1: ROCZNY PRZYCHÓD 300 000 ZŁ */}
-          <div className="glass-panel rounded-3xl border border-[#d99b5a]/35 p-4 sm:p-5 flex flex-col justify-between gap-3 shadow-xl">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-[#d99b5a]/15 border border-[#d99b5a]/35 flex items-center justify-center text-[#d99b5a] shrink-0">
-                  <TrendingUp className="w-4 h-4" />
-                </div>
-                <span className="text-sm sm:text-base font-medium text-[#f5ede4] truncate">
-                  Roczny przychód 2027
-                </span>
-              </div>
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold border whitespace-nowrap shrink-0 privacy-mask ${
-                  revenue2027 >= REVENUE_2027_TARGET
-                    ? 'bg-[#7ec29a]/20 text-[#9ee2b9] border-[#7ec29a]/40'
-                    : 'bg-[#d99b5a]/15 text-[#f1c38e] border-[#d99b5a]/35'
-                }`}
-              >
-                {revenue2027Percent.toFixed(1)}%
+        {/* JEDEN RZĄD 4 KOMPAKTOWYCH PASKÓW POSTĘPU */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
+          {/* 1. Roczny przychód 2027 */}
+          <button
+            type="button"
+            onClick={() => setExpandedGoal2027((prev) => (prev === 'revenue' ? null : 'revenue'))}
+            className={`text-left rounded-xl border p-3 transition-all space-y-2 ${
+              expandedGoal2027 === 'revenue'
+                ? 'bg-[#211811] border-[#d99b5a]/60 ring-1 ring-[#d99b5a]/25'
+                : 'bg-[#140f0c]/90 border-[#2e231c] hover:border-[#d99b5a]/40'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-[#f5ede4] truncate">
+                <TrendingUp className="w-3.5 h-3.5 text-[#d99b5a] shrink-0" />
+                <span className="truncate">Przychód 2027</span>
+              </span>
+              <span className="flex items-center gap-1 text-[11px] font-mono font-semibold text-[#f1c38e] shrink-0 privacy-mask">
+                {revenue2027Percent.toFixed(0)}%
+                <ChevronDown
+                  className={`w-3 h-3 text-[#8a7c70] transition-transform ${
+                    expandedGoal2027 === 'revenue' ? 'rotate-180 text-[#d99b5a]' : ''
+                  }`}
+                />
               </span>
             </div>
+            <div className="flex items-baseline justify-between gap-1 font-mono text-xs privacy-mask">
+              <span className="font-semibold text-[#f5ede4] whitespace-nowrap">
+                {revenue2027.toLocaleString('pl-PL')} zł
+              </span>
+              <span className="text-[10px] text-[#8a7c70] whitespace-nowrap">/ 300 000 zł</span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-[#1e1611] overflow-hidden privacy-mask">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${
+                  revenue2027 >= REVENUE_2027_TARGET
+                    ? 'bg-[#7ec29a]'
+                    : 'bg-gradient-to-r from-[#d99b5a] to-[#f1c38e]'
+                }`}
+                style={{ width: `${Math.min(100, revenue2027Percent)}%` }}
+              />
+            </div>
+          </button>
 
-            <div className="space-y-2">
-              <div className="flex items-baseline justify-between gap-2 flex-wrap">
-                <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-                  <span className="text-2xl sm:text-3xl font-light text-[#f5ede4] font-mono tracking-tight privacy-mask">
-                    {revenue2027.toLocaleString('pl-PL')} zł
-                  </span>
-                  <span className="text-xs text-[#9e8f82] font-mono">
-                    / 300 000 zł
-                  </span>
-                </div>
+          {/* 2. Średnia nadpłat kredytu */}
+          <button
+            type="button"
+            onClick={() => setExpandedGoal2027((prev) => (prev === 'mortgage' ? null : 'mortgage'))}
+            className={`text-left rounded-xl border p-3 transition-all space-y-2 ${
+              expandedGoal2027 === 'mortgage'
+                ? 'bg-[#1c1622] border-[#b49be2]/60 ring-1 ring-[#b49be2]/25'
+                : 'bg-[#140f0c]/90 border-[#2e231c] hover:border-[#b49be2]/40'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-[#f5ede4] truncate">
+                <Landmark className="w-3.5 h-3.5 text-[#d4bcf6] shrink-0" />
+                <span className="truncate">Nadpłaty (5k/mc)</span>
+              </span>
+              <span className="flex items-center gap-1 text-[11px] font-mono font-semibold text-[#d4bcf6] shrink-0 privacy-mask">
+                {mortgage2027Pacing.progressPercent}%
+                <ChevronDown
+                  className={`w-3 h-3 text-[#8a7c70] transition-transform ${
+                    expandedGoal2027 === 'mortgage' ? 'rotate-180 text-[#d4bcf6]' : ''
+                  }`}
+                />
+              </span>
+            </div>
+            <div className="flex items-baseline justify-between gap-1 font-mono text-xs privacy-mask">
+              <span className="font-semibold text-[#f5ede4] whitespace-nowrap">
+                {Math.round(mortgage2027Pacing.averageOverpayment).toLocaleString('pl-PL')} zł
+              </span>
+              <span className="text-[10px] text-[#8a7c70] whitespace-nowrap">/ 5 000 zł/mc</span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-[#1e1611] overflow-hidden privacy-mask">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${
+                  !mortgage2027Pacing.isBelowBase
+                    ? 'bg-[#7ec29a]'
+                    : 'bg-gradient-to-r from-[#9b7fd1] to-[#d4bcf6]'
+                }`}
+                style={{ width: `${mortgage2027Pacing.progressPercent}%` }}
+              />
+            </div>
+          </button>
 
-                <span className="text-[11px] font-mono text-[#9e8f82] privacy-mask whitespace-nowrap">
-                  {revenue2027Remaining > 0
-                    ? `Pozostało: ${revenue2027Remaining.toLocaleString('pl-PL')} zł`
-                    : 'Cel osiągnięty! 🎉'}
+          {/* 3. IKE (S&P 500) */}
+          <div
+            onClick={() => setExpandedGoal2027((prev) => (prev === 'ike' ? null : 'ike'))}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setExpandedGoal2027((prev) => (prev === 'ike' ? null : 'ike'));
+              }
+            }}
+            className={`cursor-pointer rounded-xl border p-3 transition-all space-y-2 ${
+              expandedGoal2027 === 'ike'
+                ? 'bg-[#141f17] border-[#7ec29a]/60 ring-1 ring-[#7ec29a]/25'
+                : isIkeCurrentMonthChecked
+                ? 'bg-[#141c16]/90 border-[#7ec29a]/35 hover:border-[#7ec29a]/55'
+                : 'bg-[#140f0c]/90 border-[#2e231c] hover:border-[#7ec29a]/40'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-[#f5ede4] truncate">
+                <PiggyBank className="w-3.5 h-3.5 text-[#7ec29a] shrink-0" />
+                <span className="truncate">IKE (S&amp;P 500)</span>
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleMonthlyGoalMonth('ike', activeCheckMonthKey);
+                  }}
+                  title={
+                    isIkeCurrentMonthChecked
+                      ? `Kupiono 1 szt. za ${activeCheckMonthLabel} — kliknij, aby cofnąć`
+                      : `Odhacz 1 szt. za ${activeCheckMonthLabel}`
+                  }
+                  className={`w-5 h-5 rounded-md flex items-center justify-center border transition-all active:scale-90 ${
+                    isIkeCurrentMonthChecked
+                      ? 'bg-[#7ec29a] text-[#120e0a] border-[#7ec29a]'
+                      : 'bg-[#1a1410] text-[#8a7c70] border-[#382b20] hover:border-[#7ec29a]/50 hover:text-[#7ec29a]'
+                  }`}
+                >
+                  <Check className="w-3 h-3 stroke-[3]" />
+                </button>
+                <span className="flex items-center gap-0.5 text-[11px] font-mono font-semibold text-[#9ee2b9]">
+                  {ikeProgressPercent}%
+                  <ChevronDown
+                    className={`w-3 h-3 text-[#8a7c70] transition-transform ${
+                      expandedGoal2027 === 'ike' ? 'rotate-180 text-[#7ec29a]' : ''
+                    }`}
+                  />
                 </span>
               </div>
-
-              <div className="w-full h-2.5 rounded-full bg-[#1a130e] border border-[#2e231c] overflow-hidden privacy-mask">
-                <div
-                  className={`h-full rounded-full transition-all duration-700 ${
-                    revenue2027 >= REVENUE_2027_TARGET
-                      ? 'bg-gradient-to-r from-[#5ea378] to-[#7ec29a]'
-                      : 'bg-gradient-to-r from-[#d99b5a] via-[#e6ab6e] to-[#f5ede4]'
-                  }`}
-                  style={{ width: `${Math.min(100, revenue2027Percent)}%` }}
-                />
-              </div>
+            </div>
+            <div className="flex items-baseline justify-between gap-1 font-mono text-xs privacy-mask">
+              <span className="font-semibold text-[#f5ede4] whitespace-nowrap">
+                {ikeCurrentValue.toLocaleString('pl-PL', { maximumFractionDigits: 0 })} zł
+              </span>
+              <span className="text-[10px] text-[#8a7c70] whitespace-nowrap">
+                {ikeChecked.length}/{IKE_YEARLY_UNITS_TARGET} szt.
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-[#1e1611] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#5ea378] to-[#7ec29a] transition-all duration-500"
+                style={{ width: `${ikeProgressPercent}%` }}
+              />
             </div>
           </div>
 
-          {/* STAŁY CEL 2: ŚREDNIA NADPŁAT KREDYTU NA KONIEC 2027 (5 000 ZŁ/MC) */}
-          <div className="glass-panel rounded-3xl border border-[#b49be2]/35 p-4 sm:p-5 flex flex-col justify-between gap-3 shadow-xl">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-[#b49be2]/15 border border-[#b49be2]/35 flex items-center justify-center text-[#d4bcf6] shrink-0">
-                  <Landmark className="w-4 h-4" />
-                </div>
-                <span className="text-sm sm:text-base font-medium text-[#f5ede4] truncate">
-                  Średnia nadpłat (5 000 zł)
+          {/* 4. Poduszka finansowa */}
+          <div
+            onClick={() => setExpandedGoal2027((prev) => (prev === 'cushion' ? null : 'cushion'))}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setExpandedGoal2027((prev) => (prev === 'cushion' ? null : 'cushion'));
+              }
+            }}
+            className={`cursor-pointer rounded-xl border p-3 transition-all space-y-2 ${
+              expandedGoal2027 === 'cushion'
+                ? 'bg-[#131d24] border-[#6ba4cd]/60 ring-1 ring-[#6ba4cd]/25'
+                : isCushionCurrentMonthChecked
+                ? 'bg-[#141c16]/90 border-[#7ec29a]/35 hover:border-[#6ba4cd]/55'
+                : 'bg-[#140f0c]/90 border-[#2e231c] hover:border-[#6ba4cd]/40'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-[#f5ede4] truncate">
+                <Shield className="w-3.5 h-3.5 text-[#a9d0ed] shrink-0" />
+                <span className="truncate">Poduszka</span>
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleMonthlyGoalMonth('cushion', activeCheckMonthKey);
+                  }}
+                  title={
+                    isCushionCurrentMonthChecked
+                      ? `Wpłacone za ${activeCheckMonthLabel} — kliknij, aby cofnąć`
+                      : `Odhacz wpłatę 150 zł za ${activeCheckMonthLabel}`
+                  }
+                  className={`w-5 h-5 rounded-md flex items-center justify-center border transition-all active:scale-90 ${
+                    isCushionCurrentMonthChecked
+                      ? 'bg-[#7ec29a] text-[#120e0a] border-[#7ec29a]'
+                      : 'bg-[#1a1410] text-[#8a7c70] border-[#382b20] hover:border-[#6ba4cd]/50 hover:text-[#a9d0ed]'
+                  }`}
+                >
+                  <Check className="w-3 h-3 stroke-[3]" />
+                </button>
+                <span className="flex items-center gap-0.5 text-[11px] font-mono font-semibold text-[#a9d0ed]">
+                  {cushionProgressPercent}%
+                  <ChevronDown
+                    className={`w-3 h-3 text-[#8a7c70] transition-transform ${
+                      expandedGoal2027 === 'cushion' ? 'rotate-180 text-[#a9d0ed]' : ''
+                    }`}
+                  />
                 </span>
               </div>
+            </div>
+            <div className="flex items-baseline justify-between gap-1 font-mono text-xs privacy-mask">
+              <span className="font-semibold text-[#f5ede4] whitespace-nowrap">
+                {cushionTotalSaved.toLocaleString('pl-PL')} zł
+              </span>
+              <span className="text-[10px] text-[#8a7c70] whitespace-nowrap">
+                / {cushionYearlyTarget.toLocaleString('pl-PL')} zł
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-[#1e1611] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#5689b0] to-[#a9d0ed] transition-all duration-500"
+                style={{ width: `${cushionProgressPercent}%` }}
+              />
+            </div>
+          </div>
+        </div>
 
+        {/* ROZWIJANE SZCZEGÓŁY WYBRANEGO CELU 2027 */}
+        {expandedGoal2027 === 'revenue' && (
+          <div className="p-3.5 rounded-xl bg-[#140e0a] border border-[#d99b5a]/35 flex flex-wrap items-center justify-between gap-3 text-xs animate-in fade-in duration-150">
+            <div className="space-y-0.5">
+              <div className="text-[#f5ede4] font-medium">Roczny przychód 2027 — szczegóły</div>
+              <div className="font-mono text-[#9e8f82] privacy-mask">
+                Zrealizowano <strong className="text-[#f5ede4]">{revenue2027.toLocaleString('pl-PL')} zł</strong> z 300 000 zł ({revenue2027Percent.toFixed(1)}%)
+              </div>
+            </div>
+            <span className="font-mono text-xs px-2.5 py-1 rounded-lg bg-[#d99b5a]/15 text-[#f1c38e] border border-[#d99b5a]/30 privacy-mask">
+              {revenue2027Remaining > 0
+                ? `Pozostało: ${revenue2027Remaining.toLocaleString('pl-PL')} zł`
+                : 'Cel osiągnięty! 🎉'}
+            </span>
+          </div>
+        )}
+
+        {expandedGoal2027 === 'mortgage' && (
+          <div className="p-3.5 rounded-xl bg-[#140e0a] border border-[#b49be2]/35 space-y-2.5 text-xs animate-in fade-in duration-150">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#f5ede4] font-medium">Średnia nadpłat kredytu (cel 5 000 zł/mc)</span>
               <span
-                className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold border whitespace-nowrap shrink-0 privacy-mask ${
+                className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold border privacy-mask ${
                   !mortgage2027Pacing.isBelowBase
                     ? 'bg-[#7ec29a]/20 text-[#9ee2b9] border-[#7ec29a]/40'
                     : 'bg-[#e07a68]/15 text-[#f19b8c] border-[#e07a68]/35'
@@ -1860,19 +1811,17 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                   : `${Math.round(mortgage2027Pacing.diffToBase).toLocaleString('pl-PL')} zł/mc`}
               </span>
             </div>
-
             <div className="grid grid-cols-3 gap-2">
-              <div className="p-2 sm:p-2.5 rounded-2xl bg-[#140e0a] border border-[#2e231c] min-w-0">
-                <div className="text-[10px] font-mono uppercase text-[#9e8f82] truncate">Średnia</div>
-                <div className="mt-0.5 text-xs sm:text-sm font-semibold font-mono text-[#f5ede4] privacy-mask whitespace-nowrap">
+              <div className="p-2 rounded-xl bg-[#1a130e] border border-[#2e231c]">
+                <div className="text-[10px] font-mono uppercase text-[#9e8f82]">Średnia</div>
+                <div className="mt-0.5 text-sm font-semibold font-mono text-[#f5ede4] privacy-mask">
                   {Math.round(mortgage2027Pacing.averageOverpayment).toLocaleString('pl-PL')} zł
                 </div>
               </div>
-
-              <div className="p-2 sm:p-2.5 rounded-2xl bg-[#140e0a] border border-[#2e231c] min-w-0">
-                <div className="text-[10px] font-mono uppercase text-[#9e8f82] truncate">Dopłata do 5k</div>
+              <div className="p-2 rounded-xl bg-[#1a130e] border border-[#2e231c]">
+                <div className="text-[10px] font-mono uppercase text-[#9e8f82]">Dopłata do 5k</div>
                 <div
-                  className={`mt-0.5 text-xs sm:text-sm font-semibold font-mono privacy-mask whitespace-nowrap ${
+                  className={`mt-0.5 text-sm font-semibold font-mono privacy-mask ${
                     mortgage2027Pacing.cumulativeShortfall > 0 ? 'text-[#f19b8c]' : 'text-[#7ec29a]'
                   }`}
                 >
@@ -1881,130 +1830,24 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                     : '0 zł ✓'}
                 </div>
               </div>
-
-              <div className="p-2 sm:p-2.5 rounded-2xl bg-[#140e0a] border border-[#2e231c] min-w-0">
-                <div className="text-[10px] font-mono uppercase text-[#9e8f82] truncate">Tempo 2027</div>
-                <div className="mt-0.5 text-xs sm:text-sm font-semibold font-mono text-[#d4bcf6] privacy-mask whitespace-nowrap">
+              <div className="p-2 rounded-xl bg-[#1a130e] border border-[#2e231c]">
+                <div className="text-[10px] font-mono uppercase text-[#9e8f82]">Tempo 2027</div>
+                <div className="mt-0.5 text-sm font-semibold font-mono text-[#d4bcf6] privacy-mask">
                   {mortgage2027Pacing.neededPerRemainingMonth.toLocaleString('pl-PL')} zł
                 </div>
               </div>
             </div>
-
-            <div className="w-full h-2.5 rounded-full bg-[#1a130e] border border-[#2e231c] overflow-hidden privacy-mask">
-              <div
-                className={`h-full rounded-full transition-all duration-700 ${
-                  !mortgage2027Pacing.isBelowBase
-                    ? 'bg-gradient-to-r from-[#5ea378] to-[#7ec29a]'
-                    : 'bg-gradient-to-r from-[#9b7fd1] to-[#d4bcf6]'
-                }`}
-                style={{ width: `${mortgage2027Pacing.progressPercent}%` }}
-              />
-            </div>
           </div>
-        </div>
+        )}
 
-        {/* STAŁE CELE 3 & 4: COMIESIĘCZNE ODHACZANIE + KUMULACYJNY LICZNIK (IKE 200 ZŁ & PODUSZKA 150 ZŁ) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {/* IKE 200 zł / miesiąc */}
-          <div
-            className={`glass-panel rounded-3xl border p-4 sm:p-5 space-y-3.5 transition-all shadow-xl ${
-              isIkeCurrentMonthChecked
-                ? 'border-[#7ec29a]/45 bg-[#151b16]/85'
-                : 'border-[#2e231c]'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[#7ec29a]/15 border border-[#7ec29a]/35 flex items-center justify-center text-[#7ec29a] shrink-0">
-                  <PiggyBank className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-sm sm:text-base font-medium text-[#f5ede4] truncate">IKE (S&amp;P 500)</h3>
-                  <span className="text-[11px] font-mono text-[#9e8f82]">
-                    1 szt. / mies. (~{etfLivePrice.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł)
-                  </span>
-                </div>
-              </div>
-
-              {/* Comiesięczny ptaszek (dodaje +1 szt. ETFSP500 po bieżącym kursie, resetuje się co miesiąc) */}
-              <button
-                type="button"
-                onClick={() => handleToggleMonthlyGoalMonth('ike', activeCheckMonthKey)}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-2xl border text-xs font-mono font-semibold transition-all active:scale-95 whitespace-nowrap shrink-0 ${
-                  isIkeCurrentMonthChecked
-                    ? 'bg-[#7ec29a] text-[#120e0a] border-[#7ec29a] shadow-md shadow-[#7ec29a]/25'
-                    : 'bg-[#1a1410] text-[#f5ede4] border-[#382b20] hover:border-[#7ec29a]/50'
-                }`}
-                title={
-                  isIkeCurrentMonthChecked
-                    ? `Kupiono 1 szt. za ${activeCheckMonthLabel} — kliknij, aby cofnąć`
-                    : `Odhacz zakup 1 szt. ETFSP500 (~${etfLivePrice.toFixed(2)} zł) za ${activeCheckMonthLabel}`
-                }
-              >
-                <Check className={`w-4 h-4 ${isIkeCurrentMonthChecked ? 'stroke-[3]' : 'text-[#9e8f82]'}`} />
-                <span>{activeCheckMonthLabel}</span>
-              </button>
-            </div>
-
-            {/* LIVE WYCENA PORTFELA ETFSP500 (GPW) */}
-            <div className="p-3 rounded-2xl bg-[#140e0a] border border-[#2e231c] space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[#9e8f82]">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#7ec29a] animate-pulse" />
-                  <span>ETFSP500 (GPW) • {ikeUnits} szt.</span>
-                </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={fetchEtfQuote}
-                    disabled={isLoadingEtf}
-                    title={
-                      etfLastFetched
-                        ? `Odśwież kurs (ostatnio: ${new Date(etfLastFetched).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })})`
-                        : 'Odśwież aktualny kurs ETFSP500 z GPW'
-                    }
-                    className="p-1 rounded-lg text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isLoadingEtf ? 'animate-spin text-[#d99b5a]' : ''}`} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleOpenIkePortfolioEditor}
-                    title="Dokup jednostki lub edytuj stan IKE"
-                    className="px-2 py-0.5 rounded-lg text-[10px] font-mono bg-[#241b14] hover:bg-[#32241a] text-[#f1c38e] border border-[#d99b5a]/30 transition-colors"
-                  >
-                    + Dokup
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-baseline justify-between gap-2 flex-wrap">
-                <div className="flex items-baseline gap-2 whitespace-nowrap">
-                  <span className="text-xl sm:text-2xl font-semibold text-[#f5ede4] font-mono privacy-mask">
-                    {ikeCurrentValue.toLocaleString('pl-PL', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}{' '}
-                    zł
-                  </span>
-                  <span
-                    className={`text-xs font-mono font-semibold privacy-mask ${
-                      ikeProfitPln >= 0 ? 'text-[#7ec29a]' : 'text-[#e07a68]'
-                    }`}
-                  >
-                    {ikeProfitPln >= 0 ? '+' : ''}
-                    {ikeProfitPln.toLocaleString('pl-PL', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}{' '}
-                    zł ({ikeProfitPercent >= 0 ? '+' : ''}
-                    {ikeProfitPercent.toFixed(1)}%)
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[#9e8f82] pt-1 border-t border-[#261d17]">
-                <span className="whitespace-nowrap">
+        {expandedGoal2027 === 'ike' && (
+          <div className="p-3.5 rounded-xl bg-[#140e0a] border border-[#7ec29a]/35 space-y-3 text-xs animate-in fade-in duration-150">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-mono text-[11px] text-[#9e8f82]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#7ec29a] animate-pulse" />
+                <span>ETFSP500 (GPW) • {ikeUnits} szt.</span>
+                <span>•</span>
+                <span>
                   Kurs:{' '}
                   <strong className="text-[#f5ede4]">
                     {etfLivePrice.toLocaleString('pl-PL', {
@@ -2014,158 +1857,168 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                     zł
                   </strong>
                   {etfChangePercent !== null && (
-                    <span
-                      className={`ml-1 text-[10px] ${
-                        etfChangePercent >= 0 ? 'text-[#7ec29a]' : 'text-[#e07a68]'
-                      }`}
-                    >
+                    <span className={`ml-1 ${etfChangePercent >= 0 ? 'text-[#7ec29a]' : 'text-[#e07a68]'}`}>
                       ({etfChangePercent >= 0 ? '+' : ''}
                       {etfChangePercent.toFixed(2)}%)
                     </span>
                   )}
                 </span>
-                <span className="whitespace-nowrap privacy-mask">
-                  Wkład: {ikeInvestedCost.toLocaleString('pl-PL', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} zł
-                </span>
               </div>
 
-              {/* Inline form: + Dokup jednostki / Edytuj stan */}
-              {isEditingIkePortfolio && (
-                <form
-                  onSubmit={handleSaveIkePortfolio}
-                  className="mt-2 pt-2.5 border-t border-[#2e231c] space-y-2.5 animate-in fade-in duration-150"
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={fetchEtfQuote}
+                  disabled={isLoadingEtf}
+                  title={
+                    etfLastFetched
+                      ? `Odśwież kurs (ostatnio: ${new Date(etfLastFetched).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })})`
+                      : 'Odśwież kurs GPW'
+                  }
+                  className="p-1.5 rounded-lg text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors"
                 >
-                  <div className="flex items-center gap-1 p-0.5 rounded-full bg-[#120e0a] border border-[#2e231c] text-[10px] font-mono w-fit">
-                    <button
-                      type="button"
-                      onClick={() => setIkeEditMode('buy')}
-                      className={`px-2.5 py-1 rounded-full transition-all ${
-                        ikeEditMode === 'buy'
-                          ? 'bg-[#d99b5a] text-[#120e0a] font-semibold'
-                          : 'text-[#9e8f82] hover:text-[#f5ede4]'
-                      }`}
-                    >
-                      Dokup szt.
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIkeEditMode('set')}
-                      className={`px-2.5 py-1 rounded-full transition-all ${
-                        ikeEditMode === 'set'
-                          ? 'bg-[#d99b5a] text-[#120e0a] font-semibold'
-                          : 'text-[#9e8f82] hover:text-[#f5ede4]'
-                      }`}
-                    >
-                      Ustaw stan
-                    </button>
-                  </div>
-
-                  {ikeEditMode === 'buy' ? (
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="text-[10px] text-[#9e8f82] font-mono block mb-0.5">
-                          Ile szt. dokupiono
-                        </label>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0.0001"
-                          required
-                          value={ikeBuyUnitsInput}
-                          onChange={(e) => setIkeBuyUnitsInput(e.target.value)}
-                          className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-2.5 py-1.5 text-xs font-mono text-[#f5ede4] outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[10px] text-[#9e8f82] font-mono block mb-0.5">
-                          Cena za 1 szt. (zł)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="1"
-                          required
-                          value={ikeBuyPriceInput}
-                          onChange={(e) => setIkeBuyPriceInput(e.target.value)}
-                          className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-2.5 py-1.5 text-xs font-mono text-[#f5ede4] outline-none"
-                        />
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="text-[10px] text-[#9e8f82] font-mono block mb-0.5">
-                          Łącznie szt. ETF
-                        </label>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          required
-                          value={ikeSetUnitsInput}
-                          onChange={(e) => setIkeSetUnitsInput(e.target.value)}
-                          className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-2.5 py-1.5 text-xs font-mono text-[#f5ede4] outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[10px] text-[#9e8f82] font-mono block mb-0.5">
-                          Łączny wkład (zł)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          required
-                          value={ikeSetCostInput}
-                          onChange={(e) => setIkeSetCostInput(e.target.value)}
-                          className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-2.5 py-1.5 text-xs font-mono text-[#f5ede4] outline-none"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex justify-end gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingIkePortfolio(false)}
-                      className="px-2.5 py-1 rounded-lg text-[11px] text-[#9e8f82] hover:text-[#f5ede4]"
-                    >
-                      Anuluj
-                    </button>
-                    <button
-                      type="submit"
-                      className="px-3 py-1 rounded-lg bg-[#f5ede4] text-[#120e0a] text-[11px] font-semibold"
-                    >
-                      Zapisz
-                    </button>
-                  </div>
-                </form>
-              )}
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingEtf ? 'animate-spin text-[#d99b5a]' : ''}`} />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenIkePortfolioEditor}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-[#241b14] hover:bg-[#32241a] text-[#f1c38e] border border-[#d99b5a]/30 transition-colors"
+                >
+                  + Dokup / Edytuj
+                </button>
+              </div>
             </div>
 
-            {/* Kumulacyjny licznik 2027 (1 szt. ETFSP500 / mies.) */}
-            <div className="space-y-1.5">
-              <div className="flex items-baseline justify-between gap-2 font-mono">
-                <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-                  <span className="text-sm font-semibold text-[#7ec29a]">
-                    Cel 2027: {ikeChecked.length}/{IKE_YEARLY_UNITS_TARGET} szt.
-                  </span>
-                </div>
-                <span className="text-[11px] text-[#9e8f82] whitespace-nowrap privacy-mask">
-                  ~{ikeCheckedApproxPln.toLocaleString('pl-PL')} / {ikeYearlyApproxPln.toLocaleString('pl-PL')} zł
+            <div className="flex flex-wrap items-baseline justify-between gap-2 font-mono privacy-mask">
+              <div className="flex items-baseline gap-2">
+                <span className="text-lg font-semibold text-[#f5ede4]">
+                  {ikeCurrentValue.toLocaleString('pl-PL', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{' '}
+                  zł
+                </span>
+                <span className={`text-xs font-semibold ${ikeProfitPln >= 0 ? 'text-[#7ec29a]' : 'text-[#e07a68]'}`}>
+                  {ikeProfitPln >= 0 ? '+' : ''}
+                  {ikeProfitPln.toLocaleString('pl-PL', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{' '}
+                  zł ({ikeProfitPercent >= 0 ? '+' : ''}
+                  {ikeProfitPercent.toFixed(1)}%)
                 </span>
               </div>
-
-              <div className="w-full h-2 rounded-full bg-[#1a130e] border border-[#2e231c] overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#5ea378] to-[#7ec29a] transition-all duration-500"
-                  style={{ width: `${ikeProgressPercent}%` }}
-                />
+              <div className="text-[11px] text-[#9e8f82]">
+                Wkład: {ikeInvestedCost.toLocaleString('pl-PL', { maximumFractionDigits: 2 })} zł • Cel 2027: ~
+                {ikeCheckedApproxPln.toLocaleString('pl-PL')} / {ikeYearlyApproxPln.toLocaleString('pl-PL')} zł
               </div>
             </div>
 
-            {/* 12 klikalnych pigułek miesięcy 2027 */}
-            <div className="grid grid-cols-6 gap-1">
+            {isEditingIkePortfolio && (
+              <form
+                onSubmit={handleSaveIkePortfolio}
+                className="pt-2.5 border-t border-[#2e231c] space-y-2.5 animate-in fade-in duration-150"
+              >
+                <div className="flex items-center gap-1 p-0.5 rounded-full bg-[#120e0a] border border-[#2e231c] text-[10px] font-mono w-fit">
+                  <button
+                    type="button"
+                    onClick={() => setIkeEditMode('buy')}
+                    className={`px-2.5 py-1 rounded-full transition-all ${
+                      ikeEditMode === 'buy'
+                        ? 'bg-[#d99b5a] text-[#120e0a] font-semibold'
+                        : 'text-[#9e8f82] hover:text-[#f5ede4]'
+                    }`}
+                  >
+                    Dokup szt.
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIkeEditMode('set')}
+                    className={`px-2.5 py-1 rounded-full transition-all ${
+                      ikeEditMode === 'set'
+                        ? 'bg-[#d99b5a] text-[#120e0a] font-semibold'
+                        : 'text-[#9e8f82] hover:text-[#f5ede4]'
+                    }`}
+                  >
+                    Ustaw stan
+                  </button>
+                </div>
+
+                {ikeEditMode === 'buy' ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[10px] text-[#9e8f82] font-mono block mb-0.5">Ile szt. dokupiono</label>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0.0001"
+                        required
+                        value={ikeBuyUnitsInput}
+                        onChange={(e) => setIkeBuyUnitsInput(e.target.value)}
+                        className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-2.5 py-1.5 text-xs font-mono text-[#f5ede4] outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-[#9e8f82] font-mono block mb-0.5">Cena za 1 szt. (zł)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="1"
+                        required
+                        value={ikeBuyPriceInput}
+                        onChange={(e) => setIkeBuyPriceInput(e.target.value)}
+                        className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-2.5 py-1.5 text-xs font-mono text-[#f5ede4] outline-none"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[10px] text-[#9e8f82] font-mono block mb-0.5">Łącznie szt. ETF</label>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        required
+                        value={ikeSetUnitsInput}
+                        onChange={(e) => setIkeSetUnitsInput(e.target.value)}
+                        className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-2.5 py-1.5 text-xs font-mono text-[#f5ede4] outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-[#9e8f82] font-mono block mb-0.5">Łączny wkład (zł)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        value={ikeSetCostInput}
+                        onChange={(e) => setIkeSetCostInput(e.target.value)}
+                        className="w-full bg-[#120e0a] border border-[#382b20] focus:border-[#d99b5a] rounded-xl px-2.5 py-1.5 text-xs font-mono text-[#f5ede4] outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingIkePortfolio(false)}
+                    className="px-2.5 py-1 rounded-lg text-[11px] text-[#9e8f82] hover:text-[#f5ede4]"
+                  >
+                    Anuluj
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-3 py-1 rounded-lg bg-[#f5ede4] text-[#120e0a] text-[11px] font-semibold"
+                  >
+                    Zapisz
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="grid grid-cols-6 sm:grid-cols-12 gap-1">
               {SHORT_MONTHS_2027.map((mLabel, idx) => {
                 const key = `2027-${String(idx + 1).padStart(2, '0')}`;
                 const checked = ikeChecked.includes(key);
@@ -2177,7 +2030,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                     className={`py-1 rounded-lg text-[10px] font-mono border transition-all active:scale-95 ${
                       checked
                         ? 'bg-[#7ec29a]/25 text-[#9ee2b9] border-[#7ec29a]/50 font-semibold'
-                        : 'bg-[#140e0a] text-[#7a6b5e] border-[#261d17] hover:text-[#c4b5a5]'
+                        : 'bg-[#1a130e] text-[#7a6b5e] border-[#261d17] hover:text-[#c4b5a5]'
                     }`}
                   >
                     {mLabel}
@@ -2186,72 +2039,19 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
               })}
             </div>
           </div>
+        )}
 
-          {/* Poduszka finansowa 150 zł / miesiąc */}
-          <div
-            className={`glass-panel rounded-3xl border p-4 sm:p-5 space-y-3.5 transition-all shadow-xl ${
-              isCushionCurrentMonthChecked
-                ? 'border-[#7ec29a]/45 bg-[#151b16]/85'
-                : 'border-[#2e231c]'
-            }`}
-          >
+        {expandedGoal2027 === 'cushion' && (
+          <div className="p-3.5 rounded-xl bg-[#140e0a] border border-[#6ba4cd]/35 space-y-2.5 text-xs animate-in fade-in duration-150">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[#6ba4cd]/15 border border-[#6ba4cd]/35 flex items-center justify-center text-[#a9d0ed] shrink-0">
-                  <Shield className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-sm sm:text-base font-medium text-[#f5ede4] truncate">
-                    Poduszka finansowa
-                  </h3>
-                  <span className="text-[11px] font-mono text-[#9e8f82]">150 zł / mies.</span>
-                </div>
-              </div>
-
-              {/* Comiesięczny ptaszek (resetuje się automatycznie kolejnego miesiąca) */}
-              <button
-                type="button"
-                onClick={() => handleToggleMonthlyGoalMonth('cushion', activeCheckMonthKey)}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-2xl border text-xs font-mono font-semibold transition-all active:scale-95 whitespace-nowrap shrink-0 ${
-                  isCushionCurrentMonthChecked
-                    ? 'bg-[#7ec29a] text-[#120e0a] border-[#7ec29a] shadow-md shadow-[#7ec29a]/25'
-                    : 'bg-[#1a1410] text-[#f5ede4] border-[#382b20] hover:border-[#7ec29a]/50'
-                }`}
-                title={
-                  isCushionCurrentMonthChecked
-                    ? `Wpłacone za ${activeCheckMonthLabel} — kliknij, aby cofnąć`
-                    : `Odhacz wpłatę poduszki (150 zł) za ${activeCheckMonthLabel}`
-                }
-              >
-                <Check className={`w-4 h-4 ${isCushionCurrentMonthChecked ? 'stroke-[3]' : 'text-[#9e8f82]'}`} />
-                <span>{activeCheckMonthLabel}</span>
-              </button>
+              <span className="text-[#f5ede4] font-medium">
+                Poduszka finansowa — 150 zł / mies. ({cushionChecked.length}/12 mies.)
+              </span>
+              <span className="font-mono text-[#a9d0ed] privacy-mask">
+                {cushionTotalSaved.toLocaleString('pl-PL')} / {cushionYearlyTarget.toLocaleString('pl-PL')} zł
+              </span>
             </div>
-
-            {/* Kumulacyjny licznik */}
-            <div className="space-y-1.5">
-              <div className="flex items-baseline justify-between gap-2 font-mono">
-                <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-                  <span className="text-xl sm:text-2xl font-semibold text-[#a9d0ed] privacy-mask">
-                    {cushionTotalSaved.toLocaleString('pl-PL')} zł
-                  </span>
-                  <span className="text-xs text-[#9e8f82]">/ {cushionYearlyTarget.toLocaleString('pl-PL')} zł</span>
-                </div>
-                <span className="text-[11px] text-[#9e8f82] whitespace-nowrap">
-                  {cushionChecked.length}/12 mies.
-                </span>
-              </div>
-
-              <div className="w-full h-2 rounded-full bg-[#1a130e] border border-[#2e231c] overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#5689b0] to-[#a9d0ed] transition-all duration-500"
-                  style={{ width: `${cushionProgressPercent}%` }}
-                />
-              </div>
-            </div>
-
-            {/* 12 klikalnych pigułek miesięcy 2027 */}
-            <div className="grid grid-cols-6 gap-1">
+            <div className="grid grid-cols-6 sm:grid-cols-12 gap-1">
               {SHORT_MONTHS_2027.map((mLabel, idx) => {
                 const key = `2027-${String(idx + 1).padStart(2, '0')}`;
                 const checked = cushionChecked.includes(key);
@@ -2263,7 +2063,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                     className={`py-1 rounded-lg text-[10px] font-mono border transition-all active:scale-95 ${
                       checked
                         ? 'bg-[#6ba4cd]/25 text-[#c7e2f5] border-[#6ba4cd]/50 font-semibold'
-                        : 'bg-[#140e0a] text-[#7a6b5e] border-[#261d17] hover:text-[#c4b5a5]'
+                        : 'bg-[#1a130e] text-[#7a6b5e] border-[#261d17] hover:text-[#c4b5a5]'
                     }`}
                   >
                     {mLabel}
@@ -2272,7 +2072,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
               })}
             </div>
           </div>
-        </div>
+        )}
 
         {/* Inline Add Extra Goal Form */}
         {isAddingGoal && (
