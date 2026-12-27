@@ -14,7 +14,6 @@ import { FinancesView } from './components/FinancesView';
 import { ClientsView } from './components/ClientsView';
 import { PublicPortfolioView } from './components/PublicPortfolioView';
 import { PortfolioManagerView } from './components/PortfolioManagerView';
-import { RecentActivityAndGoals } from './components/RecentActivityAndGoals';
 import { TaskModal } from './components/TaskModal';
 import { ClientReviewModal } from './components/ClientReviewModal';
 import { ClientUploadModal } from './components/ClientUploadModal';
@@ -46,7 +45,6 @@ import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { SettingsView } from './components/SettingsView';
 import { PersonalErrandsView } from './components/PersonalErrandsView';
 import { MortgageView } from './components/MortgageView';
-import { UpcomingTasksWidget } from './components/UpcomingTasksWidget';
 import { AiTaskPulseOverlay } from './components/AiTaskPulseOverlay';
 import {
   triggerAiTaskAddedEffect,
@@ -3646,23 +3644,74 @@ export function App() {
                 </>
               )}
             </div>
-          ) : (
-            <div className="space-y-6">
-              <UpcomingTasksWidget
-                tasks={tasks}
-                onEditTask={handleOpenEdit}
-                onToggleStatus={handleToggleStatus}
-                onNavigateToAll={() => {
-                  setCurrentView('all');
-                  setStatusFilter('all');
-                }}
-              />
-              <RecentActivityAndGoals
-                tasks={tasks}
-                onNavigateToFinances={() => setCurrentView('finances')}
-              />
+          ) : statusFilter !== 'all' ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 px-1 text-xs">
+                <span className="font-mono text-[#9e8f82]">
+                  Filtr: <strong className="text-[#f5ede4]">{statusFilter === 'in_progress' ? 'W toku' : statusFilter === 'paid' ? 'Opłacone' : statusFilter === 'done' ? 'Gotowe' : 'Do zrobienia'}</strong> ({filteredTasks.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('all')}
+                  className="text-[11px] font-mono text-[#d99b5a] hover:text-[#f1c38e] transition-colors"
+                >
+                  Wyczyść filtr ✕
+                </button>
+              </div>
+              {filteredTasks.length === 0 ? (
+                <div className="py-8 text-center border border-dashed border-[#2e231c] rounded-2xl text-xs text-[#9e8f82] glass-panel">
+                  Brak zleceń dla wybranego filtra.
+                </div>
+              ) : (
+                <>
+                  <div className="hidden md:block">
+                    <TaskTable
+                      tasks={filteredTasks}
+                      onToggleStatus={handleToggleStatus}
+                      onTogglePaid={handleTogglePaid}
+                      onUpdateStatus={handleUpdateStatus}
+                      onToggleSubtask={handleToggleSubtask}
+                      onEdit={handleOpenEdit}
+                      onDelete={handleDeleteTask}
+                      onOpenNew={() => handleOpenNew('in_progress', 'work')}
+                      onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
+                      clientReviewsByTaskId={clientReviewsByTaskId}
+                      onOpenClientReview={(t) => {
+                        const existingRev = clientReviewsByTaskId[t.id];
+                        if (existingRev) markClientReviewSeen(existingRev);
+                        setReviewModalState({ task: t, token: existingRev?.token || null });
+                      }}
+                      apiKey={apiKey}
+                      onQuickUpdateTask={handleQuickUpdateTaskDetails}
+                    />
+                  </div>
+                  <div className="md:hidden space-y-3">
+                    {filteredTasks.map((task) => (
+                      <TaskCard
+                        key={task.id}
+                        task={task}
+                        onToggleStatus={handleToggleStatus}
+                        onTogglePaid={handleTogglePaid}
+                        onUpdateStatus={handleUpdateStatus}
+                        onToggleSubtask={handleToggleSubtask}
+                        onEdit={handleOpenEdit}
+                        onDelete={handleDeleteTask}
+                        onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
+                        clientReview={clientReviewsByTaskId[task.id]}
+                        onOpenClientReview={(t) => {
+                          const existingRev = clientReviewsByTaskId[t.id];
+                          if (existingRev) markClientReviewSeen(existingRev);
+                          setReviewModalState({ task: t, token: existingRev?.token || null });
+                        }}
+                        apiKey={apiKey}
+                        onQuickUpdateTask={handleQuickUpdateTaskDetails}
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
-          )}
+          ) : null}
           </div>
         </div>
       </main>

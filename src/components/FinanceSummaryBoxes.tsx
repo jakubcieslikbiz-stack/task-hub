@@ -2,9 +2,9 @@ import React, { useState, useRef, useEffect } from 'react';
 import type { Task, MonthlyCosts, MonthlyBillsData, FixedBillItem } from '../types';
 import { DEFAULT_FIXED_BILLS, calculateMonthlyBillsSummary } from '../data/fixedBills';
 import { useAnimatedCounter } from '../hooks/useAnimatedCounter';
+import { BUSINESS_GOAL_TARGET } from '../lib/effects';
 import {
   Clock,
-  Layers,
   MoveHorizontal,
   Flag
 } from 'lucide-react';
@@ -146,11 +146,11 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
   const inProgressTasks = currentMonthTasks.filter((t) => t.status === 'in_progress' || t.status === 'todo');
   const inProgressValue = inProgressTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
 
-  const doneTasks = currentMonthTasks.filter((t) => t.status === 'done');
-  const doneValue = doneTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
-
   const paidTasks = currentMonthTasks.filter((t) => isTaskPaid(t));
   const paidValue = paidTasks.reduce((sum, t) => sum + (Number(t.price) || 0), 0);
+
+  const monthlyGoalPercent = Math.min(100, Math.round((paidValue / BUSINESS_GOAL_TARGET) * 100));
+  const isMonthlyGoalReached = paidValue >= BUSINESS_GOAL_TARGET;
 
   // Calculate monthly bills total for the current month from Moje Sprawy (including fixed default amounts)
   const currentMonthBillsMap = monthlyBills?.[currentYm] || {};
@@ -167,10 +167,6 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
   // Animated number counters for KPI boxes (rolling up on mount & filter switch)
   const animInProgressValue = useAnimatedCounter(inProgressValue, 1100);
   const animInProgressCount = useAnimatedCounter(inProgressTasks.length, 800);
-
-  const animDoneValue = useAnimatedCounter(doneValue, 1100);
-  const animDoneCount = useAnimatedCounter(doneTasks.length, 800);
-
   const animPaidCount = useAnimatedCounter(paidTasks.length, 800);
 
   // Animated chart rise effect ("wykres się podnosi")
@@ -382,71 +378,147 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
           </div>
         </div>
 
-        {/* 3 Main Numbers Breakdown */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
+        {/* 4 Main KPI Cards Breakdown */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 pt-1">
+          {/* 1. Przychód zrealizowany + pasek celu miesięcznego */}
           <div
             onClick={() => onFilterChange(statusFilter === 'paid' ? 'all' : 'paid')}
-            className={`p-3.5 rounded-2xl bg-[#140f0c] border transition-all cursor-pointer group ${
+            className={`p-3.5 rounded-2xl bg-[#140f0c] border transition-all cursor-pointer group flex flex-col justify-between ${
               statusFilter === 'paid'
                 ? 'border-[#f5ede4]/60 ring-1 ring-[#f5ede4]/20'
+                : isMonthlyGoalReached
+                ? 'border-[#7ec29a]/35 hover:border-[#7ec29a]/55'
                 : 'border-[#2e231c] hover:border-[#3d2c20]'
             }`}
             title="Kliknij, aby przefiltrować opłacone zlecenia"
           >
-            <div className="text-[11px] font-mono text-[#9e8f82] flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#f5ede4]" />
-                Przychód zrealizowany
-              </span>
-              <span className="text-[10px] text-[#7a6b5e] group-hover:text-[#f5ede4] transition-colors">
-                {animPaidCount} opł. →
-              </span>
+            <div>
+              <div className="text-[11px] font-mono text-[#9e8f82] flex items-center justify-between gap-1">
+                <span className="flex items-center gap-1.5 truncate">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#f5ede4] shrink-0" />
+                  <span className="truncate">Przychód zrealizowany</span>
+                </span>
+                <span className="text-[10px] text-[#7a6b5e] group-hover:text-[#f5ede4] transition-colors shrink-0">
+                  {animPaidCount} opł. →
+                </span>
+              </div>
+              <div className="text-2xl sm:text-[26px] font-light text-[#f5ede4] tracking-tight mt-1 font-mono privacy-mask whitespace-nowrap">
+                {paidValue.toLocaleString('pl-PL')} zł
+              </div>
             </div>
-            <div className="text-2xl sm:text-3xl font-light text-[#f5ede4] tracking-tight mt-1 font-mono privacy-mask">
-              {paidValue.toLocaleString('pl-PL')} zł
+
+            <div className="mt-2.5 space-y-1 privacy-mask">
+              <div className="w-full h-1.5 rounded-full bg-[#241b15] overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-700 ${
+                    isMonthlyGoalReached
+                      ? 'bg-gradient-to-r from-[#5ea378] to-[#7ec29a]'
+                      : 'bg-gradient-to-r from-[#d99b5a] to-[#f1c38e]'
+                  }`}
+                  style={{ width: `${monthlyGoalPercent}%` }}
+                />
+              </div>
+              <div className="text-[10px] font-mono flex items-center justify-between gap-1">
+                <span className={isMonthlyGoalReached ? 'text-[#7ec29a]' : 'text-[#9e8f82]'}>
+                  {monthlyGoalPercent}% celu {BUSINESS_GOAL_TARGET.toLocaleString('pl-PL')} zł
+                </span>
+                {isMonthlyGoalReached && <span className="text-[#7ec29a]">✓</span>}
+              </div>
             </div>
           </div>
 
+          {/* 2. Koszty stałe */}
           <div
             onClick={onOpenPersonalView || (() => setShowCostSettings(true))}
-            className="p-3.5 rounded-2xl bg-[#140f0c] border border-[#2e231c] hover:border-[#3d2c20] transition-all cursor-pointer group"
+            className="p-3.5 rounded-2xl bg-[#140f0c] border border-[#2e231c] hover:border-[#3d2c20] transition-all cursor-pointer group flex flex-col justify-between"
             title="Koszty stałe z Moich Spraw. Kliknij, aby edytować."
           >
-            <div className="text-[11px] font-mono text-[#9e8f82] flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#e07a68]" />
-                Koszty stałe
-              </span>
-              <span className="text-[10px] text-[#7a6b5e] group-hover:text-[#d99b5a] transition-colors">
-                Moje Sprawy →
-              </span>
+            <div>
+              <div className="text-[11px] font-mono text-[#9e8f82] flex items-center justify-between gap-1">
+                <span className="flex items-center gap-1.5 truncate">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#e07a68] shrink-0" />
+                  <span className="truncate">Koszty stałe</span>
+                </span>
+                <span className="text-[10px] text-[#7a6b5e] group-hover:text-[#d99b5a] transition-colors shrink-0">
+                  Moje Sprawy →
+                </span>
+              </div>
+              <div className="text-2xl sm:text-[26px] font-light text-[#e07a68] tracking-tight mt-1 font-mono privacy-mask whitespace-nowrap">
+                {totalCosts.toLocaleString('pl-PL')} zł
+              </div>
             </div>
-            <div className="text-2xl sm:text-3xl font-light text-[#e07a68] tracking-tight mt-1 font-mono privacy-mask">
-              {totalCosts.toLocaleString('pl-PL')} zł
-            </div>
-            <div className="text-[10px] text-[#7a6b5e] font-mono mt-0.5">
+            <div className="text-[10px] text-[#7a6b5e] font-mono mt-2">
               {monthlyBillsTotal > 0
                 ? `${filledBillsCount} ${filledBillsCount === 1 ? 'opłata' : filledBillsCount < 5 ? 'opłaty' : 'opłat'} w tym miesiącu`
                 : 'Uzupełnij w Moich Sprawach'}
             </div>
           </div>
 
+          {/* 3. Zysk netto */}
           <div
             onClick={onOpenFinancesView}
-            className="p-3.5 rounded-2xl bg-[#140f0c] border border-[#2e231c] hover:border-[#3d2c20] transition-all cursor-pointer group"
+            className="p-3.5 rounded-2xl bg-[#140f0c] border border-[#2e231c] hover:border-[#3d2c20] transition-all cursor-pointer group flex flex-col justify-between"
             title="Kliknij, aby otworzyć pełny panel finansów"
           >
-            <div className="text-[11px] font-mono text-[#9e8f82] flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#7ec29a]" />
-                Zysk netto (Na czysto)
-              </span>
-              <span className="text-[10px] text-[#7a6b5e] group-hover:text-[#7ec29a] transition-colors">
-                Finanse →
-              </span>
+            <div>
+              <div className="text-[11px] font-mono text-[#9e8f82] flex items-center justify-between gap-1">
+                <span className="flex items-center gap-1.5 truncate">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#7ec29a] shrink-0" />
+                  <span className="truncate">Zysk netto (Na czysto)</span>
+                </span>
+                <span className="text-[10px] text-[#7a6b5e] group-hover:text-[#7ec29a] transition-colors shrink-0">
+                  Finanse →
+                </span>
+              </div>
+              <div className="text-2xl sm:text-[26px] font-semibold text-[#7ec29a] tracking-tight mt-1 font-mono privacy-mask whitespace-nowrap">
+                {netProfit >= 0 ? `+${netProfit.toLocaleString('pl-PL')}` : netProfit.toLocaleString('pl-PL')} zł
+              </div>
             </div>
-            <div className="text-2xl sm:text-3xl font-semibold text-[#7ec29a] tracking-tight mt-1 font-mono privacy-mask">
-              {netProfit >= 0 ? `+${netProfit.toLocaleString('pl-PL')}` : netProfit.toLocaleString('pl-PL')} zł
+            <div className="text-[10px] text-[#7a6b5e] font-mono mt-2">
+              Po odjęciu kosztów stałych
+            </div>
+          </div>
+
+          {/* 4. W toku (klikalny filtr zleceń) */}
+          <div
+            onClick={() => onFilterChange(statusFilter === 'in_progress' ? 'all' : 'in_progress')}
+            className={`p-3.5 rounded-2xl bg-[#140f0c] border transition-all cursor-pointer group flex flex-col justify-between ${
+              statusFilter === 'in_progress'
+                ? 'border-[#d99b5a]/70 ring-1 ring-[#d99b5a]/30 bg-[#1e1610]'
+                : 'border-[#2e231c] hover:border-[#d99b5a]/45'
+            }`}
+            title={
+              carriedOverCount > 0
+                ? `Kliknij, aby przefiltrować zlecenia w toku (w tym ${carriedOverCount} z poprz. m-ca: ${carriedOverValue.toLocaleString('pl-PL')} zł)`
+                : 'Kliknij, aby przefiltrować zlecenia w toku'
+            }
+          >
+            <div>
+              <div className="text-[11px] font-mono text-[#9e8f82] flex items-center justify-between gap-1">
+                <span className="flex items-center gap-1.5 truncate text-[#d99b5a]">
+                  <Clock className="w-3 h-3 shrink-0" />
+                  <span className="truncate">W toku</span>
+                </span>
+                <span className="text-[10px] text-[#7a6b5e] group-hover:text-[#d99b5a] transition-colors shrink-0">
+                  {statusFilter === 'in_progress' ? 'filtr ✕' : 'filtruj →'}
+                </span>
+              </div>
+              <div className="text-2xl sm:text-[26px] font-light text-[#f5ede4] tracking-tight mt-1 font-mono privacy-mask whitespace-nowrap">
+                {animInProgressValue.toLocaleString('pl-PL')} zł
+              </div>
+            </div>
+            <div className="text-[10px] text-[#9e8f82] font-mono mt-2 flex items-center justify-between gap-1">
+              <span>
+                {animInProgressCount}{' '}
+                {animInProgressCount === 1
+                  ? 'zadanie'
+                  : animInProgressCount >= 2 && animInProgressCount <= 4
+                  ? 'zadania'
+                  : 'zadań'}
+              </span>
+              {carriedOverCount > 0 && (
+                <span className="text-[#7a6b5e] truncate">+{carriedOverCount} z poprz.</span>
+              )}
             </div>
           </div>
         </div>
@@ -742,65 +814,6 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
             <span>Pełny panel finansów →</span>
           </button>
         </div>
-      </div>
-
-      {/* Kompaktowy jednoliniowy pasek statusów realizacji (kliknięcie filtruje zadania) */}
-      <div className="glass-panel rounded-2xl border border-[#2e231c] p-1.5 shadow-lg grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-        {/* W toku */}
-        <button
-          type="button"
-          onClick={() => onFilterChange(statusFilter === 'in_progress' ? 'all' : 'in_progress')}
-          title={
-            carriedOverCount > 0
-              ? `Kliknij, aby przefiltrować zlecenia w toku (w tym ${carriedOverCount} z poprz. m-ca: ${carriedOverValue.toLocaleString('pl-PL')} zł)`
-              : 'Kliknij, aby przefiltrować zlecenia w toku'
-          }
-          className={`w-full flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl text-xs transition-all active:scale-[0.99] border ${
-            statusFilter === 'in_progress'
-              ? 'bg-[#2a1e16] border-[#d99b5a]/60 ring-1 ring-[#d99b5a]/25'
-              : 'bg-[#140f0c]/70 border-transparent hover:border-[#3d2f24] hover:bg-[#1a1410]'
-          }`}
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <Clock className="w-3.5 h-3.5 text-[#d99b5a] shrink-0" />
-            <span className="text-[#d99b5a] font-medium whitespace-nowrap">W toku:</span>
-            <span className="font-mono font-medium text-[#f5ede4] privacy-mask whitespace-nowrap">
-              {animInProgressValue.toLocaleString('pl-PL')} zł
-            </span>
-            <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-full bg-[#d99b5a]/15 text-[#f1c38e] border border-[#d99b5a]/25 whitespace-nowrap">
-              {animInProgressCount}
-            </span>
-          </span>
-          <span className="text-[10px] font-mono text-[#9e8f82] shrink-0 hidden sm:inline">
-            {statusFilter === 'in_progress' ? 'aktywny filtr ✕' : 'filtruj →'}
-          </span>
-        </button>
-
-        {/* Gotowe */}
-        <button
-          type="button"
-          onClick={() => onFilterChange(statusFilter === 'done' ? 'all' : 'done')}
-          title="Kliknij, aby przefiltrować gotowe zlecenia"
-          className={`w-full flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl text-xs transition-all active:scale-[0.99] border ${
-            statusFilter === 'done'
-              ? 'bg-[#2a1e16] border-[#7ec29a]/60 ring-1 ring-[#7ec29a]/25'
-              : 'bg-[#140f0c]/70 border-transparent hover:border-[#3d2f24] hover:bg-[#1a1410]'
-          }`}
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <Layers className="w-3.5 h-3.5 text-[#7ec29a] shrink-0" />
-            <span className="text-[#7ec29a] font-medium whitespace-nowrap">Gotowe:</span>
-            <span className="font-mono font-medium text-[#f5ede4] privacy-mask whitespace-nowrap">
-              {animDoneValue.toLocaleString('pl-PL')} zł
-            </span>
-            <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-full bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/25 whitespace-nowrap">
-              {animDoneCount}
-            </span>
-          </span>
-          <span className="text-[10px] font-mono text-[#9e8f82] shrink-0 hidden sm:inline">
-            {statusFilter === 'done' ? 'aktywny filtr ✕' : 'filtruj →'}
-          </span>
-        </button>
       </div>
 
       {/* Modal Settings for ZUS & Tax */}
