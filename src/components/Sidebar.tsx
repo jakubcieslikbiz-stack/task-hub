@@ -4,14 +4,10 @@ import { usePrivacyMode } from '../context/PrivacyContext';
 import {
   Calendar,
   CheckSquare,
-  Download,
-  Upload,
   DollarSign,
   Globe,
   Plus,
   Search,
-  Lock,
-  KeyRound,
   User,
   Settings,
   Landmark,
@@ -53,14 +49,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   unreadClientReviewsCount = 0,
   monthlyRevenue: _monthlyRevenue,
   onOpenPhoneModal: _onOpenPhoneModal,
-  onExportData,
-  onImportData,
+  onExportData: _onExportData,
+  onImportData: _onImportData,
   onOpenNewTaskModal,
   onToggleSearch,
   mobileOpen = false,
   onCloseMobile,
-  onLockApp,
-  onOpenChangePassword,
+  onLockApp: _onLockApp,
+  onOpenChangePassword: _onOpenChangePassword,
 }) => {
   const { isPrivacyMode, togglePrivacyMode } = usePrivacyMode();
 
@@ -260,63 +256,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </span>
         </button>
 
-        {/* Export / Backup */}
-        <button
-          onClick={onExportData}
-          title="Pobierz kopię zapasową"
-          className="group relative p-2 rounded-full text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#221a14]/60 transition-all"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span className="pointer-events-none absolute right-14 md:right-auto md:left-14 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#1a1410] text-[#f5ede4] border border-[#382b20] shadow-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-50">
-            Kopia zapasowa (JSON)
-          </span>
-        </button>
-
-        {/* Import */}
-        <button
-          onClick={onImportData}
-          title="Wgraj kopię zapasową"
-          className="group relative p-2 rounded-full text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#221a14]/60 transition-all"
-        >
-          <Upload className="w-3.5 h-3.5" />
-          <span className="pointer-events-none absolute right-14 md:right-auto md:left-14 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#1a1410] text-[#f5ede4] border border-[#382b20] shadow-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-50">
-            Wgraj plik
-          </span>
-        </button>
-
-        {/* Change password modal trigger */}
-        {onOpenChangePassword && (
-          <button
-            onClick={() => {
-              if (onCloseMobile) onCloseMobile();
-              onOpenChangePassword();
-            }}
-            title="Zmień hasło dostępu"
-            className="group relative p-2 rounded-full text-[#9e8f82] hover:text-[#d99b5a] hover:bg-[#221a14]/60 transition-all"
-          >
-            <KeyRound className="w-3.5 h-3.5" />
-            <span className="pointer-events-none absolute right-14 md:right-auto md:left-14 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#1a1410] text-[#f5ede4] border border-[#382b20] shadow-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-50">
-              Zmień hasło
-            </span>
-          </button>
-        )}
-
-        {/* Lock app button */}
-        {onLockApp && (
-          <button
-            onClick={() => {
-              if (onCloseMobile) onCloseMobile();
-              onLockApp();
-            }}
-            title="Zablokuj panel"
-            className="group relative p-2 rounded-full text-[#9e8f82] hover:text-[#e07a68] hover:bg-[#2a1411]/60 transition-all"
-          >
-            <Lock className="w-3.5 h-3.5" />
-            <span className="pointer-events-none absolute right-14 md:right-auto md:left-14 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#1a1410] text-[#e07a68] border border-[#4d231c] shadow-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-50">
-              Zablokuj
-            </span>
-          </button>
-        )}
+        {/* Kopia zapasowa (JSON), import, zmiana hasła i blokada panelu są dostępne w Ustawieniach */}
       </div>
     </aside>
     </>
