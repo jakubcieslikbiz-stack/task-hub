@@ -1,6 +1,5 @@
 import React from 'react';
 import type { ViewMode } from '../types';
-import { CATEGORIES } from '../data/initialData';
 import { usePrivacyMode } from '../context/PrivacyContext';
 import {
   Calendar,
@@ -12,7 +11,6 @@ import {
   Globe,
   Plus,
   Search,
-  Tag,
   Lock,
   KeyRound,
   User,
@@ -47,7 +45,7 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({
   currentView,
   onViewChange,
-  selectedCategory,
+  selectedCategory: _selectedCategory,
   onSelectCategory,
   todayCount,
   totalCount: _totalCount,
@@ -65,7 +63,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onLockApp,
   onOpenChangePassword,
 }) => {
-  const [showCategoryMenu, setShowCategoryMenu] = React.useState(false);
   const { isPrivacyMode, togglePrivacyMode } = usePrivacyMode();
 
   const handleNav = (view: ViewMode) => {
@@ -248,21 +245,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Bottom utilities */}
       <div className="flex flex-col items-center gap-2 w-full mt-auto pt-3 border-t border-[#2e231c] shrink-0">
-        {/* Category Filter popover trigger */}
-        <div className="relative">
-          <button
-            onClick={() => setShowCategoryMenu(!showCategoryMenu)}
-            title="Kategorie zleceń"
-            className={`p-2.5 rounded-full transition-all ${
-              selectedCategory !== null
-                ? 'bg-[#d99b5a]/20 text-[#f1c38e]'
-                : 'text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#221a14]/60'
-            }`}
-          >
-            <Tag className="w-4 h-4" />
-          </button>
-        </div>
-
         {/* Privacy Mode toggle */}
         <button
           onClick={togglePrivacyMode}
@@ -350,45 +332,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
     </aside>
-
-      {/* Fixed Category Menu Popover (outside scrollable aside so it never clips) */}
-      {showCategoryMenu && (
-        <div className="fixed right-[84px] md:right-auto md:left-[84px] bottom-16 w-44 glass-panel rounded-2xl p-2 shadow-2xl z-[60] space-y-1">
-          <div className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider text-[#9e8f82]">
-            Kategorie
-          </div>
-          <button
-            onClick={() => {
-              onSelectCategory(null);
-              setShowCategoryMenu(false);
-            }}
-            className={`w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors ${
-              selectedCategory === null
-                ? 'bg-[#f5ede4] text-[#120e0a]'
-                : 'text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14]'
-            }`}
-          >
-            Wszystkie
-          </button>
-          {CATEGORIES.map((cat) => (
-            <button
-              key={cat.id}
-              onClick={() => {
-                onViewChange('all');
-                onSelectCategory(selectedCategory === cat.id ? null : cat.id);
-                setShowCategoryMenu(false);
-              }}
-              className={`w-full text-left px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors ${
-                selectedCategory === cat.id
-                  ? 'bg-[#f5ede4] text-[#120e0a]'
-                  : 'text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14]'
-              }`}
-            >
-              {cat.name}
-            </button>
-          ))}
-        </div>
-      )}
     </>
   );
 };
