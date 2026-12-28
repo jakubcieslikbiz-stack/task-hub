@@ -1,10 +1,8 @@
 import React from 'react';
 import type { ViewMode } from '../types';
-import { useAnimatedCounter } from '../hooks/useAnimatedCounter';
 import { usePrivacyMode } from '../context/PrivacyContext';
 import {
   Search,
-  Sparkles,
   X,
   Eye,
   EyeOff,
@@ -18,8 +16,8 @@ interface HeaderProps {
   onOpenNewTaskModal?: () => void;
   onOpenAiModal?: () => void;
   onOpenPhoneModal?: () => void;
-  completedTodayCount: number;
-  totalTodayCount: number;
+  completedTodayCount?: number;
+  totalTodayCount?: number;
   todayCount?: number;
   totalCount?: number;
   monthlyRevenue?: number;
@@ -42,12 +40,8 @@ export const Header: React.FC<HeaderProps> = ({
   currentView,
   searchQuery,
   onSearchChange,
-  completedTodayCount,
-  totalTodayCount,
 }) => {
   const { title, short } = VIEW_TITLES[currentView];
-  const percent = totalTodayCount > 0 ? Math.round((completedTodayCount / totalTodayCount) * 100) : 0;
-  const animPercent = useAnimatedCounter(percent, 1000);
   const { isPrivacyMode, togglePrivacyMode } = usePrivacyMode();
 
   return (
@@ -62,12 +56,6 @@ export const Header: React.FC<HeaderProps> = ({
             <h1 className="text-3xl sm:text-4xl lg:text-5xl font-light text-[#f5ede4] tracking-tight">
               {title}
             </h1>
-            {currentView === 'today' && totalTodayCount > 0 && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-[#7ec29a]/15 text-[#9ee2b9] border border-[#7ec29a]/30">
-                <Sparkles className="w-3.5 h-3.5 text-[#7ec29a]" />
-                {animPercent}% ukończone ({completedTodayCount}/{totalTodayCount})
-              </span>
-            )}
           </div>
         </div>
 
