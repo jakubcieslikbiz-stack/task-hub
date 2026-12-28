@@ -10,6 +10,7 @@ import { emitTaskHubEvent, MCP_EVENTS_KEY, VALID_EVENT_TYPES } from './_lib/even
 import {
   applySecurityHeaders,
   hashForAudit,
+  isSafeAppsScriptUrl,
   sanitizeErrorMessage,
 } from './_lib/security.js';
 import { getSupabaseServerClient } from './_lib/supabaseServer.js';
@@ -19,6 +20,7 @@ import {
   CLIENT_UPLOADS_INDEX_KEY,
   DEFAULT_ROOT_FOLDER,
   DRIVE_SETTINGS_KEY,
+  PUBLIC_BASE_URL,
   UNIVERSAL_UPLOAD_URL,
   callAppsScriptJson,
   computeReviewStatusServer,
@@ -44,7 +46,7 @@ import {
 
 const SERVER_INFO = {
   name: 'taskhub-mcp',
-  version: '6.3.0',
+  version: '6.4.0',
 };
 
 // Sliding-window bulk client read monitor (protects 250+ CRM records from scraping/mass export)
@@ -433,6 +435,7 @@ const WRITE_TOOLS = new Set([
   'add_mortgage_payment',
   'manage_note',
   'update_goal_2027',
+  'ensure_task_drive_folder',
   'create_or_refresh_client_review',
   'send_task_email',
   'upsert_invoice',
@@ -901,6 +904,30 @@ const MCP_TOOLS = [
     annotations: READ_ONLY_ANNOTATIONS,
   },
   {
+    name: 'ensure_task_drive_folder',
+    description:
+      'Idempotently ensures the standard JC Studio Google Drive folder structure exists for an existing TaskHub task (client folder named from email prefix + 4 subfolders: Dokumentacja [private], Ujęcia wstępne, Korekty, Ujęcia finalne [shared by link]). If the task already has a linked Drive folder and subfolders, returns existing links without creating duplicates. Saves driveFolderUrl and driveSubfolders (including finalsUrl) on the task and emits a drive_folder_ensured event. Requires MCP_WRITE_API_KEY. Supports dryRun.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 120,
+          description: 'Exact TaskHub task ID.',
+        },
+        dryRun: {
+          type: 'boolean',
+          default: false,
+          description: 'If true, reports whether the Drive folder already exists or would be created without creating folders or modifying Supabase.',
+        },
+      },
+      required: ['taskId'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_IDEMPOTENT_ANNOTATIONS,
+  },
+  {
     name: 'create_or_refresh_client_review',
     description:
       'Creates or idempotently refreshes the Client Review page for an existing TaskHub task by importing renders from its linked Google Drive folder ("Ujęcia wstępne" = Round 1, "Korekty" = Round 2+). Never duplicates an existing review or shot. Also captures finalsUrl ("Ujęcia finalne"). Requires MCP_WRITE_API_KEY. Supports dryRun.',
@@ -950,7 +977,7 @@ const MCP_TOOLS = [
   {
     name: 'list_events',
     description:
-      'Read-only. Returns recent TaskHub workflow events (materials_uploaded, renders_imported, client_review_feedback, client_review_approved, finals_ready, task_email_sent) with cursor support (afterEventId or since) so the assistant does not need to poll Gmail/Drive/Tasks separately.',
+      'Read-only. Returns recent TaskHub workflow events (materials_uploaded, drive_folder_ensured, renders_imported, client_review_feedback, client_review_approved, finals_ready, task_email_sent, invoice_upserted, invoice_paid, client_created, client_updated, client_merged, month_closed, security_alert) with cursor support (afterEventId or since) so the assistant does not need to poll Gmail/Drive/Tasks separately.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -960,22 +987,9 @@ const MCP_TOOLS = [
           type: 'array',
           items: {
             type: 'string',
-            enum: [
-              'materials_uploaded',
-              'renders_imported',
-              'client_review_feedback',
-              'client_review_approved',
-              'finals_ready',
-              'task_email_sent',
-              'invoice_upserted',
-              'invoice_paid',
-              'client_created',
-              'client_updated',
-              'client_merged',
-              'security_alert',
-            ],
+            enum: VALID_EVENT_TYPES,
           },
-          maxItems: 10,
+          maxItems: 15,
         },
         taskId: { type: 'string', minLength: 1, maxLength: 120 },
         limit: { type: 'integer', minimum: 1, maximum: 100, default: 30 },
@@ -4062,6 +4076,322 @@ async function runGetClientReview(args = {}) {
   };
 }
 
+function sanitizeTaskDriveFolderName(projectTitle, clientName, clientEmail) {
+  const emailPrefix = extractEmailPrefix(clientEmail);
+  if (emailPrefix) {
+    return emailPrefix;
+  }
+  const cleanTitle = String(projectTitle || 'Projekt')
+    .replace(/[\\/:*?"<>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  const cleanClient = clientName
+    ? String(clientName)
+        .replace(/[\\/:*?"<>|]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 40)
+    : '';
+  return cleanClient && !cleanTitle.toLowerCase().includes(cleanClient.toLowerCase())
+    ? `${cleanTitle} (${cleanClient})`
+    : cleanTitle;
+}
+
+function buildDriveSubfolderIds(subfolders) {
+  const src = subfolders && typeof subfolders === 'object' ? subfolders : {};
+  return {
+    dokumentacja: extractFolderIdFromUrl(src.dokumentacja || '') || null,
+    ujeciaWstepne: extractFolderIdFromUrl(src.ujeciaWstepne || '') || null,
+    korekty: extractFolderIdFromUrl(src.korekty || '') || null,
+    ujeciaFinalne: extractFolderIdFromUrl(src.ujeciaFinalne || '') || null,
+  };
+}
+
+async function runEnsureTaskDriveFolder(args = {}, startedAt) {
+  assertAllowedKeys(
+    args,
+    new Set(['taskId', 'dryRun']),
+    'ensure_task_drive_folder arguments'
+  );
+
+  if (typeof args.taskId !== 'string' || !args.taskId.trim() || args.taskId.trim().length > 120) {
+    throw new McpValidationError('"taskId" must be a non-empty string (exact task ID).');
+  }
+  if (args.dryRun !== undefined && typeof args.dryRun !== 'boolean') {
+    throw new McpValidationError('"dryRun" must be a boolean.');
+  }
+
+  const taskId = args.taskId.trim();
+  const dryRun = Boolean(args.dryRun);
+
+  const state = await fetchTaskHubState([
+    'tasks',
+    DRIVE_SETTINGS_KEY,
+    CLIENT_UPLOADS_INDEX_KEY,
+    CLIENTS_KEY,
+  ]);
+  const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks') : [];
+  const uploadsIndex = Array.isArray(state.get(CLIENT_UPLOADS_INDEX_KEY))
+    ? state.get(CLIENT_UPLOADS_INDEX_KEY)
+    : [];
+  const clients = Array.isArray(state.get(CLIENTS_KEY)) ? state.get(CLIENTS_KEY) : [];
+  const driveSettings = state.get(DRIVE_SETTINGS_KEY) || null;
+
+  const taskIdx = tasks.findIndex((t) => t && t.id === taskId);
+  if (taskIdx < 0) {
+    throw new McpValidationError(`Task with taskId "${taskId}" was not found.`);
+  }
+
+  const task = tasks[taskIdx];
+  const linkedClient = task.clientId ? clients.find((c) => c && c.id === task.clientId) : null;
+  const effectiveClientEmail =
+    (typeof task.clientEmail === 'string' && task.clientEmail.trim()) ||
+    (typeof linkedClient?.email === 'string' && linkedClient.email.trim()) ||
+    '';
+  const effectiveClientName =
+    (typeof task.clientName === 'string' && task.clientName.trim()) ||
+    (typeof linkedClient?.name === 'string' && linkedClient.name.trim()) ||
+    '';
+
+  const plannedFolderName = sanitizeTaskDriveFolderName(
+    task.title,
+    effectiveClientName,
+    effectiveClientEmail
+  );
+
+  const matchedUpload = uploadsIndex.find((u) => u && u.taskId === task.id && u.driveFolderUrl);
+  const existingDriveFolderUrl =
+    (typeof task.driveFolderUrl === 'string' && task.driveFolderUrl.trim()) ||
+    (typeof matchedUpload?.driveFolderUrl === 'string' && matchedUpload.driveFolderUrl.trim()) ||
+    '';
+  const existingFolderId = extractFolderIdFromUrl(existingDriveFolderUrl);
+  const existingSubfolders =
+    task.driveSubfolders && typeof task.driveSubfolders === 'object' ? task.driveSubfolders : {};
+  const hasCompleteSubfolders = Boolean(
+    existingSubfolders.dokumentacja &&
+      existingSubfolders.ujeciaWstepne &&
+      existingSubfolders.korekty &&
+      existingSubfolders.ujeciaFinalne
+  );
+
+  // Fast-path idempotency: task already has both Drive folder URL and all 4 subfolder URLs
+  if (task.driveFolderUrl && hasCompleteSubfolders) {
+    const subfolderIds = buildDriveSubfolderIds(existingSubfolders);
+    auditLog({
+      event: 'mcp_write_action',
+      tool: 'ensure_task_drive_folder',
+      targetId: task.id,
+      outcome: dryRun ? 'dry_run_exists' : 'already_exists',
+      dryRun,
+      durationMs: Date.now() - startedAt,
+    });
+
+    return {
+      dryRun,
+      taskId: task.id,
+      projectTitle: task.title,
+      clientName: effectiveClientName || null,
+      clientEmail: effectiveClientEmail || null,
+      created: false,
+      alreadyExisted: true,
+      wouldCreate: false,
+      updatedTask: false,
+      folderName: plannedFolderName || null,
+      driveFolderId: existingFolderId || null,
+      driveFolderUrl: task.driveFolderUrl,
+      finalsUrl: existingSubfolders.ujeciaFinalne || null,
+      dokumentacjaUrl: existingSubfolders.dokumentacja || null,
+      dokumentacjaFolderId: subfolderIds.dokumentacja,
+      subfolders: {
+        dokumentacja: existingSubfolders.dokumentacja || null,
+        ujeciaWstepne: existingSubfolders.ujeciaWstepne || null,
+        korekty: existingSubfolders.korekty || null,
+        ujeciaFinalne: existingSubfolders.ujeciaFinalne || null,
+      },
+      subfolderIds,
+    };
+  }
+
+  const hasDriveBridge = Boolean(
+    driveSettings?.webAppUrl &&
+      driveSettings?.secret &&
+      isSafeAppsScriptUrl(driveSettings.webAppUrl)
+  );
+  const rootFolderName = driveSettings?.rootFolderName || DEFAULT_ROOT_FOLDER;
+
+  if (dryRun) {
+    const existingSubIds = buildDriveSubfolderIds(existingSubfolders);
+    auditLog({
+      event: 'mcp_write_action',
+      tool: 'ensure_task_drive_folder',
+      targetId: task.id,
+      outcome: 'dry_run',
+      dryRun: true,
+      durationMs: Date.now() - startedAt,
+    });
+
+    return {
+      dryRun: true,
+      taskId: task.id,
+      projectTitle: task.title,
+      clientName: effectiveClientName || null,
+      clientEmail: effectiveClientEmail || null,
+      created: false,
+      alreadyExisted: Boolean(existingFolderId),
+      wouldCreate: !existingFolderId,
+      wouldBackfillSubfolders: Boolean(existingFolderId && !hasCompleteSubfolders),
+      updatedTask: false,
+      driveBridgeConfigured: hasDriveBridge,
+      rootFolderName,
+      plannedFolderName,
+      plannedSubfolders: [
+        { name: 'Dokumentacja', sharing: 'private' },
+        { name: 'Ujęcia wstępne', sharing: 'anyone_with_link_view' },
+        { name: 'Korekty', sharing: 'anyone_with_link_view' },
+        { name: 'Ujęcia finalne', sharing: 'anyone_with_link_view' },
+      ],
+      driveFolderId: existingFolderId || null,
+      driveFolderUrl: existingDriveFolderUrl || null,
+      finalsUrl: existingSubfolders.ujeciaFinalne || null,
+      dokumentacjaUrl: existingSubfolders.dokumentacja || null,
+      dokumentacjaFolderId: existingSubIds.dokumentacja,
+      subfolders: Object.keys(existingSubfolders).length > 0 ? existingSubfolders : null,
+    };
+  }
+
+  if (!hasDriveBridge) {
+    throw new McpValidationError(
+      'Google Drive bridge is not configured in TaskHub Settings (missing Apps Script URL or secret).'
+    );
+  }
+
+  // Non-mutating pre-check when task had no folderId yet, so we accurately distinguish created vs alreadyExisted
+  let targetExistingFolderId = existingFolderId;
+  let existedOnDrive = Boolean(existingFolderId);
+  if (!targetExistingFolderId && plannedFolderName) {
+    try {
+      const checkRes = await callAppsScriptJson(driveSettings.webAppUrl, {
+        secret: driveSettings.secret,
+        action: 'list_project_shots',
+        rootFolderName,
+        folderName: plannedFolderName,
+      });
+      if (checkRes?.ok && checkRes.folderId) {
+        targetExistingFolderId = String(checkRes.folderId);
+        existedOnDrive = true;
+      }
+    } catch {
+      // Expected when folder does not exist yet on Drive
+      existedOnDrive = false;
+    }
+  }
+
+  // Calls the exact same Apps Script getOrCreateProjectStructure flow as /upload (init_upload creates 0 Drive files when uploadUrl is discarded)
+  const scriptRes = await callAppsScriptJson(driveSettings.webAppUrl, {
+    secret: driveSettings.secret,
+    action: 'init_upload',
+    rootFolderName,
+    folderName: plannedFolderName,
+    existingFolderId: targetExistingFolderId || '',
+    fileName: '.taskhub_folder_init',
+    mimeType: 'application/octet-stream',
+    fileSize: 1,
+    origin: PUBLIC_BASE_URL,
+  });
+
+  // Deliberately ignore/discard scriptRes.uploadUrl (resumable session URI is never logged or exposed)
+  const resolvedFolderUrl = scriptRes.folderUrl || existingDriveFolderUrl || null;
+  const resolvedFolderId = scriptRes.folderId || extractFolderIdFromUrl(resolvedFolderUrl || '') || null;
+  const resolvedFolderName = scriptRes.folderName || plannedFolderName;
+  const returnedSubs = scriptRes.subfolders && typeof scriptRes.subfolders === 'object' ? scriptRes.subfolders : {};
+
+  const mergedSubfolders = {
+    ...(task.driveSubfolders || {}),
+    ...(returnedSubs.dokumentacja ? { dokumentacja: returnedSubs.dokumentacja } : {}),
+    ...(returnedSubs.ujeciaWstepne ? { ujeciaWstepne: returnedSubs.ujeciaWstepne } : {}),
+    ...(returnedSubs.korekty ? { korekty: returnedSubs.korekty } : {}),
+    ...(returnedSubs.ujeciaFinalne ? { ujeciaFinalne: returnedSubs.ujeciaFinalne } : {}),
+  };
+
+  const nextTasks = tasks.slice();
+  nextTasks[taskIdx] = {
+    ...task,
+    ...(effectiveClientEmail && !task.clientEmail ? { clientEmail: effectiveClientEmail } : {}),
+    ...(resolvedFolderUrl ? { driveFolderUrl: resolvedFolderUrl } : {}),
+    driveSubfolders: mergedSubfolders,
+  };
+
+  const supabase = getSupabaseClient();
+  const { error: saveErr } = await supabase.from('taskhub_state').upsert(
+    { key: 'tasks', data: nextTasks, updated_at: new Date().toISOString() },
+    { onConflict: 'key' }
+  );
+  if (saveErr) {
+    throw new Error(`Failed to persist Drive folder links on task: ${sanitizeErrorMessage(saveErr.message)}`);
+  }
+
+  const subfolderIds = buildDriveSubfolderIds(mergedSubfolders);
+  const createdNewFolder = !existedOnDrive;
+
+  const event = await emitTaskHubEvent({
+    type: 'drive_folder_ensured',
+    taskId: task.id,
+    projectTitle: task.title,
+    clientName: effectiveClientName || null,
+    driveFolderUrl: resolvedFolderUrl,
+    finalsUrl: mergedSubfolders.ujeciaFinalne || null,
+    summary: createdNewFolder
+      ? `Utworzono strukturę folderów Dysku Google (${resolvedFolderName}) dla zadania`
+      : `Podpięto istniejący folder Dysku Google (${resolvedFolderName}) do zadania`,
+    meta: {
+      created: createdNewFolder,
+      alreadyExistedOnDrive: existedOnDrive,
+      folderName: resolvedFolderName,
+      driveFolderId: resolvedFolderId,
+      dokumentacjaFolderId: subfolderIds.dokumentacja,
+    },
+  });
+
+  auditLog({
+    event: 'mcp_write_action',
+    tool: 'ensure_task_drive_folder',
+    targetId: task.id,
+    created: createdNewFolder,
+    alreadyExisted: existedOnDrive,
+    outcome: createdNewFolder ? 'created' : 'linked_existing',
+    dryRun: false,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return {
+    dryRun: false,
+    taskId: task.id,
+    projectTitle: task.title,
+    clientName: effectiveClientName || null,
+    clientEmail: effectiveClientEmail || null,
+    created: createdNewFolder,
+    alreadyExisted: existedOnDrive,
+    wouldCreate: false,
+    updatedTask: true,
+    rootFolderName,
+    folderName: resolvedFolderName,
+    driveFolderId: resolvedFolderId,
+    driveFolderUrl: resolvedFolderUrl,
+    finalsUrl: mergedSubfolders.ujeciaFinalne || null,
+    dokumentacjaUrl: mergedSubfolders.dokumentacja || null,
+    dokumentacjaFolderId: subfolderIds.dokumentacja,
+    subfolders: {
+      dokumentacja: mergedSubfolders.dokumentacja || null,
+      ujeciaWstepne: mergedSubfolders.ujeciaWstepne || null,
+      korekty: mergedSubfolders.korekty || null,
+      ujeciaFinalne: mergedSubfolders.ujeciaFinalne || null,
+    },
+    subfolderIds,
+    eventId: event?.id || null,
+  };
+}
+
 async function runCreateOrRefreshClientReview(args = {}, startedAt) {
   assertAllowedKeys(
     args,
@@ -6412,6 +6742,8 @@ async function executeTool(name, args, startedAt, requestCtx = {}) {
       return runManageNote(args, startedAt);
     case 'update_goal_2027':
       return runUpdateGoal2027(args, startedAt);
+    case 'ensure_task_drive_folder':
+      return runEnsureTaskDriveFolder(args, startedAt);
     case 'create_or_refresh_client_review':
       return runCreateOrRefreshClientReview(args, startedAt);
     case 'send_task_email':
@@ -6481,7 +6813,7 @@ async function handleJsonRpcMessage(msg, auth, requestCtx = {}) {
           },
           serverInfo: SERVER_INFO,
           instructions:
-            'TaskHub MCP server v6.3.0. Provides 11 read-only tools (MCP_API_KEY / MCP_API_KEY_NEXT) including full 2027 goals in get_mortgage_and_goals_summary, paginated list_clients (max 50/page with export rate guard), get_client, list_invoices, get_client_review, and list_events, plus 17 write tools strictly requiring separate MCP_WRITE_API_KEY / MCP_WRITE_API_KEY_NEXT. Supports source="infakt_api" + sourceExternalId with default non-overwrite protection for manual TaskHub edits and confirmation-gated payment status updates. Never modifies app code, auth, or credentials. Does not connect to any bank account.',
+            'TaskHub MCP server v6.4.0. Provides 11 read-only tools (MCP_API_KEY / MCP_API_KEY_NEXT) including full 2027 goals in get_mortgage_and_goals_summary, paginated list_clients (max 50/page with export rate guard), get_client, list_invoices, get_client_review, and list_events, plus 18 write tools strictly requiring separate MCP_WRITE_API_KEY / MCP_WRITE_API_KEY_NEXT (including ensure_task_drive_folder for idempotent Google Drive project folder creation). Supports source="infakt_api" + sourceExternalId with default non-overwrite protection for manual TaskHub edits and confirmation-gated payment status updates. Never modifies app code, auth, or credentials. Does not connect to any bank account.',
         },
       },
     };

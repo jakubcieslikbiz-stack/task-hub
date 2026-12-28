@@ -11,6 +11,7 @@ const MAX_EVENTS_BUFFER = 200;
 
 export const VALID_EVENT_TYPES = [
   'materials_uploaded',
+  'drive_folder_ensured',
   'renders_imported',
   'client_review_feedback',
   'client_review_approved',
