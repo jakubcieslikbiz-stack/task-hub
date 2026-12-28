@@ -19,10 +19,10 @@ export const DEFAULT_FIXED_BILLS: FixedBillItem[] = [
   {
     id: 'electricity',
     title: 'Prąd',
-    dueDayDescription: 'Do końca każdego miesiąca',
-    reminderDayDescription: 'Przypomnienie: 25. każdego miesiąca',
-    dueDay: -1, // ostatni dzień miesiąca
-    reminderDay: 25,
+    dueDayDescription: 'Zawsze do 25. każdego miesiąca',
+    reminderDayDescription: 'Przypomnienie: 23. każdego miesiąca',
+    dueDay: 25,
+    reminderDay: 23,
     category: 'utilities',
     iconName: 'Zap',
   },
@@ -161,20 +161,43 @@ export function getBillStatus(
 }
 
 /**
- * Uzupełnia zapisane definicje opłat stałych o domyślne stałe kwoty (np. Księgowość 343,17 zł),
- * jeśli w localStorage lub chmurze brakowało pola defaultAmount.
+ * Uzupełnia zapisane definicje opłat stałych o domyślne stałe kwoty (Czynsz, Księgowość, Rata kredytu),
+ * pilnuje, by opłaty zmienne (Prąd, Podatki i ZUS, Dyspozycja) startowały w nowym miesiącu bez kwoty,
+ * oraz migruje termin opłaty za Prąd na 25. dzień miesiąca.
  */
+const VARIABLE_BILL_IDS = new Set(['electricity', 'taxes_zus', 'mortgage_overpayment']);
+
 export function normalizeFixedBills(bills: FixedBillItem[]): FixedBillItem[] {
   const normalized = bills.map((bill) => {
     const def = DEFAULT_FIXED_BILLS.find((d) => d.id === bill.id);
-    if (def?.defaultAmount && bill.defaultAmount === undefined) {
-      return {
-        ...bill,
+    let next = bill;
+
+    if (def?.defaultAmount && next.defaultAmount === undefined) {
+      next = {
+        ...next,
         defaultAmount: def.defaultAmount,
-        notes: bill.notes || def.notes,
+        notes: next.notes || def.notes,
       };
     }
-    return bill;
+
+    // Opłaty zmienne nie powinny mieć stałej kwoty defaultAmount, by w nowym miesiącu pokazywały „wpisz kwotę”
+    if (VARIABLE_BILL_IDS.has(next.id) && next.defaultAmount !== undefined) {
+      const { defaultAmount: _removed, ...rest } = next;
+      next = rest;
+    }
+
+    // Migracja starego terminu Prądu (-1 / koniec miesiąca) na 25. dzień miesiąca
+    if (next.id === 'electricity' && next.dueDay === -1 && def) {
+      next = {
+        ...next,
+        dueDay: def.dueDay,
+        dueDayDescription: def.dueDayDescription,
+        reminderDay: def.reminderDay,
+        reminderDayDescription: def.reminderDayDescription,
+      };
+    }
+
+    return next;
   });
 
   // Upewnij się, że karta "Rata kredytu" istnieje również u użytkowników ze starszą listą w pamięci/chmurze

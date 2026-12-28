@@ -27,6 +27,7 @@ const CLOSE_MONTH_STATE_KEYS = [
   'costs',
   'fixed_bills',
   'monthly_bills',
+  'mortgage_config',
   MONTHLY_REPORTS_KEY,
   CLOSED_MONTHS_KEY,
 ];
@@ -115,6 +116,9 @@ export default async function handler(req, res) {
     const closedMonths = stateMap.get(CLOSED_MONTHS_KEY) && typeof stateMap.get(CLOSED_MONTHS_KEY) === 'object'
       ? stateMap.get(CLOSED_MONTHS_KEY)
       : {};
+    const mortgageConfig = stateMap.get('mortgage_config') && typeof stateMap.get('mortgage_config') === 'object'
+      ? stateMap.get('mortgage_config')
+      : null;
 
     const result = computeCloseMonthState({
       year: targetYear,
@@ -125,6 +129,7 @@ export default async function handler(req, res) {
       monthlyBills,
       monthlyReports,
       closedMonths,
+      mortgageConfig,
       now,
       trigger,
     });

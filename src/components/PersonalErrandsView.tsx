@@ -711,7 +711,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
       newAmount = 4670;
     }
     onUpdateMonthlyBill(monthKey, billId, {
-      amount: newAmount,
+      ...(newAmount !== undefined ? { amount: newAmount } : {}),
       paid: newPaid,
       paidAt: newPaid ? new Date().toISOString() : undefined,
     });
@@ -1163,7 +1163,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                               </>
                             ) : (
                               <span className="text-base text-[#6d5e52] group-hover/amt:text-[#d99b5a] transition-colors">
-                                Wpisz kwotę...
+                                wpisz kwotę
                               </span>
                             )}
                           </div>

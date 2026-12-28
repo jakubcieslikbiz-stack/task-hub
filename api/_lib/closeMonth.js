@@ -25,6 +25,44 @@ export const DEFAULT_FIXED_BILLS_SERVER = [
   { id: 'taxes_zus', title: 'Podatki i ZUS' },
 ];
 
+const VARIABLE_BILL_IDS_SERVER = new Set(['electricity', 'taxes_zus', 'mortgage_overpayment']);
+
+export function normalizeFixedBillsServer(fixedBills, mortgageConfig = null) {
+  const raw = Array.isArray(fixedBills) && fixedBills.length > 0
+    ? fixedBills
+    : DEFAULT_FIXED_BILLS_SERVER;
+
+  const normalized = raw
+    .filter((b) => b && b.id)
+    .map((bill) => {
+      const def = DEFAULT_FIXED_BILLS_SERVER.find((d) => d.id === bill.id);
+      const copy = { ...bill };
+      if (VARIABLE_BILL_IDS_SERVER.has(copy.id)) {
+        delete copy.defaultAmount;
+        return copy;
+      }
+      if (def && typeof def.defaultAmount === 'number' && copy.defaultAmount === undefined) {
+        copy.defaultAmount = def.defaultAmount;
+      }
+      return copy;
+    });
+
+  const installmentDef = DEFAULT_FIXED_BILLS_SERVER.find((d) => d.id === 'mortgage_installment');
+  if (installmentDef && !normalized.some((b) => b.id === 'mortgage_installment')) {
+    normalized.push({ ...installmentDef });
+  }
+
+  const regularInstallment = Number(mortgageConfig?.regularInstallment);
+  if (Number.isFinite(regularInstallment) && regularInstallment > 0) {
+    const inst = normalized.find((b) => b.id === 'mortgage_installment');
+    if (inst) {
+      inst.defaultAmount = Math.round(regularInstallment * 100) / 100;
+    }
+  }
+
+  return normalized;
+}
+
 export const CLOSED_MONTHS_KEY = 'closed_months';
 export const MONTHLY_REPORTS_KEY = 'monthly_reports';
 
@@ -132,8 +170,8 @@ function getEffectiveBillAmountServer(bill, entry) {
   return typeof bill?.defaultAmount === 'number' ? bill.defaultAmount : 0;
 }
 
-export function calculateMonthlyBillsTotalServer(fixedBills, monthEntries) {
-  const bills = Array.isArray(fixedBills) && fixedBills.length > 0 ? fixedBills : DEFAULT_FIXED_BILLS_SERVER;
+export function calculateMonthlyBillsTotalServer(fixedBills, monthEntries, mortgageConfig = null) {
+  const bills = normalizeFixedBillsServer(fixedBills, mortgageConfig);
   const entries = monthEntries && typeof monthEntries === 'object' ? monthEntries : {};
   let sum = 0;
   const seenIds = new Set();
@@ -155,8 +193,8 @@ export function calculateMonthlyBillsTotalServer(fixedBills, monthEntries) {
   return Math.round(sum * 100) / 100;
 }
 
-export function buildDefaultMonthBillsServer(fixedBills, existingNextMonthEntries, nowIso) {
-  const bills = Array.isArray(fixedBills) && fixedBills.length > 0 ? fixedBills : DEFAULT_FIXED_BILLS_SERVER;
+export function buildDefaultMonthBillsServer(fixedBills, existingNextMonthEntries, nowIso, mortgageConfig = null) {
+  const bills = normalizeFixedBillsServer(fixedBills, mortgageConfig);
   const existing = existingNextMonthEntries && typeof existingNextMonthEntries === 'object'
     ? existingNextMonthEntries
     : {};
@@ -164,7 +202,14 @@ export function buildDefaultMonthBillsServer(fixedBills, existingNextMonthEntrie
 
   for (const bill of bills) {
     if (!bill?.id) continue;
-    if (typeof bill.defaultAmount === 'number' && bill.defaultAmount > 0 && !result[bill.id]) {
+    // Tylko opłaty stałe (z defaultAmount > 0) są wstępnie uzupełniane na nowy miesiąc jako nieopłacone.
+    // Opłaty zmienne (Prąd, Podatki i ZUS, Dyspozycja) pozostają puste, by w UI pokazywać „wpisz kwotę”.
+    if (
+      !VARIABLE_BILL_IDS_SERVER.has(bill.id) &&
+      typeof bill.defaultAmount === 'number' &&
+      bill.defaultAmount > 0 &&
+      !result[bill.id]
+    ) {
       result[bill.id] = {
         amount: bill.defaultAmount,
         paid: false,
@@ -247,6 +292,7 @@ export function computeCloseMonthState({
   monthlyBills = {},
   monthlyReports = [],
   closedMonths = {},
+  mortgageConfig = null,
   now = new Date(),
   trigger = 'cron', // 'cron' | 'manual'
 }) {
@@ -357,7 +403,7 @@ export function computeCloseMonthState({
   ) / 100;
 
   const billsForMonth = monthlyBills && typeof monthlyBills === 'object' ? monthlyBills[ym] : undefined;
-  const monthlyBillsTotal = calculateMonthlyBillsTotalServer(fixedBills, billsForMonth);
+  const monthlyBillsTotal = calculateMonthlyBillsTotalServer(fixedBills, billsForMonth, mortgageConfig);
   const fallbackZus = Number(costs?.zus) || 0;
   const fallbackTax = Number(costs?.tax) || 0;
   const fallbackCosts = Math.round((fallbackZus + fallbackTax) * 100) / 100;
@@ -442,7 +488,7 @@ export function computeCloseMonthState({
   const safeMonthlyBills = monthlyBills && typeof monthlyBills === 'object' ? monthlyBills : {};
   const nextMonthlyBills = {
     ...safeMonthlyBills,
-    [nextYm]: buildDefaultMonthBillsServer(fixedBills, safeMonthlyBills[nextYm], nowIso),
+    [nextYm]: buildDefaultMonthBillsServer(fixedBills, safeMonthlyBills[nextYm], nowIso, mortgageConfig),
   };
 
   const closedMeta = {
