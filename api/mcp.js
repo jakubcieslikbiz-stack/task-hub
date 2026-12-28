@@ -303,9 +303,9 @@ const DEFAULT_FIXED_BILLS = [
   {
     id: 'electricity',
     title: 'Prąd',
-    dueDayDescription: 'Do końca każdego miesiąca',
-    dueDay: -1,
-    reminderDay: 25,
+    dueDayDescription: 'Zawsze do 25. każdego miesiąca',
+    dueDay: 25,
+    reminderDay: 23,
     category: 'utilities',
   },
   {
@@ -349,9 +349,19 @@ function resolveFixedBills(rawFixedBills, mortgageConfig, monthEntries) {
     Array.isArray(rawFixedBills) && rawFixedBills.length > 0
       ? rawFixedBills.map((bill) => {
           const def = DEFAULT_FIXED_BILLS.find((d) => d.id === bill.id);
-          return def && bill.defaultAmount === undefined && def.defaultAmount !== undefined
-            ? { ...bill, defaultAmount: def.defaultAmount }
-            : { ...bill };
+          let next =
+            def && bill.defaultAmount === undefined && def.defaultAmount !== undefined
+              ? { ...bill, defaultAmount: def.defaultAmount }
+              : { ...bill };
+          if (next.id === 'electricity' && next.dueDay === -1 && def) {
+            next = {
+              ...next,
+              dueDay: def.dueDay,
+              dueDayDescription: def.dueDayDescription,
+              reminderDay: def.reminderDay,
+            };
+          }
+          return next;
         })
       : DEFAULT_FIXED_BILLS.map((b) => ({ ...b }));
 
