@@ -77,7 +77,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <aside
-        className={`fixed right-3 md:right-auto md:left-3 top-mobile-safe bottom-3 z-50 flex flex-col justify-start items-center py-4 px-2.5 w-[66px] glass-panel rounded-full select-none shadow-2xl overflow-y-auto overflow-x-hidden overscroll-contain sidebar-scroll transition-all duration-300 ease-out ${
+        className={`fixed right-3 md:right-auto md:left-3 top-mobile-safe h-fit max-h-[calc(100vh-1.5rem)] z-50 flex flex-col justify-start items-center py-3.5 px-2.5 w-[66px] glass-panel rounded-full select-none shadow-2xl overflow-y-auto overflow-x-hidden overscroll-contain sidebar-scroll transition-all duration-300 ease-out ${
           mobileOpen
             ? 'translate-x-0 opacity-100 pointer-events-auto'
             : 'translate-x-32 md:translate-x-0 opacity-0 md:opacity-100 pointer-events-none md:pointer-events-auto'
@@ -236,10 +236,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             Ustawienia
           </span>
         </button>
-      </div>
 
-      {/* Bottom utilities */}
-      <div className="flex flex-col items-center gap-2 w-full mt-auto pt-3 border-t border-[#2e231c] shrink-0">
+        <div className="w-6 h-[1px] bg-[#2e231c] my-0.5" />
+
         {/* Privacy Mode toggle */}
         <button
           onClick={togglePrivacyMode}
@@ -255,8 +254,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {isPrivacyMode ? 'Prywatność: WŁ (Ukryte)' : 'Tryb prywatności'}
           </span>
         </button>
-
-        {/* Kopia zapasowa (JSON), import, zmiana hasła i blokada panelu są dostępne w Ustawieniach */}
       </div>
     </aside>
     </>
