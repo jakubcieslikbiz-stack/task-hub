@@ -4,7 +4,6 @@ import { usePrivacyMode } from '../context/PrivacyContext';
 import {
   Calendar,
   CheckSquare,
-  Smartphone,
   Download,
   Upload,
   DollarSign,
@@ -53,7 +52,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   remindersCount: _remindersCount = 0,
   unreadClientReviewsCount = 0,
   monthlyRevenue: _monthlyRevenue,
-  onOpenPhoneModal,
+  onOpenPhoneModal: _onOpenPhoneModal,
   onExportData,
   onImportData,
   onOpenNewTaskModal,
@@ -258,18 +257,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {isPrivacyMode ? <EyeOff className="w-4 h-4 text-[#d99b5a]" /> : <Eye className="w-4 h-4" />}
           <span className="pointer-events-none absolute right-14 md:right-auto md:left-14 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#1a1410] text-[#f5ede4] border border-[#382b20] shadow-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-50">
             {isPrivacyMode ? 'Prywatność: WŁ (Ukryte)' : 'Tryb prywatności'}
-          </span>
-        </button>
-
-        {/* Phone connect modal */}
-        <button
-          onClick={onOpenPhoneModal}
-          title="Otwórz na telefonie (QR)"
-          className="group relative p-2.5 rounded-full text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#221a14]/60 transition-all"
-        >
-          <Smartphone className="w-4 h-4" />
-          <span className="pointer-events-none absolute right-14 md:right-auto md:left-14 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#1a1410] text-[#f5ede4] border border-[#382b20] shadow-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-50">
-            Telefon (QR)
           </span>
         </button>
 
