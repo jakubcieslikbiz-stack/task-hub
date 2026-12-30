@@ -116,6 +116,8 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
 
   // Toast powiadomień
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  // Dwustopniowe potwierdzenie usunięcia wpisu w wierszu (bez blokowanego window.confirm)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -364,21 +366,27 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
     );
   };
 
-  // Usunięcie wpisu z przywróceniem kapitału
+  // Usunięcie wpisu z przywróceniem kapitału i trwałym zapisem w chmurze (/api/state)
   const handleDeletePayment = (id: string) => {
-    if (!window.confirm('Usunąć ten wpis z historii płatności?')) return;
     const toDelete = payments.find((p) => p.id === id);
     const updated = payments.filter((p) => p.id !== id);
+    setConfirmDeleteId(null);
     setPayments(updated);
-    saveStoredMortgagePayments(updated);
+    saveStoredMortgagePayments(updated, true);
 
     if (toDelete) {
       const currentBal = config.currentRemainingCapital || DEFAULT_MORTGAGE_CONFIG.currentRemainingCapital || 563761.20;
+      const isMcpEntry =
+        Boolean(toDelete.id && toDelete.id.startsWith('mcp-mort-')) ||
+        Boolean(toDelete.notes && toDelete.notes.includes('dodano przez MCP'));
       const monthlyRate = (config.interestRate / 100) / 12;
       const currentMonthInterest = currentBal * monthlyRate;
-      const regularPrincipalPart = (toDelete.regularInstallment || 0) > 0
-        ? Math.max(0, (toDelete.regularInstallment || 0) - currentMonthInterest)
-        : 0;
+      // MCP add_mortgage_payment odejmowało z kapitału wyłącznie overpayment (nie część kapitałową raty),
+      // więc przy usuwaniu wpisu z MCP cofamy dokładnie samą kwotę nadpłaty.
+      const regularPrincipalPart =
+        !isMcpEntry && (toDelete.regularInstallment || 0) > 0
+          ? Math.max(0, (toDelete.regularInstallment || 0) - currentMonthInterest)
+          : 0;
       const restoredPrincipal = (toDelete.overpayment || 0) + regularPrincipalPart;
 
       if (restoredPrincipal > 0) {
@@ -387,15 +395,17 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
           currentRemainingCapital: Math.round((currentBal + restoredPrincipal) * 100) / 100,
         };
         setConfig(restoredConfig);
-        saveStoredMortgageConfig(restoredConfig);
+        saveStoredMortgageConfig(restoredConfig, true);
       }
 
       // Synchronizacja usunięcia wpisu z Moimi Sprawami
       const deletedYm = toDelete.date ? getOverpaymentBillingMonth(toDelete.date) : null;
       if (deletedYm && (toDelete.overpayment || 0) > 0) {
-        const remainingMonthOver = updated
-          .filter((p) => (p.overpayment || 0) > 0 && getOverpaymentBillingMonth(p.date) === deletedYm)
-          .reduce((sum, p) => sum + (p.overpayment || 0), 0);
+        const remainingMonthOver = Math.round(
+          updated
+            .filter((p) => (p.overpayment || 0) > 0 && getOverpaymentBillingMonth(p.date) === deletedYm)
+            .reduce((sum, p) => sum + (p.overpayment || 0), 0) * 100
+        ) / 100;
 
         if (onUpdateMonthlyBill) {
           onUpdateMonthlyBill(deletedYm, MORTGAGE_OVERPAYMENT_BILL_ID, {
@@ -408,7 +418,7 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
       }
     }
 
-    showToast('Usunięto wpis i zaktualizowano kapitał.');
+    showToast('Usunięto wpis i zaktualizowano kapitał w chmurze.');
   };
 
   // Zapis edycji parametrów
@@ -1013,14 +1023,36 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
                         <td className="py-2.5 px-4 text-[#9e8f82] max-w-xs truncate">
                           {p.notes || '—'}
                         </td>
-                        <td className="py-2.5 px-4 text-right">
-                          <button
-                            onClick={() => handleDeletePayment(p.id)}
-                            className="p-1 rounded-lg text-[#9e8f82] hover:text-[#f87171] hover:bg-[#2a1310] transition-colors"
-                            title="Usuń wpis"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                          {confirmDeleteId === p.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePayment(p.id)}
+                                className="px-2 py-0.5 rounded-lg bg-[#e07a68] hover:bg-[#ef8876] text-[#120e0a] text-[10px] font-semibold transition-colors"
+                                title="Potwierdź usunięcie wpisu"
+                              >
+                                Usuń
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="p-1 rounded-lg text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14] transition-colors"
+                                title="Anuluj"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(p.id)}
+                              className="p-1.5 rounded-lg text-[#9e8f82] hover:text-[#f87171] hover:bg-[#2a1310] transition-colors"
+                              title="Usuń wpis"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );

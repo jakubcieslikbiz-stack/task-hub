@@ -360,6 +360,7 @@ export function App() {
   // Mortgage / Kredyt state (do dwukierunkowej synchronizacji z Moimi Sprawami)
   const [mortgageConfig, setMortgageConfig] = useState<MortgageConfig>(() => getStoredMortgageConfig());
   const [mortgagePayments, setMortgagePayments] = useState<MortgagePaymentRecord[]>(() => getStoredMortgagePayments());
+  const lastMortgageWriteAtRef = useRef<number>(0);
 
   // Sales Invoices (inFakt via MCP / FinancesView)
   const [invoices, setInvoices] = useState<SalesInvoice[]>(() => {
@@ -776,12 +777,12 @@ export function App() {
           let effectiveMortgagePayments = mortgagePayments;
           if (mortgageConfigRow?.data && typeof mortgageConfigRow.data === 'object') {
             setMortgageConfig(mortgageConfigRow.data);
-            saveStoredMortgageConfig(mortgageConfigRow.data);
+            saveStoredMortgageConfig(mortgageConfigRow.data, false);
           }
           if (mortgagePaymentsRow && Array.isArray(mortgagePaymentsRow.data)) {
             effectiveMortgagePayments = mortgagePaymentsRow.data;
             setMortgagePayments(mortgagePaymentsRow.data);
-            saveStoredMortgagePayments(mortgagePaymentsRow.data);
+            saveStoredMortgagePayments(mortgagePaymentsRow.data, false);
           }
 
           if (emailSettingsRow?.data?.resendApiKey) {
@@ -2642,20 +2643,21 @@ export function App() {
         }
       }
 
+      const isRecentMortgageEdit = Date.now() - lastMortgageWriteAtRef.current < 5000;
       const remoteMortgageCfg = map.get('mortgage_config');
-      if (remoteMortgageCfg && typeof remoteMortgageCfg === 'object') {
+      if (!isRecentMortgageEdit && remoteMortgageCfg && typeof remoteMortgageCfg === 'object') {
         setMortgageConfig((prev) => {
           if (JSON.stringify(prev) === JSON.stringify(remoteMortgageCfg)) return prev;
-          saveStoredMortgageConfig(remoteMortgageCfg);
+          saveStoredMortgageConfig(remoteMortgageCfg, false);
           return remoteMortgageCfg;
         });
       }
 
       const remoteMortgagePmts = map.get('mortgage_payments');
-      if (Array.isArray(remoteMortgagePmts)) {
+      if (!isRecentMortgageEdit && Array.isArray(remoteMortgagePmts)) {
         setMortgagePayments((prev) => {
           if (JSON.stringify(prev) === JSON.stringify(remoteMortgagePmts)) return prev;
-          saveStoredMortgagePayments(remoteMortgagePmts);
+          saveStoredMortgagePayments(remoteMortgagePmts, false);
           return remoteMortgagePmts;
         });
       }
@@ -3551,9 +3553,15 @@ export function App() {
           ) : currentView === 'mortgage' ? (
             <MortgageView
               config={mortgageConfig}
-              onUpdateConfig={(newCfg) => setMortgageConfig(newCfg)}
+              onUpdateConfig={(newCfg) => {
+                lastMortgageWriteAtRef.current = Date.now();
+                setMortgageConfig(newCfg);
+              }}
               payments={mortgagePayments}
-              onUpdatePayments={(newPmts) => setMortgagePayments(newPmts)}
+              onUpdatePayments={(newPmts) => {
+                lastMortgageWriteAtRef.current = Date.now();
+                setMortgagePayments(newPmts);
+              }}
               onUpdateMonthlyBill={handleUpdateMonthlyBill}
             />
           ) : currentView === 'timeline' ? (

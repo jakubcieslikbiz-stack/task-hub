@@ -46,7 +46,7 @@ import {
 
 const SERVER_INFO = {
   name: 'taskhub-mcp',
-  version: '6.4.0',
+  version: '6.5.0',
 };
 
 // Sliding-window bulk client read monitor (protects 250+ CRM records from scraping/mass export)
@@ -433,6 +433,8 @@ const WRITE_TOOLS = new Set([
   'delete_task',
   'update_monthly_bill',
   'add_mortgage_payment',
+  'update_mortgage_payment',
+  'delete_mortgage_payment',
   'manage_note',
   'update_goal_2027',
   'ensure_task_drive_folder',
@@ -830,6 +832,75 @@ const MCP_TOOLS = [
       additionalProperties: false,
     },
     annotations: WRITE_NON_DESTRUCTIVE_ANNOTATIONS,
+  },
+  {
+    name: 'update_mortgage_payment',
+    description:
+      'Updates an existing mortgage payment/overpayment entry by exact payment ID (e.g. removing a duplicate overpayment while keeping the regular installment, or correcting date/notes). Adjusts mortgage_config.currentRemainingCapital by the overpayment delta and resyncs monthly_bills.mortgage_overpayment. Requires MCP_WRITE_API_KEY. Supports dryRun.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', minLength: 1, maxLength: 120, description: 'Exact mortgage payment ID from get_mortgage_and_goals_summary.' },
+        date: {
+          type: 'string',
+          format: 'date',
+          pattern: '^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$',
+          description: 'Updated payment date YYYY-MM-DD.',
+        },
+        regularInstallment: { type: 'number', minimum: 0 },
+        overpayment: { type: 'number', minimum: 0 },
+        notes: { type: ['string', 'null'], maxLength: 500 },
+        updateRemainingCapital: {
+          type: 'boolean',
+          default: true,
+          description: 'If true, adjusts mortgage_config.currentRemainingCapital by (oldOverpayment - newOverpayment).',
+        },
+        syncMonthlyBill: {
+          type: 'boolean',
+          default: true,
+          description: 'If true, recalculates monthly_bills[billingMonth].mortgage_overpayment for affected billing month(s).',
+        },
+        dryRun: { type: 'boolean', default: false },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_IDEMPOTENT_ANNOTATIONS,
+  },
+  {
+    name: 'delete_mortgage_payment',
+    description:
+      'Deletes a mortgage payment/overpayment entry by exact payment ID, restoring overpayment to mortgage_config.currentRemainingCapital and resyncing monthly_bills.mortgage_overpayment. Strictly requires confirm: true for real deletion (dryRun: true previews changes without writing). Requires MCP_WRITE_API_KEY.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', minLength: 1, maxLength: 120, description: 'Exact mortgage payment ID from get_mortgage_and_goals_summary.' },
+        revertRemainingCapital: {
+          type: 'boolean',
+          default: true,
+          description: 'If true, adds deleted overpayment back to mortgage_config.currentRemainingCapital.',
+        },
+        revertRegularPrincipal: {
+          type: 'boolean',
+          default: false,
+          description: 'If true and deleted entry had regularInstallment > 0, also restores estimated regular principal part (keep false for entries added via MCP add_mortgage_payment).',
+        },
+        syncMonthlyBill: {
+          type: 'boolean',
+          default: true,
+          description: 'If true, recalculates monthly_bills[billingMonth].mortgage_overpayment from remaining payments.',
+        },
+        confirm: {
+          type: 'boolean',
+          default: false,
+          description: 'MUST be true for real deletion when dryRun is false.',
+        },
+        dryRun: { type: 'boolean', default: false },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_DESTRUCTIVE_ANNOTATIONS,
   },
   {
     name: 'manage_note',
@@ -1921,6 +1992,84 @@ function quarterTo2027Deadline(quarter) {
   }
 }
 
+function getOverpaymentBillingMonthServer(dateStr) {
+  if (!dateStr || typeof dateStr !== 'string' || dateStr.length < 7) return '';
+  const parts = dateStr.split('-');
+  if (parts.length < 3) return dateStr.slice(0, 7);
+  const year = parseInt(parts[0], 10);
+  const month = parseInt(parts[1], 10);
+  const day = parseInt(parts[2], 10);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+    return dateStr.slice(0, 7);
+  }
+  if (day >= 1 && day <= 5) {
+    let prevYear = year;
+    let prevMonth = month - 1;
+    if (prevMonth < 1) {
+      prevMonth = 12;
+      prevYear -= 1;
+    }
+    return `${prevYear}-${String(prevMonth).padStart(2, '0')}`;
+  }
+  return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+function summarizeMortgageOverpayments(payments) {
+  const safe = Array.isArray(payments) ? payments.filter(Boolean) : [];
+  const totalOverpaid = round2(safe.reduce((s, p) => s + (Number(p?.overpayment) || 0), 0));
+  const billingMonths = new Set(
+    safe
+      .filter((p) => (Number(p?.overpayment) || 0) > 0 && typeof p?.date === 'string')
+      .map((p) => getOverpaymentBillingMonthServer(p.date))
+      .filter(Boolean)
+  );
+  const monthsCount = billingMonths.size;
+  const averageMonthlyOverpayment = monthsCount > 0 ? round2(totalOverpaid / monthsCount) : 0;
+  return { totalOverpaid, monthsCount, averageMonthlyOverpayment };
+}
+
+function recomputeMonthlyBillOverpayment(monthlyBillsObj, nextPayments, billingYm, nowIso) {
+  if (!billingYm) return null;
+  const monthEntries =
+    monthlyBillsObj[billingYm] && typeof monthlyBillsObj[billingYm] === 'object'
+      ? { ...monthlyBillsObj[billingYm] }
+      : {};
+  const matching = nextPayments.filter(
+    (p) => (Number(p?.overpayment) || 0) > 0 && getOverpaymentBillingMonthServer(p.date) === billingYm
+  );
+  const sumMonthOverpayment = round2(
+    matching.reduce((s, p) => s + (Number(p?.overpayment) || 0), 0)
+  );
+  const latestDate = matching
+    .map((p) => String(p.date || ''))
+    .filter(Boolean)
+    .sort()
+    .pop();
+
+  const prevOver = monthEntries.mortgage_overpayment || {};
+  monthEntries.mortgage_overpayment = {
+    ...prevOver,
+    amount: sumMonthOverpayment,
+    paid: sumMonthOverpayment > 0,
+    ...(sumMonthOverpayment > 0
+      ? {
+          paidAt: latestDate || prevOver.paidAt || nowIso.slice(0, 10),
+          notes: 'Nadpłata kapitału kredytu (zsynchronizowano z sekcji Kredyt)',
+        }
+      : {
+          paidAt: undefined,
+          notes: 'Brak nadpłaty w kredycie (usunięto)',
+        }),
+    updatedAt: nowIso,
+  };
+  monthlyBillsObj[billingYm] = monthEntries;
+  return {
+    billingMonth: billingYm,
+    amount: sumMonthOverpayment,
+    paid: sumMonthOverpayment > 0,
+  };
+}
+
 async function runGetMortgageAndGoalsSummary() {
   const today = getWarsawToday();
   const state = await fetchTaskHubState([
@@ -1939,17 +2088,27 @@ async function runGetMortgageAndGoalsSummary() {
   const tasks = Array.isArray(state.get('tasks')) ? state.get('tasks').filter(Boolean) : [];
   const monthlyReports = Array.isArray(state.get('monthly_reports')) ? state.get('monthly_reports').filter(Boolean) : [];
 
-  const totalOverpaid = round2(
-    mortgagePayments.reduce((sum, p) => sum + (Number(p?.overpayment) || 0), 0)
-  );
+  const overStats = summarizeMortgageOverpayments(mortgagePayments);
+  const totalOverpaid = overStats.totalOverpaid;
   const sortedPayments = [...mortgagePayments].sort((a, b) =>
     String(b?.date || '').localeCompare(String(a?.date || ''))
   );
-  const lastPayment = sortedPayments[0]
+  const formattedPayments = sortedPayments.map((p) => ({
+    id: p?.id || null,
+    date: p?.date || null,
+    billingMonth: p?.date ? getOverpaymentBillingMonthServer(p.date) : null,
+    regularInstallment: round2(p?.regularInstallment),
+    overpayment: round2(p?.overpayment),
+    totalPaid: round2((Number(p?.regularInstallment) || 0) + (Number(p?.overpayment) || 0)),
+    notes: p?.notes || null,
+    createdAt: p?.createdAt || null,
+  }));
+  const lastPayment = formattedPayments[0]
     ? {
-        date: sortedPayments[0].date,
-        regularInstallment: round2(sortedPayments[0].regularInstallment),
-        overpayment: round2(sortedPayments[0].overpayment),
+        id: formattedPayments[0].id,
+        date: formattedPayments[0].date,
+        regularInstallment: formattedPayments[0].regularInstallment,
+        overpayment: formattedPayments[0].overpayment,
       }
     : null;
 
@@ -1975,13 +2134,8 @@ async function runGetMortgageAndGoalsSummary() {
 
   // 2. Mortgage average overpayment 2027 goal (5 000 PLN/month)
   const MORTGAGE_AVG_2027_TARGET = 5000;
-  const overpaymentMonths = new Set(
-    mortgagePayments
-      .filter((p) => (Number(p?.overpayment) || 0) > 0 && typeof p?.date === 'string')
-      .map((p) => p.date.slice(0, 7))
-  );
-  const overpaymentMonthsCount = Math.max(overpaymentMonths.size, mortgagePayments.length > 0 ? 1 : 0);
-  const averageOverpaymentPln = overpaymentMonthsCount > 0 ? round2(totalOverpaid / overpaymentMonthsCount) : 0;
+  const overpaymentMonthsCount = Math.max(overStats.monthsCount, mortgagePayments.length > 0 ? 1 : 0);
+  const averageOverpaymentPln = overStats.averageMonthlyOverpayment;
   const monthsLeftIn2027 =
     today.year < 2027 ? 12 : today.year === 2027 ? Math.max(1, 13 - today.month) : 1;
   const targetTotalByEnd2027 = (overpaymentMonthsCount + monthsLeftIn2027) * MORTGAGE_AVG_2027_TARGET;
@@ -2131,8 +2285,11 @@ async function runGetMortgageAndGoalsSummary() {
       regularInstallment: round2(mortgageConfig.regularInstallment),
       targetMonthlyOverpayment: round2(mortgageConfig.targetMonthlyOverpayment),
       totalOverpaid,
+      overpaymentMonthsCount: overStats.monthsCount,
+      averageMonthlyOverpayment: overStats.averageMonthlyOverpayment,
       paymentsCount: mortgagePayments.length,
       lastPayment,
+      payments: formattedPayments,
     },
     goals2027: {
       annualRevenue2027: {
@@ -3673,26 +3830,11 @@ async function runAddMortgagePayment(args = {}, startedAt) {
   }
 
   if (syncMonthlyBill && payment.overpayment > 0) {
-    const ym = dateStr.slice(0, 7);
+    const billingYm = getOverpaymentBillingMonthServer(dateStr) || dateStr.slice(0, 7);
     const monthlyBills = state.get('monthly_bills') && typeof state.get('monthly_bills') === 'object'
       ? { ...state.get('monthly_bills') }
       : {};
-    const monthEntries = monthlyBills[ym] && typeof monthlyBills[ym] === 'object' ? { ...monthlyBills[ym] } : {};
-    const prevOver = monthEntries.mortgage_overpayment || {};
-    const sumMonthOverpayment = round2(
-      nextPayments
-        .filter((p) => String(p.date || '').startsWith(ym))
-        .reduce((s, p) => s + (Number(p.overpayment) || 0), 0)
-    );
-    monthEntries.mortgage_overpayment = {
-      ...prevOver,
-      amount: sumMonthOverpayment,
-      paid: true,
-      paidAt: dateStr,
-      notes: 'Nadpłata kapitału kredytu (zsynchronizowano z sekcji Kredyt)',
-      updatedAt: nowIso,
-    };
-    monthlyBills[ym] = monthEntries;
+    recomputeMonthlyBillOverpayment(monthlyBills, nextPayments, billingYm, nowIso);
     upserts.push({ key: 'monthly_bills', data: monthlyBills, updated_at: nowIso });
   }
 
@@ -3714,6 +3856,346 @@ async function runAddMortgagePayment(args = {}, startedAt) {
     dryRun: false,
     payment,
     currentRemainingCapital: nextRemainingCapital,
+  };
+}
+
+async function runUpdateMortgagePayment(args = {}, startedAt) {
+  assertAllowedKeys(
+    args,
+    new Set(['id', 'date', 'regularInstallment', 'overpayment', 'notes', 'updateRemainingCapital', 'syncMonthlyBill', 'dryRun']),
+    'update_mortgage_payment arguments'
+  );
+
+  const errors = [];
+  if (typeof args.id !== 'string' || !args.id.trim() || args.id.trim().length > 120) {
+    errors.push('"id" must be a non-empty string (exact mortgage payment ID).');
+  }
+  if (args.date !== undefined && !isValidCalendarDate(String(args.date).trim())) {
+    errors.push('"date" must be a valid YYYY-MM-DD date.');
+  }
+  if (
+    args.regularInstallment !== undefined &&
+    (typeof args.regularInstallment !== 'number' || !Number.isFinite(args.regularInstallment) || args.regularInstallment < 0)
+  ) {
+    errors.push('"regularInstallment" must be a finite number >= 0.');
+  }
+  if (
+    args.overpayment !== undefined &&
+    (typeof args.overpayment !== 'number' || !Number.isFinite(args.overpayment) || args.overpayment < 0)
+  ) {
+    errors.push('"overpayment" must be a finite number >= 0.');
+  }
+  if (args.notes !== undefined && args.notes !== null && (typeof args.notes !== 'string' || args.notes.length > 500)) {
+    errors.push('"notes" must be a string up to 500 chars or null.');
+  }
+  for (const boolKey of ['updateRemainingCapital', 'syncMonthlyBill', 'dryRun']) {
+    if (args[boolKey] !== undefined && typeof args[boolKey] !== 'boolean') {
+      errors.push(`"${boolKey}" must be a boolean.`);
+    }
+  }
+  if (
+    args.date === undefined &&
+    args.regularInstallment === undefined &&
+    args.overpayment === undefined &&
+    args.notes === undefined
+  ) {
+    errors.push('At least one field to update ("date", "regularInstallment", "overpayment", "notes") must be provided.');
+  }
+  if (errors.length > 0) {
+    throw new McpValidationError(`Invalid update_mortgage_payment arguments: ${errors.join(' ')}`, errors);
+  }
+
+  const paymentId = args.id.trim();
+  const updateRemainingCapital = args.updateRemainingCapital !== false;
+  const syncMonthlyBill = args.syncMonthlyBill !== false;
+  const dryRun = Boolean(args.dryRun);
+
+  const state = await fetchTaskHubState(['mortgage_payments', 'mortgage_config', 'monthly_bills']);
+  const payments = Array.isArray(state.get('mortgage_payments')) ? state.get('mortgage_payments') : [];
+  const config = state.get('mortgage_config') && typeof state.get('mortgage_config') === 'object'
+    ? { ...state.get('mortgage_config') }
+    : null;
+
+  const idx = payments.findIndex((p) => p && p.id === paymentId);
+  if (idx < 0) {
+    throw new McpValidationError(`Mortgage payment with id "${paymentId}" was not found.`);
+  }
+
+  const before = payments[idx];
+  const nextDate = args.date !== undefined ? String(args.date).trim() : before.date;
+  const nextRegular = args.regularInstallment !== undefined ? round2(args.regularInstallment) : round2(before.regularInstallment);
+  const nextOverpayment = args.overpayment !== undefined ? round2(args.overpayment) : round2(before.overpayment);
+  if (nextRegular <= 0 && nextOverpayment <= 0) {
+    throw new McpValidationError('Updated entry must have regularInstallment > 0 or overpayment > 0 (use delete_mortgage_payment to remove it completely).');
+  }
+  const nextNotes =
+    args.notes === undefined
+      ? before.notes
+      : args.notes === null
+      ? undefined
+      : args.notes.trim() || undefined;
+
+  const nowIso = new Date().toISOString();
+  const updatedPayment = {
+    ...before,
+    date: nextDate,
+    regularInstallment: nextRegular,
+    overpayment: nextOverpayment,
+    totalPaid: round2(nextRegular + nextOverpayment),
+    ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+  };
+  if (nextNotes === undefined) delete updatedPayment.notes;
+
+  const nextPayments = payments
+    .map((p, i) => (i === idx ? updatedPayment : p))
+    .sort((a, b) => String(b?.date || '').localeCompare(String(a?.date || '')));
+
+  const oldOver = round2(before.overpayment);
+  const overpaymentDelta = round2(nextOverpayment - oldOver);
+  let nextRemainingCapital = config?.currentRemainingCapital ?? null;
+  if (config && updateRemainingCapital && overpaymentDelta !== 0 && typeof config.currentRemainingCapital === 'number') {
+    nextRemainingCapital = round2(Math.max(0, config.currentRemainingCapital - overpaymentDelta));
+  }
+
+  const nextStats = summarizeMortgageOverpayments(nextPayments);
+  const affectedMonths = Array.from(
+    new Set(
+      [getOverpaymentBillingMonthServer(before.date), getOverpaymentBillingMonthServer(nextDate)].filter(Boolean)
+    )
+  );
+
+  if (dryRun) {
+    auditLog({
+      event: 'mcp_write_action',
+      tool: 'update_mortgage_payment',
+      targetId: paymentId,
+      outcome: 'dry_run',
+      dryRun: true,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      updated: false,
+      dryRun: true,
+      wouldUpdate: true,
+      before,
+      after: updatedPayment,
+      overpaymentDeltaPln: overpaymentDelta,
+      projectedRemainingCapital: nextRemainingCapital,
+      projectedTotalOverpaid: nextStats.totalOverpaid,
+      projectedAverageMonthlyOverpayment: nextStats.averageMonthlyOverpayment,
+      affectedBillingMonths: syncMonthlyBill ? affectedMonths : [],
+    };
+  }
+
+  const upserts = [{ key: 'mortgage_payments', data: nextPayments, updated_at: nowIso }];
+  if (config && updateRemainingCapital && overpaymentDelta !== 0 && nextRemainingCapital !== null) {
+    config.currentRemainingCapital = nextRemainingCapital;
+    upserts.push({ key: 'mortgage_config', data: config, updated_at: nowIso });
+  }
+
+  const syncedBills = [];
+  if (syncMonthlyBill && affectedMonths.length > 0 && (overpaymentDelta !== 0 || before.date !== nextDate)) {
+    const monthlyBills = state.get('monthly_bills') && typeof state.get('monthly_bills') === 'object'
+      ? { ...state.get('monthly_bills') }
+      : {};
+    for (const ym of affectedMonths) {
+      const resSync = recomputeMonthlyBillOverpayment(monthlyBills, nextPayments, ym, nowIso);
+      if (resSync) syncedBills.push(resSync);
+    }
+    upserts.push({ key: 'monthly_bills', data: monthlyBills, updated_at: nowIso });
+  }
+
+  const supabase = getSupabaseClient();
+  const { error: saveErr } = await supabase.from('taskhub_state').upsert(upserts, { onConflict: 'key' });
+  if (saveErr) throw new Error(`Failed to update mortgage payment: ${sanitizeErrorMessage(saveErr.message)}`);
+
+  const event = await emitTaskHubEvent({
+    type: 'mortgage_payment_updated',
+    summary: `Zaktualizowano wpis kredytowy (${updatedPayment.date}): rata ${updatedPayment.regularInstallment} zł, nadpłata ${updatedPayment.overpayment} zł (zmiana nadpłaty: ${overpaymentDelta >= 0 ? '+' : ''}${overpaymentDelta} zł).`,
+    meta: {
+      paymentId,
+      date: updatedPayment.date,
+      oldOverpayment: oldOver,
+      newOverpayment: nextOverpayment,
+      overpaymentDeltaPln: overpaymentDelta,
+      currentRemainingCapital: nextRemainingCapital,
+      totalOverpaid: nextStats.totalOverpaid,
+      averageMonthlyOverpayment: nextStats.averageMonthlyOverpayment,
+    },
+  });
+
+  auditLog({
+    event: 'mcp_write_action',
+    tool: 'update_mortgage_payment',
+    targetId: paymentId,
+    outcome: 'updated',
+    dryRun: false,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return {
+    updated: true,
+    dryRun: false,
+    before,
+    after: updatedPayment,
+    overpaymentDeltaPln: overpaymentDelta,
+    currentRemainingCapital: nextRemainingCapital,
+    totalOverpaid: nextStats.totalOverpaid,
+    averageMonthlyOverpayment: nextStats.averageMonthlyOverpayment,
+    overpaymentMonthsCount: nextStats.monthsCount,
+    paymentsCount: nextPayments.length,
+    syncedBills,
+    eventId: event?.id || null,
+  };
+}
+
+async function runDeleteMortgagePayment(args = {}, startedAt) {
+  assertAllowedKeys(
+    args,
+    new Set(['id', 'revertRemainingCapital', 'revertRegularPrincipal', 'syncMonthlyBill', 'confirm', 'dryRun']),
+    'delete_mortgage_payment arguments'
+  );
+
+  const errors = [];
+  if (typeof args.id !== 'string' || !args.id.trim() || args.id.trim().length > 120) {
+    errors.push('"id" must be a non-empty string (exact mortgage payment ID).');
+  }
+  for (const boolKey of ['revertRemainingCapital', 'revertRegularPrincipal', 'syncMonthlyBill', 'confirm', 'dryRun']) {
+    if (args[boolKey] !== undefined && typeof args[boolKey] !== 'boolean') {
+      errors.push(`"${boolKey}" must be a boolean.`);
+    }
+  }
+  if (errors.length > 0) {
+    throw new McpValidationError(`Invalid delete_mortgage_payment arguments: ${errors.join(' ')}`, errors);
+  }
+
+  const paymentId = args.id.trim();
+  const dryRun = Boolean(args.dryRun);
+  const confirm = Boolean(args.confirm);
+  const revertRemainingCapital = args.revertRemainingCapital !== false;
+  const revertRegularPrincipal = Boolean(args.revertRegularPrincipal);
+
+  if (!dryRun && !confirm) {
+    throw new McpValidationError(
+      'Deleting a mortgage payment requires confirm: true (or run with dryRun: true first to preview impact).'
+    );
+  }
+
+  const syncMonthlyBill = args.syncMonthlyBill !== false;
+  const state = await fetchTaskHubState(['mortgage_payments', 'mortgage_config', 'monthly_bills']);
+  const payments = Array.isArray(state.get('mortgage_payments')) ? state.get('mortgage_payments') : [];
+  const config = state.get('mortgage_config') && typeof state.get('mortgage_config') === 'object'
+    ? { ...state.get('mortgage_config') }
+    : null;
+
+  const idx = payments.findIndex((p) => p && p.id === paymentId);
+  if (idx < 0) {
+    throw new McpValidationError(`Mortgage payment with id "${paymentId}" was not found.`);
+  }
+
+  const target = payments[idx];
+  const nextPayments = payments.filter((_, i) => i !== idx);
+  const deletedOver = round2(target.overpayment);
+  const deletedReg = round2(target.regularInstallment);
+
+  let restoredCapitalDelta = 0;
+  let nextRemainingCapital = config?.currentRemainingCapital ?? null;
+  if (config && revertRemainingCapital && typeof config.currentRemainingCapital === 'number') {
+    let regularPrincipalPart = 0;
+    if (revertRegularPrincipal && deletedReg > 0) {
+      const rate = Number(config.interestRate) || 0;
+      const monthlyInterest = config.currentRemainingCapital * ((rate / 100) / 12);
+      regularPrincipalPart = Math.max(0, round2(deletedReg - monthlyInterest));
+    }
+    restoredCapitalDelta = round2(deletedOver + regularPrincipalPart);
+    if (restoredCapitalDelta > 0) {
+      nextRemainingCapital = round2(config.currentRemainingCapital + restoredCapitalDelta);
+    }
+  }
+
+  const nextStats = summarizeMortgageOverpayments(nextPayments);
+  const billingYm = target.date ? getOverpaymentBillingMonthServer(target.date) : '';
+
+  if (dryRun) {
+    auditLog({
+      event: 'mcp_write_action',
+      tool: 'delete_mortgage_payment',
+      targetId: paymentId,
+      outcome: 'dry_run',
+      dryRun: true,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      deleted: false,
+      dryRun: true,
+      wouldDelete: true,
+      targetPayment: target,
+      restoredCapitalDeltaPln: restoredCapitalDelta,
+      projectedRemainingCapital: nextRemainingCapital,
+      projectedTotalOverpaid: nextStats.totalOverpaid,
+      projectedAverageMonthlyOverpayment: nextStats.averageMonthlyOverpayment,
+      projectedOverpaymentMonthsCount: nextStats.monthsCount,
+      projectedPaymentsCount: nextPayments.length,
+      affectedBillingMonth: syncMonthlyBill && deletedOver > 0 ? billingYm : null,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const upserts = [{ key: 'mortgage_payments', data: nextPayments, updated_at: nowIso }];
+  if (config && revertRemainingCapital && restoredCapitalDelta > 0 && nextRemainingCapital !== null) {
+    config.currentRemainingCapital = nextRemainingCapital;
+    upserts.push({ key: 'mortgage_config', data: config, updated_at: nowIso });
+  }
+
+  let syncedBill = null;
+  if (syncMonthlyBill && deletedOver > 0 && billingYm) {
+    const monthlyBills = state.get('monthly_bills') && typeof state.get('monthly_bills') === 'object'
+      ? { ...state.get('monthly_bills') }
+      : {};
+    syncedBill = recomputeMonthlyBillOverpayment(monthlyBills, nextPayments, billingYm, nowIso);
+    upserts.push({ key: 'monthly_bills', data: monthlyBills, updated_at: nowIso });
+  }
+
+  const supabase = getSupabaseClient();
+  const { error: saveErr } = await supabase.from('taskhub_state').upsert(upserts, { onConflict: 'key' });
+  if (saveErr) throw new Error(`Failed to delete mortgage payment: ${sanitizeErrorMessage(saveErr.message)}`);
+
+  const event = await emitTaskHubEvent({
+    type: 'mortgage_payment_deleted',
+    summary: `Usunięto wpis kredytowy z ${target.date} (rata ${deletedReg} zł, nadpłata ${deletedOver} zł); przywrócono kapitał +${restoredCapitalDelta} zł.`,
+    meta: {
+      paymentId,
+      date: target.date,
+      deletedRegularInstallment: deletedReg,
+      deletedOverpayment: deletedOver,
+      restoredCapitalDeltaPln: restoredCapitalDelta,
+      currentRemainingCapital: nextRemainingCapital,
+      totalOverpaid: nextStats.totalOverpaid,
+      averageMonthlyOverpayment: nextStats.averageMonthlyOverpayment,
+    },
+  });
+
+  auditLog({
+    event: 'mcp_write_action',
+    tool: 'delete_mortgage_payment',
+    targetId: paymentId,
+    outcome: 'deleted',
+    dryRun: false,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return {
+    deleted: true,
+    dryRun: false,
+    deletedPayment: target,
+    restoredCapitalDeltaPln: restoredCapitalDelta,
+    currentRemainingCapital: nextRemainingCapital,
+    totalOverpaid: nextStats.totalOverpaid,
+    averageMonthlyOverpayment: nextStats.averageMonthlyOverpayment,
+    overpaymentMonthsCount: nextStats.monthsCount,
+    paymentsCount: nextPayments.length,
+    syncedBill,
+    eventId: event?.id || null,
   };
 }
 
@@ -6738,6 +7220,10 @@ async function executeTool(name, args, startedAt, requestCtx = {}) {
       return runUpdateMonthlyBill(args, startedAt);
     case 'add_mortgage_payment':
       return runAddMortgagePayment(args, startedAt);
+    case 'update_mortgage_payment':
+      return runUpdateMortgagePayment(args, startedAt);
+    case 'delete_mortgage_payment':
+      return runDeleteMortgagePayment(args, startedAt);
     case 'manage_note':
       return runManageNote(args, startedAt);
     case 'update_goal_2027':
@@ -6813,7 +7299,7 @@ async function handleJsonRpcMessage(msg, auth, requestCtx = {}) {
           },
           serverInfo: SERVER_INFO,
           instructions:
-            'TaskHub MCP server v6.4.0. Provides 11 read-only tools (MCP_API_KEY / MCP_API_KEY_NEXT) including full 2027 goals in get_mortgage_and_goals_summary, paginated list_clients (max 50/page with export rate guard), get_client, list_invoices, get_client_review, and list_events, plus 18 write tools strictly requiring separate MCP_WRITE_API_KEY / MCP_WRITE_API_KEY_NEXT (including ensure_task_drive_folder for idempotent Google Drive project folder creation). Supports source="infakt_api" + sourceExternalId with default non-overwrite protection for manual TaskHub edits and confirmation-gated payment status updates. Never modifies app code, auth, or credentials. Does not connect to any bank account.',
+            'TaskHub MCP server v6.5.0. Provides 11 read-only tools (MCP_API_KEY / MCP_API_KEY_NEXT) including full 2027 goals and payment history with IDs in get_mortgage_and_goals_summary, paginated list_clients (max 50/page with export rate guard), get_client, list_invoices, get_client_review, and list_events, plus 20 write tools strictly requiring separate MCP_WRITE_API_KEY / MCP_WRITE_API_KEY_NEXT (including ensure_task_drive_folder, update_mortgage_payment, and confirm-gated delete_mortgage_payment). Supports source="infakt_api" + sourceExternalId with default non-overwrite protection for manual TaskHub edits and confirmation-gated payment status updates. Never modifies app code, auth, or credentials. Does not connect to any bank account.',
         },
       },
     };

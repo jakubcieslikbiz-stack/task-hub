@@ -22,6 +22,8 @@ export const VALID_EVENT_TYPES = [
   'client_created',
   'client_updated',
   'client_merged',
+  'mortgage_payment_updated',
+  'mortgage_payment_deleted',
   'month_closed',
   'security_alert',
 ];

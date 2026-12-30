@@ -1,5 +1,6 @@
 import type { MortgageConfig, MortgagePaymentRecord } from '../types';
-import { supabase } from './supabase';
+import { getAuthToken } from './auth';
+import { upsertPrivateState } from './cloudState';
 
 export const STORAGE_KEY_MORTGAGE_CONFIG = 'jc_mortgage_config';
 export const STORAGE_KEY_MORTGAGE_PAYMENTS = 'jc_mortgage_payments';
@@ -1140,7 +1141,7 @@ export function getStoredMortgageConfig(): MortgageConfig {
   try {
     const syncVer = localStorage.getItem(STORAGE_KEY_MORTGAGE_VERSION);
     if (syncVer !== MORTGAGE_SYNC_VERSION) {
-      saveStoredMortgageConfig(DEFAULT_MORTGAGE_CONFIG);
+      saveStoredMortgageConfig(DEFAULT_MORTGAGE_CONFIG, false);
       return DEFAULT_MORTGAGE_CONFIG;
     }
     const raw = localStorage.getItem(STORAGE_KEY_MORTGAGE_CONFIG);
@@ -1148,33 +1149,22 @@ export function getStoredMortgageConfig(): MortgageConfig {
       const parsed = JSON.parse(raw);
       // Migracja ze starej makiety testowej do realnych danych Pekao
       if (parsed.originalAmount === 420000 || parsed.regularInstallment === 2840 || !parsed.accountNumber?.includes('95 1240')) {
-        saveStoredMortgageConfig(DEFAULT_MORTGAGE_CONFIG);
+        saveStoredMortgageConfig(DEFAULT_MORTGAGE_CONFIG, false);
         return DEFAULT_MORTGAGE_CONFIG;
       }
       return { ...DEFAULT_MORTGAGE_CONFIG, ...parsed };
     }
   } catch {}
-  saveStoredMortgageConfig(DEFAULT_MORTGAGE_CONFIG);
+  saveStoredMortgageConfig(DEFAULT_MORTGAGE_CONFIG, false);
   return DEFAULT_MORTGAGE_CONFIG;
 }
 
-export function saveStoredMortgageConfig(config: MortgageConfig): void {
+export function saveStoredMortgageConfig(config: MortgageConfig, syncToCloud = true): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(STORAGE_KEY_MORTGAGE_CONFIG, JSON.stringify(config));
-    if (supabase) {
-      Promise.resolve(
-        supabase
-          .from('taskhub_state')
-          .upsert(
-            {
-              key: 'mortgage_config',
-              data: config,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'key' }
-          )
-      ).catch(() => {});
+    if (syncToCloud && getAuthToken()) {
+      upsertPrivateState('mortgage_config', config).catch(() => {});
     }
   } catch {}
 }
@@ -1236,7 +1226,7 @@ export function autoSyncPekaoRegularInstallments(
 
   if (hasChanges) {
     updatedPayments.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-    saveStoredMortgagePayments(updatedPayments);
+    saveStoredMortgagePayments(updatedPayments, false);
   }
 
   return updatedPayments;
@@ -1252,7 +1242,7 @@ export function getStoredMortgagePayments(): MortgagePaymentRecord[] {
       const syncVer = localStorage.getItem(STORAGE_KEY_MORTGAGE_VERSION);
       if (syncVer !== MORTGAGE_SYNC_VERSION) {
         localStorage.setItem(STORAGE_KEY_MORTGAGE_VERSION, MORTGAGE_SYNC_VERSION);
-        saveStoredMortgagePayments(INITIAL_MORTGAGE_PAYMENTS);
+        saveStoredMortgagePayments(INITIAL_MORTGAGE_PAYMENTS, false);
         return INITIAL_MORTGAGE_PAYMENTS;
       }
       const raw = localStorage.getItem(STORAGE_KEY_MORTGAGE_PAYMENTS);
@@ -1272,23 +1262,12 @@ export function getStoredMortgagePayments(): MortgagePaymentRecord[] {
   return autoSyncPekaoRegularInstallments(list);
 }
 
-export function saveStoredMortgagePayments(payments: MortgagePaymentRecord[]): void {
+export function saveStoredMortgagePayments(payments: MortgagePaymentRecord[], syncToCloud = true): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(STORAGE_KEY_MORTGAGE_PAYMENTS, JSON.stringify(payments));
-    if (supabase) {
-      Promise.resolve(
-        supabase
-          .from('taskhub_state')
-          .upsert(
-            {
-              key: 'mortgage_payments',
-              data: payments,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'key' }
-          )
-      ).catch(() => {});
+    if (syncToCloud && getAuthToken()) {
+      upsertPrivateState('mortgage_payments', payments).catch(() => {});
     }
   } catch {}
 }
