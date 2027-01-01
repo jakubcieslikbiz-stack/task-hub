@@ -17,6 +17,7 @@ import {
   RotateCcw,
   Eye,
   FolderOpen,
+  FileText,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { getTaskRolloverInfo } from '../utils/taskRollover';
@@ -368,7 +369,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         </div>
       </div>
 
-      {(task.needsDetails || task.driveFolderUrl) && (
+      {(task.needsDetails || task.driveFolderUrl || task.driveSubfolders?.dokumentacja) && (
         <div className="mt-2 flex items-center gap-2 flex-wrap">
           {task.needsDetails && onQuickUpdateTask && (
             <VoiceTaskDetailsButton
@@ -387,6 +388,19 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             >
               <FolderOpen className="w-3 h-3" />
               <span>Folder na Dysku Google</span>
+            </a>
+          )}
+          {task.driveSubfolders?.dokumentacja && (
+            <a
+              href={task.driveSubfolders.dokumentacja}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              title="Otwórz podfolder Dokumentacja na Dysku Google"
+              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#d99b5a]/15 text-[#f1c38e] border border-[#d99b5a]/35 hover:bg-[#d99b5a]/25 transition-colors"
+            >
+              <FileText className="w-3 h-3" />
+              <span>Dokumentacja</span>
             </a>
           )}
         </div>
