@@ -54,6 +54,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
   const [activeReport, setActiveReport] = useState<MonthlyReport | null>(null);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [isCloseMonthModalOpen, setIsCloseMonthModalOpen] = useState(false);
+  const [showPaidInvoices, setShowPaidInvoices] = useState(false);
 
   useEffect(() => {
     if (monthlyReports && monthlyReports.length > 0) {
@@ -318,10 +319,26 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
       {/* --- Faktury sprzedażowe (inFakt) --- */}
       {(() => {
         const todayStr = new Date().toISOString().slice(0, 10);
-        const sortedInvoices = [...invoices].sort((a, b) =>
-          String(a.paymentDueDate || '9999-12-31').localeCompare(String(b.paymentDueDate || '9999-12-31'))
-        );
+        const parseInvoiceSeq = (num?: string): number => {
+          const match = String(num || '').match(/\d+/);
+          return match ? parseInt(match[0], 10) : 0;
+        };
+        const sortedInvoices = [...invoices].sort((a, b) => {
+          const dateA = String(a.issueDate || a.paymentDueDate || '');
+          const dateB = String(b.issueDate || b.paymentDueDate || '');
+          const dateCmp = dateB.localeCompare(dateA);
+          if (dateCmp !== 0) return dateCmp;
+          const dueCmp = String(b.paymentDueDate || '').localeCompare(String(a.paymentDueDate || ''));
+          if (dueCmp !== 0) return dueCmp;
+          const seqCmp = parseInvoiceSeq(b.invoiceNumber) - parseInvoiceSeq(a.invoiceNumber);
+          if (seqCmp !== 0) return seqCmp;
+          return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+        });
         const unpaidInvoices = sortedInvoices.filter((i) => i.status !== 'paid' && i.status !== 'cancelled');
+        const paidInvoicesCount = sortedInvoices.filter((i) => i.status === 'paid').length;
+        const visibleInvoices = showPaidInvoices
+          ? sortedInvoices.filter((i) => i.status !== 'cancelled')
+          : unpaidInvoices;
         const overdueInvoices = unpaidInvoices.filter((i) => i.status === 'overdue' || (i.paymentDueDate && i.paymentDueDate < todayStr));
         const unpaidSum = Math.round(unpaidInvoices.reduce((s, i) => s + Math.max(0, (i.grossAmountPln || 0) - (i.paidAmountPln || 0)), 0) * 100) / 100;
         const overdueSum = Math.round(overdueInvoices.reduce((s, i) => s + Math.max(0, (i.grossAmountPln || 0) - (i.paidAmountPln || 0)), 0) * 100) / 100;
@@ -336,14 +353,14 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
                     Faktury sprzedażowe (inFakt)
                   </h3>
                   <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#241c16] text-[#9e8f82] border border-[#32261e]">
-                    {sortedInvoices.length}
+                    {unpaidInvoices.length}
                   </span>
                 </div>
                 <p className="text-xs text-[#9e8f82] mt-1">
-                  Osobne terminy płatności faktur (niezależne od terminu realizacji zlecenia) — synchronizowane przez MCP.
+                  Wystawione i nieopłacone faktury (od najnowszej) — synchronizowane przez MCP.
                 </p>
               </div>
-              <div className="flex items-center gap-3 text-xs font-mono">
+              <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono">
                 <div className="px-3 py-1.5 rounded-xl bg-[#140f0c] border border-[#2c211a]">
                   <span className="text-[#9e8f82] mr-1.5">Należności:</span>
                   <span className="text-[#d99b5a] font-semibold privacy-mask">{unpaidSum.toLocaleString('pl-PL')} zł</span>
@@ -354,16 +371,32 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
                     <span className="text-[#ff9c8a] font-semibold privacy-mask">{overdueSum.toLocaleString('pl-PL')} zł</span>
                   </div>
                 )}
+                {paidInvoicesCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPaidInvoices((prev) => !prev)}
+                    className={`px-3 py-1.5 rounded-xl border text-[11px] transition-colors ${
+                      showPaidInvoices
+                        ? 'bg-[#17281e] text-[#7ec29a] border-[#2d4e3b]'
+                        : 'bg-[#140f0c] text-[#8a7c70] border-[#2c211a] hover:text-[#d9cbbd] hover:border-[#3e2f24]'
+                    }`}
+                    title={showPaidInvoices ? 'Ukryj opłacone faktury' : 'Pokaż również opłacone faktury'}
+                  >
+                    {showPaidInvoices ? `Ukryj opłacone (${paidInvoicesCount})` : `Opłacone (${paidInvoicesCount})`}
+                  </button>
+                )}
               </div>
             </div>
 
-            {sortedInvoices.length === 0 ? (
+            {visibleInvoices.length === 0 ? (
               <div className="text-xs text-[#8a7c70] bg-[#140f0c] border border-[#261d17] rounded-xl px-4 py-3">
-                Brak zapisanych faktur z inFaktu. Nowe faktury wystawione w inFakcie są wykrywane przez Muse (API read-only) i trafiają tu po dry-runie z osobnym terminem płatności.
+                {invoices.length > 0
+                  ? 'Wszystkie wystawione faktury są opłacone.'
+                  : 'Brak zapisanych faktur z inFaktu. Nowe faktury wystawione w inFakcie są wykrywane przez Muse (API read-only) i trafiają tu po dry-runie z osobnym terminem płatności.'}
               </div>
             ) : (
               <div className="space-y-2">
-                {sortedInvoices.map((inv) => {
+                {visibleInvoices.map((inv) => {
                   const linkedTask = inv.taskId ? tasks.find((t) => t.id === inv.taskId) : null;
                   const isPaid = inv.status === 'paid';
                   const isCancelled = inv.status === 'cancelled';
