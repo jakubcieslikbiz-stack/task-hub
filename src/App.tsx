@@ -8,7 +8,6 @@ import { Sidebar } from './components/Sidebar';
 import { MobileQuickActions } from './components/MobileQuickActions';
 import { Header } from './components/Header';
 import { TaskCard } from './components/TaskCard';
-import { TaskTable } from './components/TaskTable';
 import { TimelineView } from './components/TimelineView';
 import { FinancesView } from './components/FinancesView';
 import { ClientsView } from './components/ClientsView';
@@ -3552,20 +3551,19 @@ export function App() {
                   </button>
                 </div>
               ) : (
-                <>
-                  {/* Desktop: Always Table */}
-                  <div className="hidden md:block">
-                    <TaskTable
-                      tasks={filteredTasks}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 items-start">
+                  {filteredTasks.map((task) => (
+                    <TaskCard
+                      key={task.id}
+                      task={task}
                       onToggleStatus={handleToggleStatus}
                       onTogglePaid={handleTogglePaid}
                       onUpdateStatus={handleUpdateStatus}
                       onToggleSubtask={handleToggleSubtask}
                       onEdit={handleOpenEdit}
                       onDelete={handleDeleteTask}
-                      onOpenNew={() => handleOpenNew('in_progress', 'work')}
                       onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
-                      clientReviewsByTaskId={clientReviewsByTaskId}
+                      clientReview={clientReviewsByTaskId[task.id]}
                       onOpenClientReview={(t) => {
                         const existingRev = clientReviewsByTaskId[t.id];
                         if (existingRev) markClientReviewSeen(existingRev);
@@ -3574,32 +3572,8 @@ export function App() {
                       apiKey={apiKey}
                       onQuickUpdateTask={handleQuickUpdateTaskDetails}
                     />
-                  </div>
-                  {/* Mobile: Always Cards */}
-                  <div className="md:hidden space-y-3">
-                    {filteredTasks.map((task) => (
-                      <TaskCard
-                        key={task.id}
-                        task={task}
-                        onToggleStatus={handleToggleStatus}
-                        onTogglePaid={handleTogglePaid}
-                        onUpdateStatus={handleUpdateStatus}
-                        onToggleSubtask={handleToggleSubtask}
-                        onEdit={handleOpenEdit}
-                        onDelete={handleDeleteTask}
-                        onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
-                        clientReview={clientReviewsByTaskId[task.id]}
-                        onOpenClientReview={(t) => {
-                          const existingRev = clientReviewsByTaskId[t.id];
-                          if (existingRev) markClientReviewSeen(existingRev);
-                          setReviewModalState({ task: t, token: existingRev?.token || null });
-                        }}
-                        apiKey={apiKey}
-                        onQuickUpdateTask={handleQuickUpdateTaskDetails}
-                      />
-                    ))}
-                  </div>
-                </>
+                  ))}
+                </div>
               )}
             </div>
           ) : statusFilter !== 'all' ? (
@@ -3621,19 +3595,19 @@ export function App() {
                   Brak zleceń dla wybranego filtra.
                 </div>
               ) : (
-                <>
-                  <div className="hidden md:block">
-                    <TaskTable
-                      tasks={filteredTasks}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 items-start">
+                  {filteredTasks.map((task) => (
+                    <TaskCard
+                      key={task.id}
+                      task={task}
                       onToggleStatus={handleToggleStatus}
                       onTogglePaid={handleTogglePaid}
                       onUpdateStatus={handleUpdateStatus}
                       onToggleSubtask={handleToggleSubtask}
                       onEdit={handleOpenEdit}
                       onDelete={handleDeleteTask}
-                      onOpenNew={() => handleOpenNew('in_progress', 'work')}
                       onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
-                      clientReviewsByTaskId={clientReviewsByTaskId}
+                      clientReview={clientReviewsByTaskId[task.id]}
                       onOpenClientReview={(t) => {
                         const existingRev = clientReviewsByTaskId[t.id];
                         if (existingRev) markClientReviewSeen(existingRev);
@@ -3642,31 +3616,8 @@ export function App() {
                       apiKey={apiKey}
                       onQuickUpdateTask={handleQuickUpdateTaskDetails}
                     />
-                  </div>
-                  <div className="md:hidden space-y-3">
-                    {filteredTasks.map((task) => (
-                      <TaskCard
-                        key={task.id}
-                        task={task}
-                        onToggleStatus={handleToggleStatus}
-                        onTogglePaid={handleTogglePaid}
-                        onUpdateStatus={handleUpdateStatus}
-                        onToggleSubtask={handleToggleSubtask}
-                        onEdit={handleOpenEdit}
-                        onDelete={handleDeleteTask}
-                        onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
-                        clientReview={clientReviewsByTaskId[task.id]}
-                        onOpenClientReview={(t) => {
-                          const existingRev = clientReviewsByTaskId[t.id];
-                          if (existingRev) markClientReviewSeen(existingRev);
-                          setReviewModalState({ task: t, token: existingRev?.token || null });
-                        }}
-                        apiKey={apiKey}
-                        onQuickUpdateTask={handleQuickUpdateTaskDetails}
-                      />
-                    ))}
-                  </div>
-                </>
+                  ))}
+                </div>
               )}
             </div>
           ) : null}

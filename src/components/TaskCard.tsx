@@ -48,6 +48,62 @@ const PRIORITY_CONFIG: Record<Priority, { label: string; color: string; badge: s
   low: { label: 'Niski', color: 'text-[#9e8f82]', badge: 'bg-[#251b14] text-[#9e8f82] border-[#382b20]' },
 };
 
+function getDaysRemainingInfo(
+  dueDate?: string,
+  dueTime?: string,
+  isDone?: boolean,
+  isPaid?: boolean
+): { text: string; className: string } | null {
+  if (isPaid) {
+    return {
+      text: dueTime ? `opłacone • godz. ${dueTime}` : 'opłacone',
+      className: 'text-[#7ec29a]',
+    };
+  }
+  if (isDone) {
+    return {
+      text: dueTime ? `gotowe • godz. ${dueTime}` : 'gotowe',
+      className: 'text-[#7ec29a]',
+    };
+  }
+  if (!dueDate) {
+    if (dueTime) return { text: `godz. ${dueTime}`, className: 'text-[#d99b5a]' };
+    return null;
+  }
+  const parts = dueDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) {
+    if (dueTime) return { text: `godz. ${dueTime}`, className: 'text-[#d99b5a]' };
+    return null;
+  }
+  const due = new Date(parts[0], parts[1] - 1, parts[2]);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diffDays = Math.round((due.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+
+  let label = '';
+  let className = 'text-[#d99b5a]';
+  if (diffDays < 0) {
+    const abs = Math.abs(diffDays);
+    label = abs === 1 ? '1 dzień po terminie' : `${abs} dni po terminie`;
+    className = 'text-[#e07a68] font-semibold';
+  } else if (diffDays === 0) {
+    label = 'termin dzisiaj';
+    className = 'text-[#e07a68] font-semibold';
+  } else if (diffDays === 1) {
+    label = 'został 1 dzień (jutro)';
+    className = 'text-[#d99b5a] font-semibold';
+  } else {
+    const lastDigit = diffDays % 10;
+    const lastTwo = diffDays % 100;
+    label =
+      lastDigit >= 2 && lastDigit <= 4 && (lastTwo < 10 || lastTwo >= 20)
+        ? `zostały ${diffDays} dni`
+        : `zostało ${diffDays} dni`;
+  }
+  if (dueTime) label = `${label} • godz. ${dueTime}`;
+  return { text: label, className };
+}
+
 export const TaskCard: React.FC<TaskCardProps> = ({
   task,
   onToggleStatus,
@@ -111,6 +167,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 
   const isToday = task.dueDate === new Date().toISOString().split('T')[0];
   const isPast = task.dueDate && task.dueDate < new Date().toISOString().split('T')[0] && !isDone && !isPaid;
+  const daysRemaining = getDaysRemainingInfo(task.dueDate, task.dueTime, isDone, isPaid);
 
   return (
     <div
@@ -165,8 +222,20 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           </h3>
         </div>
 
-        {/* Right action buttons: Menu */}
+        {/* Right action buttons: Quick Edit & Menu */}
         <div className="flex items-center gap-0.5 relative shrink-0 -mr-1 -mt-1">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onEdit(task);
+            }}
+            title="Edytuj zlecenie"
+            className="p-2 rounded-full text-[#9e8f82] hover:text-[#d99b5a] hover:bg-[#251b14] transition-colors"
+          >
+            <Edit2 className="w-3.5 h-3.5" />
+          </button>
+
           <div ref={menuContainerRef} className="relative">
             <button
               type="button"
@@ -483,21 +552,31 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           {priority.label}
         </span>
 
-        {/* End Date + Initial Previews side by side */}
+        {/* Date Range + Days Remaining + Initial Previews */}
         <div className="inline-flex items-center gap-1.5 flex-wrap">
-          {task.dueDate && (
+          {(task.startDate || task.dueDate) && (
             <span
               className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-mono whitespace-nowrap ${
                 isPast
                   ? 'bg-[#e07a68]/15 text-[#f19b8c] border-[#e07a68]/30 font-semibold'
                   : isToday
                   ? 'bg-[#d99b5a]/15 text-[#f1c38e] border-[#d99b5a]/30'
-                  : 'bg-[#251b14] text-[#9e8f82] border-[#382b20]'
+                  : 'bg-[#251b14] text-[#c4b5a5] border-[#382b20]'
               }`}
-              title="Termin końcowy zlecenia"
+              title="Zakres dat realizacji (start → termin końcowy)"
             >
-              {isPast ? <AlertCircle className="w-3 h-3" /> : <Calendar className="w-3 h-3" />}
-              {isToday ? 'Dzisiaj' : task.dueDate}
+              {isPast ? <AlertCircle className="w-3 h-3 shrink-0" /> : <Calendar className="w-3 h-3 shrink-0" />}
+              {task.startDate && task.dueDate && task.startDate !== task.dueDate
+                ? `${task.startDate} → ${task.dueDate}`
+                : isToday
+                ? 'Dzisiaj'
+                : task.dueDate || task.startDate}
+            </span>
+          )}
+
+          {daysRemaining && (
+            <span className={`text-[11px] font-mono whitespace-nowrap px-1 ${daysRemaining.className}`}>
+              {daysRemaining.text}
             </span>
           )}
 
@@ -515,7 +594,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                 }`}
                 title={`Ujęcia wstępne: termin oddania ${previewInfo.previewDateFullFormatted} (${previewInfo.businessDays} dni robocze dla kwoty ${previewInfo.priceThresholdText})`}
               >
-                <span>📸 Wstępne: {previewInfo.previewDateFormatted}</span>
+                <span>
+                  📸 Wstępne: {previewInfo.previewDateFormatted} ({previewInfo.businessDays}d)
+                </span>
               </span>
             );
           })()}
