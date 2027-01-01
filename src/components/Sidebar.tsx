@@ -2,7 +2,6 @@ import React from 'react';
 import type { ViewMode } from '../types';
 import { usePrivacyMode } from '../context/PrivacyContext';
 import {
-  Calendar,
   CheckSquare,
   DollarSign,
   Globe,
@@ -10,7 +9,6 @@ import {
   Search,
   User,
   Settings,
-  Landmark,
   Eye,
   EyeOff,
 } from 'lucide-react';
@@ -114,44 +112,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Subtle divider (desktop only) */}
         <div className="hidden md:block w-6 h-[1px] bg-[#2e231c] my-1" />
 
-        {/* Navigation View Icons */}
-        <button
-          onClick={() => handleNav('today')}
-          title="Mój Dzień"
-          className={`group relative p-2.5 rounded-full transition-all ${
-            currentView === 'today'
-              ? 'bg-[#2a1e16] text-[#f5ede4] border border-[#3d2c20]'
-              : 'text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#221a14]/60'
-          }`}
-        >
-          <Calendar className="w-4 h-4" />
-          {todayCount > 0 && (
-            <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#d99b5a]" />
-          )}
-          <span className="pointer-events-none absolute right-14 md:right-auto md:left-14 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#1a1410] text-[#f5ede4] border border-[#382b20] shadow-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-50">
-            Mój Dzień ({todayCount})
-          </span>
-        </button>
-
+        {/* Navigation View Icons (5 core tabs: Zlecenia, Moje Sprawy, Finanse & Kredyt, Portfolio, Ustawienia) */}
         <button
           onClick={() => handleNav('all')}
           title="Zlecenia & Projekty"
           className={`group relative p-2.5 rounded-full transition-all ${
-            currentView === 'all'
+            currentView === 'all' || currentView === 'today'
               ? 'bg-[#2a1e16] text-[#f5ede4] border border-[#3d2c20]'
               : 'text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#221a14]/60'
           }`}
         >
           <CheckSquare className="w-4 h-4" />
-          {unreadClientReviewsCount > 0 && (
+          {unreadClientReviewsCount > 0 ? (
             <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#e07a68] text-white text-[9px] font-mono font-bold flex items-center justify-center shadow-md animate-pulse">
               {unreadClientReviewsCount}
             </span>
-          )}
+          ) : todayCount > 0 ? (
+            <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#d99b5a]" />
+          ) : null}
           <span className="pointer-events-none absolute right-14 md:right-auto md:left-14 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#1a1410] text-[#f5ede4] border border-[#382b20] shadow-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-50">
             {unreadClientReviewsCount > 0
               ? `Zlecenia & Projekty (${unreadClientReviewsCount} nowe uwagi)`
-              : 'Zlecenia & Projekty'}
+              : `Zlecenia & Projekty${todayCount > 0 ? ` (${todayCount})` : ''}`}
           </span>
         </button>
 
@@ -173,39 +155,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </span>
         </button>
 
-        {/* Zakładka Timeline tygodnia tymczasowo ukryta — komponent TimelineView pozostaje w projekcie do ewentualnego przywrócenia */}
-
         <button
           onClick={() => handleNav('finances')}
-          title="Finanse & Rozliczenia"
+          title="Finanse & Kredyt"
           className={`group relative p-2.5 rounded-full transition-all ${
-            currentView === 'finances'
+            currentView === 'finances' || currentView === 'mortgage'
               ? 'bg-[#2a1e16] text-[#7ec29a] border border-[#7ec29a]/40'
               : 'text-[#9e8f82] hover:text-[#7ec29a] hover:bg-[#221a14]/60'
           }`}
         >
           <DollarSign className="w-4 h-4" />
           <span className="pointer-events-none absolute right-14 md:right-auto md:left-14 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#1a1410] text-[#f5ede4] border border-[#382b20] shadow-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-50">
-            Finanse & Koszty
+            Finanse & Kredyt
           </span>
         </button>
 
         {/* Baza Klientów (CRM) przeniesiona do Ustawień */}
-
-        <button
-          onClick={() => handleNav('mortgage')}
-          title="Kredyt Hipoteczny & Nadpłaty"
-          className={`group relative p-2.5 rounded-full transition-all ${
-            currentView === 'mortgage'
-              ? 'bg-[#2a1e16] text-[#d99b5a] border border-[#d99b5a]/50 shadow-[0_0_12px_rgba(217,155,90,0.25)]'
-              : 'text-[#9e8f82] hover:text-[#d99b5a] hover:bg-[#221a14]/60'
-          }`}
-        >
-          <Landmark className="w-4 h-4" />
-          <span className="pointer-events-none absolute right-14 md:right-auto md:left-14 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#1a1410] text-[#f5ede4] border border-[#382b20] shadow-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-50">
-            Kredyt Hipoteczny & Nadpłaty
-          </span>
-        </button>
 
         <button
           onClick={() => handleNav('portfolio_manager')}

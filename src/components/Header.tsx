@@ -2,8 +2,6 @@ import React from 'react';
 import type { ViewMode } from '../types';
 import { usePrivacyMode } from '../context/PrivacyContext';
 import {
-  Search,
-  X,
   Eye,
   EyeOff,
 } from 'lucide-react';
@@ -24,28 +22,28 @@ interface HeaderProps {
 }
 
 const VIEW_TITLES: Record<ViewMode, { title: string; subtitle: string; short: string }> = {
-  today: { title: 'Mój Dzień', subtitle: 'Skup się na tym, co najważniejsze na dzisiaj', short: 'Overview' },
-  all: { title: 'Zlecenia & Projekty', subtitle: 'Pełny przegląd zleceń, statusów i wycen JC Studio', short: 'Zlecenia' },
+  today: { title: 'Zlecenia & Projekty', subtitle: 'Podsumowanie miesiąca oraz wszystkie zlecenia i wyceny JC Studio', short: 'Zlecenia' },
+  all: { title: 'Zlecenia & Projekty', subtitle: 'Podsumowanie miesiąca oraz wszystkie zlecenia i wyceny JC Studio', short: 'Zlecenia' },
   personal: { title: 'Moje Sprawy & Opłaty', subtitle: 'Stałe rachunki comiesięczne (czynsz, prąd, ZUS) oraz prywatne plany, wizyty i karteczki', short: 'Moje Sprawy' },
   reminders: { title: 'Harmonogram Powiadomień', subtitle: 'Przeglądaj, testuj i planuj nadchodzące powiadomienia e-mail do zleceń i spraw osobistych', short: 'Harmonogram' },
   timeline: { title: 'Timeline tygodnia', subtitle: 'Wizualny harmonogram Gantta na poszczególne dni', short: 'Schedule' },
-  finances: { title: 'Finanse & Koszty', subtitle: 'Rozliczenia zleceń, podatki i zysk netto na czysto', short: 'Finance' },
+  finances: { title: 'Finanse & Kredyt', subtitle: 'Rozliczenia zleceń, wykres przychodów, faktury inFakt oraz kredyt hipoteczny', short: 'Finanse' },
   clients: { title: 'Baza Klientów', subtitle: 'Historia współpracy, faktury inFakt, zadania, linki projektowe i należności', short: 'Klienci' },
-  mortgage: { title: 'Kredyt Hipoteczny & Nadpłaty', subtitle: 'Kalkulator nadpłat, historia rat i inteligentne planowanie redukcji kapitału', short: 'Kredyt' },
+  mortgage: { title: 'Finanse & Kredyt', subtitle: 'Kalkulator nadpłat, historia rat i inteligentne planowanie redukcji kapitału', short: 'Finanse' },
   portfolio_manager: { title: 'Zarządzaj Portfolio Klienta', subtitle: 'Dodawaj projekty i udostępniaj link do dedykowanej wizytówki JC Studio', short: 'Portfolio' },
   settings: { title: 'Ustawienia & Bezpieczeństwo', subtitle: 'Hasło dostępu, klucz OpenAI API, synchronizacja chmury i kopie zapasowe', short: 'Ustawienia' },
 };
 
 export const Header: React.FC<HeaderProps> = ({
   currentView,
-  searchQuery,
-  onSearchChange,
+  searchQuery: _searchQuery,
+  onSearchChange: _onSearchChange,
 }) => {
   const { title, short } = VIEW_TITLES[currentView];
   const { isPrivacyMode, togglePrivacyMode } = usePrivacyMode();
 
   return (
-    <header className="space-y-4 mb-6">
+    <header className="space-y-4 mb-5">
       {/* Main Title & Editorial Header Area */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-1">
         <div>
@@ -90,28 +88,6 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
       </div>
-
-      {/* Search Bar (Warm glass style) - only in 'all' (Zlecenia & Projekty) */}
-      {currentView === 'all' && (
-        <div className="relative pt-1">
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9e8f82]" />
-          <input
-            type="text"
-            placeholder="Szukaj zleceń po nazwie, uwagach, kwocie lub dacie..."
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            className="w-full pl-11 pr-10 py-2.5 rounded-2xl glass-input text-xs sm:text-sm placeholder-[#7a6b5e] transition-all"
-          />
-          {searchQuery && (
-            <button
-              onClick={() => onSearchChange('')}
-              className="absolute right-4 top-1/2 -translate-y-1/2 text-[#9e8f82] hover:text-[#f5ede4]"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-      )}
     </header>
   );
 };

@@ -17,6 +17,7 @@ import {
 } from '../lib/monthlyReport';
 import { MonthlyReportModal } from './MonthlyReportModal';
 import { CloseMonthModal } from './CloseMonthModal';
+import { FinanceSummaryBoxes } from './FinanceSummaryBoxes';
 
 interface FinancesViewProps {
   tasks: Task[];
@@ -315,6 +316,21 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Wykres zrealizowanego przychodu dla wybranego miesiąca */}
+      <FinanceSummaryBoxes
+        tasks={tasks}
+        costs={costs}
+        fixedBills={fixedBills}
+        monthlyBills={monthlyBills}
+        statusFilter="all"
+        onFilterChange={() => {}}
+        onSaveCosts={() => {}}
+        onOpenFinancesView={() => {}}
+        mode="chart-only"
+        displayYear={currentYear}
+        displayMonth={currentMonth}
+      />
 
       {/* --- Faktury sprzedażowe (inFakt) --- */}
       {(() => {

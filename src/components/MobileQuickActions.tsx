@@ -104,13 +104,11 @@ interface RadialNavItem {
 }
 
 const RADIAL_NAV_ITEMS: RadialNavItem[] = [
-  // Outer arc (5 core daily views)
-  { id: 'today', label: 'Mój Dzień', shortLabel: 'Dzień', ring: 'outer', icon: <Calendar className="w-4 h-4" /> },
+  // Outer arc (3 core daily views)
   { id: 'all', label: 'Zlecenia & Projekty', shortLabel: 'Zlecenia', ring: 'outer', icon: <CheckSquare className="w-4 h-4" /> },
   { id: 'personal', label: 'Moje Sprawy', shortLabel: 'Sprawy', ring: 'outer', accent: 'text-[#7ec29a]', icon: <User className="w-4 h-4" /> },
-  { id: 'finances', label: 'Finanse & Koszty', shortLabel: 'Finanse', ring: 'outer', accent: 'text-[#7ec29a]', icon: <DollarSign className="w-4 h-4" /> },
-  { id: 'mortgage', label: 'Kredyt Mieszkaniowy', shortLabel: 'Kredyt', ring: 'outer', accent: 'text-[#d99b5a]', icon: <Landmark className="w-4 h-4" /> },
-  // Inner arc (2 tools & settings — Harmonogram Powiadomień & Baza Klientów moved into Settings)
+  { id: 'finances', label: 'Finanse & Kredyt', shortLabel: 'Finanse', ring: 'outer', accent: 'text-[#7ec29a]', icon: <DollarSign className="w-4 h-4" /> },
+  // Inner arc (2 tools & settings)
   { id: 'portfolio_manager', label: 'Portfolio Klienta', shortLabel: 'Portfolio', ring: 'inner', icon: <Globe className="w-3.5 h-3.5" /> },
   { id: 'settings', label: 'Ustawienia', shortLabel: 'Opcje', ring: 'inner', accent: 'text-[#d99b5a]', icon: <Settings className="w-3.5 h-3.5" /> },
 ];

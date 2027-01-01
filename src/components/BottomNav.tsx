@@ -1,6 +1,6 @@
 import React from 'react';
 import type { ViewMode } from '../types';
-import { Calendar, CheckSquare, User, DollarSign, Plus } from 'lucide-react';
+import { CheckSquare, User, DollarSign, Settings, Plus } from 'lucide-react';
 
 interface BottomNavProps {
   currentView: ViewMode;
@@ -16,23 +16,23 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   return (
     <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#140f0c]/95 backdrop-blur-2xl border-t border-[#2e231c] px-2 py-2 pb-safe flex items-center justify-around shadow-2xl">
       <button
-        onClick={() => onViewChange('today')}
-        className={`flex flex-col items-center gap-0.5 py-1 px-1.5 transition-all duration-150 active:scale-90 ${
-          currentView === 'today' ? 'text-[#f5ede4] font-semibold scale-105' : 'text-[#9e8f82] hover:text-[#f5ede4]'
-        }`}
-      >
-        <Calendar className="w-4 h-4" />
-        <span className="text-[9px]">Dziś</span>
-      </button>
-
-      <button
         onClick={() => onViewChange('all')}
         className={`flex flex-col items-center gap-0.5 py-1 px-1.5 transition-all duration-150 active:scale-90 ${
-          currentView === 'all' ? 'text-[#f5ede4] font-semibold scale-105' : 'text-[#9e8f82] hover:text-[#f5ede4]'
+          currentView === 'all' || currentView === 'today' ? 'text-[#f5ede4] font-semibold scale-105' : 'text-[#9e8f82] hover:text-[#f5ede4]'
         }`}
       >
         <CheckSquare className="w-4 h-4" />
         <span className="text-[9px]">Zlecenia</span>
+      </button>
+
+      <button
+        onClick={() => onViewChange('personal')}
+        className={`flex flex-col items-center gap-0.5 py-1 px-1.5 transition-all duration-150 active:scale-90 ${
+          currentView === 'personal' ? 'text-[#7ec29a] font-semibold scale-105' : 'text-[#9e8f82] hover:text-[#f5ede4]'
+        }`}
+      >
+        <User className="w-4 h-4" />
+        <span className="text-[9px]">Sprawy</span>
       </button>
 
       {/* Floating Center Action Button (Warm bone cream) */}
@@ -47,23 +47,23 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       </div>
 
       <button
-        onClick={() => onViewChange('personal')}
-        className={`flex flex-col items-center gap-0.5 py-1 px-1.5 transition-all duration-150 active:scale-90 ${
-          currentView === 'personal' ? 'text-[#7ec29a] font-semibold scale-105' : 'text-[#9e8f82] hover:text-[#f5ede4]'
-        }`}
-      >
-        <User className="w-4 h-4" />
-        <span className="text-[9px]">Sprawy</span>
-      </button>
-
-      <button
         onClick={() => onViewChange('finances')}
         className={`flex flex-col items-center gap-0.5 py-1 px-1.5 transition-all duration-150 active:scale-90 ${
-          currentView === 'finances' ? 'text-[#7ec29a] font-semibold scale-105' : 'text-[#9e8f82] hover:text-[#f5ede4]'
+          currentView === 'finances' || currentView === 'mortgage' ? 'text-[#7ec29a] font-semibold scale-105' : 'text-[#9e8f82] hover:text-[#f5ede4]'
         }`}
       >
         <DollarSign className="w-4 h-4" />
         <span className="text-[9px]">Finanse</span>
+      </button>
+
+      <button
+        onClick={() => onViewChange('settings')}
+        className={`flex flex-col items-center gap-0.5 py-1 px-1.5 transition-all duration-150 active:scale-90 ${
+          currentView === 'settings' ? 'text-[#d99b5a] font-semibold scale-105' : 'text-[#9e8f82] hover:text-[#f5ede4]'
+        }`}
+      >
+        <Settings className="w-4 h-4" />
+        <span className="text-[9px]">Opcje</span>
       </button>
     </nav>
   );

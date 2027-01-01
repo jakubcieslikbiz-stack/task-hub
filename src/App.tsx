@@ -93,7 +93,7 @@ import {
   upsertPrivateState,
   upsertPrivateStateBatch,
 } from './lib/cloudState';
-import { Cloud, CloudOff, RefreshCw, Lock, Loader2, Settings, Bell } from 'lucide-react';
+import { Cloud, CloudOff, RefreshCw, Lock, Loader2, Settings, Bell, Search, X, DollarSign, Landmark } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import {
   generateMonthlyReport,
@@ -404,15 +404,23 @@ export function App() {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [monthlyReportsState, setMonthlyReportsState] = useState<MonthlyReport[]>(() => getStoredMonthlyReports());
 
-  // Navigation and Filter state (sessionStorage zachowuje aktywną zakładkę przy F5/odświeżeniu, a nowe otwarcie karty startuje od „Mój Dzień”)
+  // Navigation and Filter state (sessionStorage zachowuje aktywną zakładkę przy F5/odświeżeniu, a nowe otwarcie karty startuje od „Zlecenia & Projekty”)
+  const [financesSubTab, setFinancesSubTab] = useState<'overview' | 'mortgage'>(() => {
+    try {
+      const saved = sessionStorage.getItem('taskhub_active_view') as ViewMode | null;
+      if (saved === 'mortgage') return 'mortgage';
+    } catch {}
+    return 'overview';
+  });
+
   const [currentView, setCurrentView] = useState<ViewMode>(() => {
     try {
       const saved = sessionStorage.getItem('taskhub_active_view') as ViewMode | null;
+      if (saved === 'today') return 'all';
+      if (saved === 'mortgage') return 'finances';
       const validViews: ViewMode[] = [
-        'today',
         'all',
         'personal',
-        'mortgage',
         'reminders',
         'finances',
         'clients',
@@ -423,8 +431,26 @@ export function App() {
         return saved;
       }
     } catch {}
-    return 'today';
+    return 'all';
   });
+
+  const handleNavigateView = useCallback((view: ViewMode) => {
+    if (view === 'today') {
+      setCurrentView('all');
+      return;
+    }
+    if (view === 'mortgage') {
+      setFinancesSubTab('mortgage');
+      setCurrentView('finances');
+      return;
+    }
+    if (view === 'finances') {
+      setFinancesSubTab('overview');
+      setCurrentView('finances');
+      return;
+    }
+    setCurrentView(view);
+  }, []);
 
   useEffect(() => {
     try {
@@ -2434,13 +2460,7 @@ export function App() {
 
   const filteredTasks = sortTasksByClosestDeadline(
     tasks.filter((task) => {
-      if (currentView === 'today') {
-        const isDueToday = task.dueDate === todayStr;
-        const isInProgress = task.status === 'in_progress';
-        if (!isDueToday && !isInProgress) return false;
-      }
-
-      if (currentView === 'all') {
+      if (currentView === 'all' || currentView === 'today') {
         // Tylko zlecenia i projekty komercyjne - wykluczamy sprawy osobiste
         if (task.category === 'personal') return false;
       }
@@ -2976,7 +2996,7 @@ export function App() {
       {/* Floating Vertical Capsule Dock (Kindra style & Mobile Drawer) */}
       <Sidebar
         currentView={currentView}
-        onViewChange={setCurrentView}
+        onViewChange={handleNavigateView}
         selectedCategory={selectedCategory}
         onSelectCategory={setSelectedCategory}
         todayCount={todayTasks.filter((t) => t.status !== 'done').length}
@@ -3246,8 +3266,8 @@ export function App() {
             monthlyRevenue={monthlyPaid}
           />
 
-          {/* Interactive Financial & Order Status KPI Boxes (Kindra Overview Dashboard) */}
-          {currentView === 'today' && (
+          {/* Compact KPI Overview at top of unified Zlecenia start screen (chart moved to Finanse) */}
+          {(currentView === 'all' || currentView === 'today') && (
             <>
               <FinanceSummaryBoxes
                 tasks={tasks}
@@ -3257,9 +3277,10 @@ export function App() {
                 statusFilter={statusFilter}
                 onFilterChange={setStatusFilter}
                 onSaveCosts={handleSaveCosts}
-                onOpenFinancesView={() => setCurrentView('finances')}
-                onOpenPersonalView={() => setCurrentView('personal')}
+                onOpenFinancesView={() => handleNavigateView('finances')}
+                onOpenPersonalView={() => handleNavigateView('personal')}
                 onCloseMonth={() => setIsCloseMonthModalOpen(true)}
+                mode="kpi-only"
               />
 
               {/* Active Recurring Bills Reminder Banner on Mój Dzień */}
@@ -3391,45 +3412,97 @@ export function App() {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
             />
-          ) : currentView === 'finances' ? (
-            <FinancesView
-              tasks={tasks}
-              costs={costs}
-              fixedBills={fixedBills}
-              monthlyBills={monthlyBills}
-              monthlyReports={monthlyReportsState}
-              invoices={invoices}
-              onToggleInvoicePaid={async (invoiceId: string) => {
-                const nowIso = new Date().toISOString();
-                const target = invoices.find((i) => i.id === invoiceId);
-                if (!target) return;
-                const nextPaid = target.status !== 'paid';
-                const updatedInvoices: SalesInvoice[] = invoices.map((inv) =>
-                  inv.id === invoiceId
-                    ? {
-                        ...inv,
-                        status: nextPaid ? 'paid' : 'issued',
-                        paidAmountPln: nextPaid ? inv.grossAmountPln : 0,
-                        paidAt: nextPaid ? nowIso : null,
-                        updatedAt: nowIso,
+          ) : currentView === 'finances' || currentView === 'mortgage' ? (
+            <div className="space-y-5">
+              {/* Sub-tab switcher: Przegląd & Faktury | Kredyt Pekao */}
+              <div className="inline-flex items-center gap-1 p-1 rounded-2xl bg-[#140f0c] border border-[#2e231c]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFinancesSubTab('overview');
+                    if (currentView !== 'finances') setCurrentView('finances');
+                  }}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium transition-all ${
+                    financesSubTab === 'overview' && currentView !== 'mortgage'
+                      ? 'bg-[#2a1e16] text-[#f5ede4] border border-[#3d2c20] shadow-sm'
+                      : 'text-[#9e8f82] hover:text-[#f5ede4]'
+                  }`}
+                >
+                  <DollarSign className="w-3.5 h-3.5 text-[#7ec29a]" />
+                  <span>Przegląd & Faktury</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFinancesSubTab('mortgage');
+                    if (currentView !== 'finances') setCurrentView('finances');
+                  }}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium transition-all ${
+                    financesSubTab === 'mortgage' || currentView === 'mortgage'
+                      ? 'bg-[#2a1e16] text-[#f5ede4] border border-[#d99b5a]/40 shadow-sm'
+                      : 'text-[#9e8f82] hover:text-[#f5ede4]'
+                  }`}
+                >
+                  <Landmark className="w-3.5 h-3.5 text-[#d99b5a]" />
+                  <span>Kredyt Pekao</span>
+                </button>
+              </div>
+
+              {financesSubTab === 'mortgage' || currentView === 'mortgage' ? (
+                <MortgageView
+                  config={mortgageConfig}
+                  onUpdateConfig={(newCfg) => {
+                    lastMortgageWriteAtRef.current = Date.now();
+                    setMortgageConfig(newCfg);
+                  }}
+                  payments={mortgagePayments}
+                  onUpdatePayments={(newPmts) => {
+                    lastMortgageWriteAtRef.current = Date.now();
+                    setMortgagePayments(newPmts);
+                  }}
+                  onUpdateMonthlyBill={handleUpdateMonthlyBill}
+                />
+              ) : (
+                <FinancesView
+                  tasks={tasks}
+                  costs={costs}
+                  fixedBills={fixedBills}
+                  monthlyBills={monthlyBills}
+                  monthlyReports={monthlyReportsState}
+                  invoices={invoices}
+                  onToggleInvoicePaid={async (invoiceId: string) => {
+                    const nowIso = new Date().toISOString();
+                    const target = invoices.find((i) => i.id === invoiceId);
+                    if (!target) return;
+                    const nextPaid = target.status !== 'paid';
+                    const updatedInvoices: SalesInvoice[] = invoices.map((inv) =>
+                      inv.id === invoiceId
+                        ? {
+                            ...inv,
+                            status: nextPaid ? 'paid' : 'issued',
+                            paidAmountPln: nextPaid ? inv.grossAmountPln : 0,
+                            paidAt: nextPaid ? nowIso : null,
+                            updatedAt: nowIso,
+                          }
+                        : inv
+                    );
+                    lastLocalCoreEditAtRef.current = Date.now();
+                    setInvoices(updatedInvoices);
+                    try { localStorage.setItem('taskhub_invoices', JSON.stringify(updatedInvoices)); } catch {}
+                    await upsertPrivateState('invoices', updatedInvoices);
+                    if (nextPaid && target.taskId) {
+                      const linked = tasks.find((t) => t.id === target.taskId);
+                      if (linked && !linked.isPaid) {
+                        handleTogglePaid(target.taskId);
                       }
-                    : inv
-                );
-                lastLocalCoreEditAtRef.current = Date.now();
-                setInvoices(updatedInvoices);
-                try { localStorage.setItem('taskhub_invoices', JSON.stringify(updatedInvoices)); } catch {}
-                await upsertPrivateState('invoices', updatedInvoices);
-                if (nextPaid && target.taskId) {
-                  const linked = tasks.find((t) => t.id === target.taskId);
-                  if (linked && !linked.isPaid) {
-                    handleTogglePaid(target.taskId);
-                  }
-                }
-              }}
-              onSaveCosts={handleSaveCosts}
-              onCloseMonth={handleCloseMonth}
-              onTogglePaid={handleTogglePaid}
-            />
+                    }
+                  }}
+                  onSaveCosts={handleSaveCosts}
+                  onCloseMonth={handleCloseMonth}
+                  onTogglePaid={handleTogglePaid}
+                />
+              )}
+            </div>
           ) : currentView === 'clients' ? (
             <ClientsView
               clients={clients}
@@ -3516,20 +3589,6 @@ export function App() {
                 }
               }}
             />
-          ) : currentView === 'mortgage' ? (
-            <MortgageView
-              config={mortgageConfig}
-              onUpdateConfig={(newCfg) => {
-                lastMortgageWriteAtRef.current = Date.now();
-                setMortgageConfig(newCfg);
-              }}
-              payments={mortgagePayments}
-              onUpdatePayments={(newPmts) => {
-                lastMortgageWriteAtRef.current = Date.now();
-                setMortgagePayments(newPmts);
-              }}
-              onUpdateMonthlyBill={handleUpdateMonthlyBill}
-            />
           ) : currentView === 'timeline' ? (
             <TimelineView
               tasks={tasks}
@@ -3555,9 +3614,54 @@ export function App() {
               mortgageRegularInstallment={mortgageConfig.regularInstallment}
               monthlyReports={monthlyReportsState}
             />
-          ) : currentView === 'all' ? (
-            <div className="space-y-4">
-              {/* View Rendering: Desktop ALWAYS Table, Mobile ALWAYS Cards */}
+          ) : (
+            <div className="space-y-3.5">
+              {/* Search Bar directly above Orders list */}
+              <div className="relative">
+                <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9e8f82]" />
+                <input
+                  type="text"
+                  placeholder="Szukaj zleceń po nazwie, uwagach, kwocie lub dacie..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-11 pr-10 py-2.5 rounded-2xl glass-input text-xs sm:text-sm placeholder-[#7a6b5e] transition-all"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-4 top-1/2 -translate-y-1/2 text-[#9e8f82] hover:text-[#f5ede4]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              {statusFilter !== 'all' && (
+                <div className="flex items-center justify-between gap-2 px-1 text-xs">
+                  <span className="font-mono text-[#9e8f82]">
+                    Filtr:{' '}
+                    <strong className="text-[#f5ede4]">
+                      {statusFilter === 'in_progress'
+                        ? 'W toku'
+                        : statusFilter === 'paid'
+                        ? 'Opłacone'
+                        : statusFilter === 'done'
+                        ? 'Gotowe'
+                        : 'Do decyzji'}
+                    </strong>{' '}
+                    ({filteredTasks.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter('all')}
+                    className="text-[11px] font-mono text-[#d99b5a] hover:text-[#f1c38e] transition-colors"
+                  >
+                    Wyczyść filtr ✕
+                  </button>
+                </div>
+              )}
+
               {filteredTasks.length === 0 ? (
                 <div className="py-16 text-center flex flex-col items-center justify-center border border-dashed border-[#2e231c] rounded-3xl p-6 glass-panel">
                   <h3 className="text-base font-light text-[#f5ede4]">
@@ -3607,59 +3711,7 @@ export function App() {
                 </div>
               )}
             </div>
-          ) : statusFilter !== 'all' ? (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2 px-1 text-xs">
-                <span className="font-mono text-[#9e8f82]">
-                  Filtr: <strong className="text-[#f5ede4]">{statusFilter === 'in_progress' ? 'W toku' : statusFilter === 'paid' ? 'Opłacone' : statusFilter === 'done' ? 'Gotowe' : 'Do zrobienia'}</strong> ({filteredTasks.length})
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setStatusFilter('all')}
-                  className="text-[11px] font-mono text-[#d99b5a] hover:text-[#f1c38e] transition-colors"
-                >
-                  Wyczyść filtr ✕
-                </button>
-              </div>
-              {filteredTasks.length === 0 ? (
-                <div className="py-8 text-center border border-dashed border-[#2e231c] rounded-2xl text-xs text-[#9e8f82] glass-panel">
-                  Brak zleceń dla wybranego filtra.
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {filteredTasks.map((task) => (
-                    <TaskCard
-                      key={task.id}
-                      task={task}
-                      onToggleStatus={handleToggleStatus}
-                      onTogglePaid={handleTogglePaid}
-                      onUpdateStatus={handleUpdateStatus}
-                      onToggleSubtask={handleToggleSubtask}
-                      onEdit={handleOpenEdit}
-                      onDelete={handleDeleteTask}
-                      onToggleWaitingForFeedback={handleToggleWaitingForFeedback}
-                      clientReview={clientReviewsByTaskId[task.id]}
-                      onOpenClientReview={(t) => {
-                        const existingRev = clientReviewsByTaskId[t.id];
-                        if (existingRev) markClientReviewSeen(existingRev);
-                        setReviewModalState({ task: t, token: existingRev?.token || null });
-                      }}
-                      onDeleteClientReview={handleDeleteClientReview}
-                      clientUpload={
-                        clientUploadsByTaskId[task.id] ||
-                        (task.driveFolderUrl ? clientUploadsByFolderUrl[task.driveFolderUrl] : undefined)
-                      }
-                      onOpenClientUpload={handleOpenClientUpload}
-                      onDeleteClientUpload={handleDeleteClientUpload}
-                      apiKey={apiKey}
-                      onQuickUpdateTask={handleQuickUpdateTaskDetails}
-                      onEnsureDriveFolder={handleEnsureTaskDriveFolder}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : null}
+          )}
           </div>
         </div>
       </main>
@@ -3669,7 +3721,7 @@ export function App() {
         currentView={currentView}
         onOpenMobileMenu={() => setIsMobileMenuOpen((prev) => !prev)}
         onSelectView={(view) => {
-          setCurrentView(view);
+          handleNavigateView(view);
           setIsMobileMenuOpen(false);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}

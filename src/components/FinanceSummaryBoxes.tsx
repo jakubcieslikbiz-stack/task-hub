@@ -20,6 +20,9 @@ interface FinanceSummaryBoxesProps {
   onOpenFinancesView: () => void;
   onOpenPersonalView?: () => void;
   onCloseMonth?: () => void;
+  mode?: 'full' | 'kpi-only' | 'chart-only';
+  displayYear?: number;
+  displayMonth?: number; // 0-indexed
 }
 
 export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
@@ -33,6 +36,9 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
   onOpenFinancesView,
   onOpenPersonalView,
   onCloseMonth,
+  mode = 'full',
+  displayYear,
+  displayMonth,
 }) => {
   const [showCostSettings, setShowCostSettings] = useState(false);
   const [tempZus, setTempZus] = useState(costs.zus.toString());
@@ -46,12 +52,16 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
   const chartScrollRef = useRef<HTMLDivElement>(null);
 
   const now = new Date();
-  const curYear = now.getFullYear();
-  const curMonth = now.getMonth();
+  const curYear = displayYear ?? now.getFullYear();
+  const curMonth = displayMonth ?? now.getMonth();
+  const isCurrentMonthView = curYear === now.getFullYear() && curMonth === now.getMonth();
+  const isPastMonthView =
+    curYear < now.getFullYear() || (curYear === now.getFullYear() && curMonth < now.getMonth());
   const curDate = now.getDate();
   const daysInMonth = new Date(curYear, curMonth + 1, 0).getDate();
   const currentYm = `${curYear}-${String(curMonth + 1).padStart(2, '0')}`;
-  const monthNamePolish = now.toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' });
+  const displayDateObj = new Date(curYear, curMonth, 1);
+  const monthNamePolish = displayDateObj.toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' });
 
   // Helper to format Date to local YYYY-MM-DD (avoiding UTC timezone shift)
   const toLocalDateStr = (d: Date): string => {
@@ -196,7 +206,7 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
     return () => {
       if (animId) cancelAnimationFrame(animId);
     };
-  }, [statusFilter]);
+  }, [statusFilter, curYear, curMonth]);
 
   const handleSaveCosts = (e: React.FormEvent) => {
     e.preventDefault();
@@ -231,8 +241,8 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
       const dateStr = toLocalDateStr(d);
       const label = `${day} ${d.toLocaleDateString('pl-PL', { month: 'short' })}`;
       const weekdayShort = WEEKDAYS_SHORT[d.getDay()];
-      const isToday = day === curDate;
-      const isFuture = day > curDate;
+      const isToday = isCurrentMonthView && day === curDate;
+      const isFuture = isCurrentMonthView ? day > curDate : !isPastMonthView;
       const isWeekend = d.getDay() === 0 || d.getDay() === 6;
 
       let paidDayTasks: Task[] = [];
@@ -322,28 +332,39 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
       : '';
 
   const hoveredCoord = hoveredIndex !== null ? coords[hoveredIndex] : null;
+  const showKpis = mode !== 'chart-only';
+  const showChart = mode !== 'kpi-only';
 
   return (
-    <div className="mb-6 space-y-4">
+    <div className={mode === 'chart-only' ? 'space-y-4' : 'mb-5 space-y-4'}>
       {/* Full-width Working Cash Flow & Rozliczenia Card */}
-      <div className="w-full glass-panel rounded-3xl p-6 sm:p-7 shadow-2xl hover:border-[#3d2f24] transition-all space-y-5">
+      <div
+        className={`w-full glass-panel rounded-3xl shadow-2xl hover:border-[#3d2f24] transition-all ${
+          mode === 'chart-only'
+            ? 'p-4 sm:p-5 space-y-3 border border-[#2b211a]'
+            : mode === 'kpi-only'
+            ? 'p-4 sm:p-5 space-y-3.5'
+            : 'p-6 sm:p-7 space-y-5'
+        }`}
+      >
         {/* Card Header & Controls */}
+        {showKpis && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#2e231c]">
           <div>
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-mono tracking-wider text-[#d99b5a] flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#d99b5a] animate-pulse" />
-                {now.toLocaleDateString('pl-PL', { month: 'long' }).toLowerCase()} - {String(curDate).padStart(2, '0')}.{String(curMonth + 1).padStart(2, '0')}
+                {displayDateObj.toLocaleDateString('pl-PL', { month: 'long' }).toLowerCase()} - {String(curDate).padStart(2, '0')}.{String(curMonth + 1).padStart(2, '0')}
               </span>
             </div>
             <h3 className="text-base font-light text-[#f5ede4] tracking-tight mt-0.5">
-              Skumulowany przychód miesiąca JC Studio
+              Podsumowanie miesiąca JC Studio
             </h3>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             {/* Status Filter buttons */}
-            <div className="flex items-center gap-1 bg-[#140f0c] border border-[#2e231c] p-1 rounded-full text-[11px]">
+            <div className="flex items-center gap-1 bg-[#140f0c] border border-[#2e231c] p-1 rounded-full text-[11px] flex-wrap">
               <button
                 onClick={() => onFilterChange('all')}
                 className={`px-3 py-1 rounded-full transition-all ${
@@ -355,16 +376,6 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
                 Wszystko
               </button>
               <button
-                onClick={() => onFilterChange('paid')}
-                className={`px-3 py-1 rounded-full transition-all ${
-                  statusFilter === 'paid'
-                    ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
-                    : 'text-[#9e8f82] hover:text-[#f5ede4]'
-                }`}
-              >
-                Opłacone
-              </button>
-              <button
                 onClick={() => onFilterChange('in_progress')}
                 className={`px-3 py-1 rounded-full transition-all ${
                   statusFilter === 'in_progress'
@@ -374,11 +385,43 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
               >
                 W toku
               </button>
+              <button
+                onClick={() => onFilterChange('todo')}
+                className={`px-3 py-1 rounded-full transition-all ${
+                  statusFilter === 'todo'
+                    ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
+                    : 'text-[#9e8f82] hover:text-[#f5ede4]'
+                }`}
+              >
+                Do decyzji
+              </button>
+              <button
+                onClick={() => onFilterChange('done')}
+                className={`px-3 py-1 rounded-full transition-all ${
+                  statusFilter === 'done'
+                    ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
+                    : 'text-[#9e8f82] hover:text-[#f5ede4]'
+                }`}
+              >
+                Gotowe
+              </button>
+              <button
+                onClick={() => onFilterChange('paid')}
+                className={`px-3 py-1 rounded-full transition-all ${
+                  statusFilter === 'paid'
+                    ? 'bg-[#f5ede4] text-[#120e0a] font-medium shadow-sm'
+                    : 'text-[#9e8f82] hover:text-[#f5ede4]'
+                }`}
+              >
+                Opłacone
+              </button>
             </div>
           </div>
         </div>
+        )}
 
         {/* 4 Main KPI Cards Breakdown */}
+        {showKpis && (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 pt-1">
           {/* 1. Przychód zrealizowany + pasek celu miesięcznego */}
           <div
@@ -522,9 +565,11 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
             </div>
           </div>
         </div>
+        )}
 
         {/* Interactive Dynamic SVG Line Chart (Single Fixed Scale) */}
-        <div className="pt-3 space-y-2 select-none privacy-mask">
+        {showChart && (
+        <div className={`${mode === 'chart-only' ? '' : 'pt-3'} space-y-2 select-none privacy-mask`}>
           <div className="flex items-center justify-between text-xs px-1">
             <div className="flex items-center gap-1.5 text-[#9e8f82] text-[11px] font-mono">
               <MoveHorizontal className="w-3.5 h-3.5 text-[#d99b5a]" />
@@ -794,8 +839,10 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
             </div>
           </div>
         </div>
+        )}
 
         {/* Card Footer (czyste akcje bez powielania kosztów stałych) */}
+        {mode === 'full' && (
         <div className="pt-3 border-t border-[#2e231c] flex items-center justify-end gap-3 text-xs text-[#9e8f82]">
           {onCloseMonth && (
             <button
@@ -814,6 +861,7 @@ export const FinanceSummaryBoxes: React.FC<FinanceSummaryBoxesProps> = ({
             <span>Pełny panel finansów →</span>
           </button>
         </div>
+        )}
       </div>
 
       {/* Modal Settings for ZUS & Tax */}
