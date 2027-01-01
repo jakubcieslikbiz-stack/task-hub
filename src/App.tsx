@@ -25,7 +25,6 @@ import {
 } from './lib/clientReview';
 import {
   CLIENT_UPLOADS_INDEX_KEY,
-  createClientUploadRequest,
   deleteClientUpload,
   fetchUploadsIndexFromCloud,
   formatFileSize,
@@ -2482,6 +2481,22 @@ export function App() {
     return map;
   }, [clientReviewsIndex]);
 
+  const clientUploadsByTaskId = React.useMemo(() => {
+    const map: Record<string, ClientUploadIndexItem> = {};
+    for (const up of clientUploadsIndex) {
+      if (up.taskId) map[up.taskId] = up;
+    }
+    return map;
+  }, [clientUploadsIndex]);
+
+  const clientUploadsByFolderUrl = React.useMemo(() => {
+    const map: Record<string, ClientUploadIndexItem> = {};
+    for (const up of clientUploadsIndex) {
+      if (up.driveFolderUrl) map[up.driveFolderUrl] = up;
+    }
+    return map;
+  }, [clientUploadsIndex]);
+
   const unreadClientReviewAlerts = React.useMemo(() => {
     return clientReviewsIndex.filter((rev) => {
       if (!rev.lastClientActivityAt) return false;
@@ -2849,6 +2864,17 @@ export function App() {
     const updatedIndex = await deleteClientReviewByToken(rev.token);
     setClientReviewsIndex(updatedIndex);
     setReviewModalState((curr) => (curr?.token === rev.token ? null : curr));
+  }, []);
+
+  const handleOpenClientUpload = useCallback((up: ClientUploadIndexItem) => {
+    markClientUploadSeen(up);
+    setActiveUploadModalToken(up.token);
+  }, []);
+
+  const handleDeleteClientUpload = useCallback(async (token: string) => {
+    const { index } = await deleteClientUpload(token);
+    setClientUploadsIndex(index);
+    setActiveUploadModalToken((curr) => (curr === token ? null : curr));
   }, []);
 
   const handleImportReviewCommentsToSubtasks = (taskId: string, comments: string[]) => {
@@ -3290,28 +3316,6 @@ export function App() {
               onOpenClientPreview={() => {
                 window.open(`${window.location.origin}/portfolio`, '_blank');
               }}
-              tasks={tasks}
-              clientUploads={clientUploadsIndex}
-              onOpenClientUpload={(up) => {
-                markClientUploadSeen(up);
-                setActiveUploadModalToken(up.token);
-              }}
-              onCreateClientUpload={async (params) => {
-                const { upload: created, index } = await createClientUploadRequest(params);
-                setClientUploadsIndex(index);
-                setActiveUploadModalToken(created.token);
-              }}
-              onDeleteClientUpload={async (token) => {
-                const { index } = await deleteClientUpload(token);
-                setClientUploadsIndex(index);
-                if (activeUploadModalToken === token) {
-                  setActiveUploadModalToken(null);
-                }
-              }}
-              onOpenSettings={() => {
-                setCurrentView('settings');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
             />
           ) : currentView === 'settings' || currentView === 'reminders' ? (
             <SettingsView
@@ -3589,6 +3593,12 @@ export function App() {
                         setReviewModalState({ task: t, token: existingRev?.token || null });
                       }}
                       onDeleteClientReview={handleDeleteClientReview}
+                      clientUpload={
+                        clientUploadsByTaskId[task.id] ||
+                        (task.driveFolderUrl ? clientUploadsByFolderUrl[task.driveFolderUrl] : undefined)
+                      }
+                      onOpenClientUpload={handleOpenClientUpload}
+                      onDeleteClientUpload={handleDeleteClientUpload}
                       apiKey={apiKey}
                       onQuickUpdateTask={handleQuickUpdateTaskDetails}
                       onEnsureDriveFolder={handleEnsureTaskDriveFolder}
@@ -3635,6 +3645,12 @@ export function App() {
                         setReviewModalState({ task: t, token: existingRev?.token || null });
                       }}
                       onDeleteClientReview={handleDeleteClientReview}
+                      clientUpload={
+                        clientUploadsByTaskId[task.id] ||
+                        (task.driveFolderUrl ? clientUploadsByFolderUrl[task.driveFolderUrl] : undefined)
+                      }
+                      onOpenClientUpload={handleOpenClientUpload}
+                      onDeleteClientUpload={handleDeleteClientUpload}
                       apiKey={apiKey}
                       onQuickUpdateTask={handleQuickUpdateTaskDetails}
                       onEnsureDriveFolder={handleEnsureTaskDriveFolder}

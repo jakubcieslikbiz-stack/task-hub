@@ -135,7 +135,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <button
           onClick={() => handleNav('all')}
-          title="Wszystkie zlecenia"
+          title="Zlecenia & Projekty"
           className={`group relative p-2.5 rounded-full transition-all ${
             currentView === 'all'
               ? 'bg-[#2a1e16] text-[#f5ede4] border border-[#3d2c20]'
@@ -143,8 +143,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }`}
         >
           <CheckSquare className="w-4 h-4" />
+          {unreadClientReviewsCount > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#e07a68] text-white text-[9px] font-mono font-bold flex items-center justify-center shadow-md animate-pulse">
+              {unreadClientReviewsCount}
+            </span>
+          )}
           <span className="pointer-events-none absolute right-14 md:right-auto md:left-14 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#1a1410] text-[#f5ede4] border border-[#382b20] shadow-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-50">
-            Zlecenia & Projekty
+            {unreadClientReviewsCount > 0
+              ? `Zlecenia & Projekty (${unreadClientReviewsCount} nowe uwagi)`
+              : 'Zlecenia & Projekty'}
           </span>
         </button>
 
@@ -202,7 +209,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <button
           onClick={() => handleNav('portfolio_manager')}
-          title="Portfolio Klienta & Korekty"
+          title="Portfolio Klienta"
           className={`group relative p-2.5 rounded-full transition-all ${
             currentView === 'portfolio_manager'
               ? 'bg-[#2a1e16] text-[#f5ede4] border border-[#3d2c20]'
@@ -210,15 +217,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }`}
         >
           <Globe className="w-4 h-4" />
-          {unreadClientReviewsCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#e07a68] text-white text-[9px] font-mono font-bold flex items-center justify-center shadow-md animate-pulse">
-              {unreadClientReviewsCount}
-            </span>
-          )}
           <span className="pointer-events-none absolute right-14 md:right-auto md:left-14 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[#1a1410] text-[#f5ede4] border border-[#382b20] shadow-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-50">
-            {unreadClientReviewsCount > 0
-              ? `Portfolio & Korekty (${unreadClientReviewsCount} nowe)`
-              : 'Portfolio Klienta & Korekty'}
+            Portfolio Klienta
           </span>
         </button>
 

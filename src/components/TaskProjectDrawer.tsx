@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import type { ClientReviewIndexItem, Task } from '../types';
+import type { ClientReviewIndexItem, ClientUploadIndexItem, Task } from '../types';
 import {
   getClientReviewLocalUrl,
   getClientReviewPublicUrl,
 } from '../lib/clientReview';
 import {
+  getClientUploadLocalUrl,
+  getUniversalUploadLocalUrl,
   getUniversalUploadPublicUrl,
 } from '../lib/clientUpload';
 import { VoiceTaskDetailsButton } from './VoiceTaskDetailsButton';
@@ -31,6 +33,9 @@ interface TaskProjectDrawerProps {
   clientReview?: ClientReviewIndexItem;
   onOpenClientReview?: (task: Task) => void;
   onDeleteClientReview?: (review: ClientReviewIndexItem) => Promise<void> | void;
+  clientUpload?: ClientUploadIndexItem;
+  onOpenClientUpload?: (upload: ClientUploadIndexItem) => void;
+  onDeleteClientUpload?: (token: string) => Promise<void> | void;
   onEdit: (task: Task) => void;
   onToggleSubtask: (taskId: string, subtaskId: string) => void;
   apiKey?: string;
@@ -46,6 +51,9 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
   clientReview,
   onOpenClientReview,
   onDeleteClientReview,
+  clientUpload,
+  onOpenClientUpload,
+  onDeleteClientUpload,
   onEdit,
   onToggleSubtask,
   apiKey,
@@ -57,6 +65,8 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
   const [folderError, setFolderError] = useState<string | null>(null);
   const [confirmDeleteReview, setConfirmDeleteReview] = useState(false);
   const [isDeletingReview, setIsDeletingReview] = useState(false);
+  const [confirmDeleteUpload, setConfirmDeleteUpload] = useState(false);
+  const [isDeletingUpload, setIsDeletingUpload] = useState(false);
 
   const handleDeleteReview = async () => {
     if (!clientReview || !onDeleteClientReview || isDeletingReview) return;
@@ -66,6 +76,17 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
       setConfirmDeleteReview(false);
     } finally {
       setIsDeletingReview(false);
+    }
+  };
+
+  const handleDeleteUpload = async () => {
+    if (!clientUpload || !onDeleteClientUpload || isDeletingUpload) return;
+    setIsDeletingUpload(true);
+    try {
+      await onDeleteClientUpload(clientUpload.token);
+      setConfirmDeleteUpload(false);
+    } finally {
+      setIsDeletingUpload(false);
     }
   };
 
@@ -386,13 +407,36 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
                 <UploadCloud className="w-3.5 h-3.5 text-[#7ec29a] shrink-0" />
                 <span>Materiały (/upload)</span>
               </span>
+              {clientUpload && (
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-mono border shrink-0 whitespace-nowrap ${
+                    clientUpload.status === 'received' || clientUpload.filesCount > 0
+                      ? 'bg-[#7ec29a]/15 text-[#9ee2b9] border-[#7ec29a]/35'
+                      : 'bg-[#d99b5a]/15 text-[#f1c38e] border-[#d99b5a]/35'
+                  }`}
+                >
+                  {clientUpload.status === 'received' || clientUpload.filesCount > 0
+                    ? `Otrzymano (${clientUpload.filesCount})`
+                    : 'Czeka na pliki'}
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
+              {clientUpload && onOpenClientUpload && (
+                <button
+                  type="button"
+                  onClick={() => onOpenClientUpload(clientUpload)}
+                  className="px-3 py-1.5 rounded-lg bg-[#241b14] hover:bg-[#31241b] border border-[#3a2c22] text-[11px] font-medium text-[#f5ede4] transition-colors"
+                >
+                  Pliki
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => handleCopyText('upload_link', universalUploadUrl)}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1a1410] hover:bg-[#241b15] border border-[#2e231c] text-[11px] text-[#f5ede4]"
+                title="Kopiuj link do formularza /upload"
               >
                 {copiedKey === 'upload_link' ? (
                   <Check className="w-3 h-3 text-[#7ec29a]" />
@@ -401,6 +445,52 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
                 )}
                 <span>{copiedKey === 'upload_link' ? 'Skopiowano' : 'Kopiuj link'}</span>
               </button>
+              <a
+                href={clientUpload ? getClientUploadLocalUrl(clientUpload.token) : getUniversalUploadLocalUrl()}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="p-1.5 rounded-lg bg-[#1a1410] hover:bg-[#241b15] border border-[#2e231c] text-[#9e8f82] hover:text-[#f5ede4]"
+                title="Otwórz podgląd formularza /upload"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+              {clientUpload && onDeleteClientUpload && (
+                confirmDeleteUpload ? (
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={isDeletingUpload}
+                      onClick={handleDeleteUpload}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#e07a68]/20 hover:bg-[#e07a68]/30 border border-[#e07a68]/50 text-[10px] font-medium text-[#f5b4a8] transition-colors disabled:opacity-50"
+                      title="Usuń wpis odbioru materiałów (pliki na Dysku pozostaną nietknięte)"
+                    >
+                      {isDeletingUpload ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-3 h-3" />
+                      )}
+                      <span>Usuń?</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isDeletingUpload}
+                      onClick={() => setConfirmDeleteUpload(false)}
+                      className="px-1.5 py-1 rounded-lg bg-[#1a1410] hover:bg-[#241b15] border border-[#2e231c] text-[10px] text-[#9e8f82] hover:text-[#f5ede4]"
+                    >
+                      Anuluj
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteUpload(true)}
+                    className="p-1.5 rounded-lg bg-[#1a1410] hover:bg-[#2a1412] border border-[#2e231c] hover:border-[#e07a68]/45 text-[#8a7c70] hover:text-[#e07a68] transition-colors"
+                    title="Usuń wpis odbioru materiałów (pliki na Dysku pozostaną nietknięte)"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )
+              )}
             </div>
           </div>
         </div>

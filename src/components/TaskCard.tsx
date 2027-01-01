@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import type { Task, Priority, Status, ClientReviewIndexItem } from '../types';
+import type { Task, Priority, Status, ClientReviewIndexItem, ClientUploadIndexItem } from '../types';
 import { getInitialPreviewsInfo } from '../utils/initialPreviews';
 import {
   Calendar,
@@ -36,6 +36,9 @@ interface TaskCardProps {
   clientReview?: ClientReviewIndexItem;
   onOpenClientReview?: (task: Task) => void;
   onDeleteClientReview?: (review: ClientReviewIndexItem) => Promise<void> | void;
+  clientUpload?: ClientUploadIndexItem;
+  onOpenClientUpload?: (upload: ClientUploadIndexItem) => void;
+  onDeleteClientUpload?: (token: string) => Promise<void> | void;
   apiKey?: string;
   onQuickUpdateTask?: (
     taskId: string,
@@ -119,6 +122,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   clientReview,
   onOpenClientReview,
   onDeleteClientReview,
+  clientUpload,
+  onOpenClientUpload,
+  onDeleteClientUpload,
   apiKey,
   onQuickUpdateTask,
   onEnsureDriveFolder,
@@ -657,6 +663,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             clientReview={clientReview}
             onOpenClientReview={onOpenClientReview}
             onDeleteClientReview={onDeleteClientReview}
+            clientUpload={clientUpload}
+            onOpenClientUpload={onOpenClientUpload}
+            onDeleteClientUpload={onDeleteClientUpload}
             onEdit={onEdit}
             onToggleSubtask={onToggleSubtask}
             apiKey={apiKey}
