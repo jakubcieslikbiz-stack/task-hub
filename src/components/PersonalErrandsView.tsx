@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import type { Task, FixedBillItem, MonthlyBillsData, StickyNoteColor, TaskRecurrence, YearlyGoal, YearlyGoalCategory, Goals2027Tracker, MortgagePaymentRecord, MonthlyReport } from '../types';
 import confetti from 'canvas-confetti';
 import {
@@ -382,6 +382,8 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
 
   // 3 & 4. IKE (1 szt. ETFSP500/mc z bieżącym kursem GPW) & Poduszka finansowa (150 zł/mc)
   const CUSHION_MONTHLY = 150;
+  const goals2027TrackerRef = useRef(goals2027Tracker);
+  goals2027TrackerRef.current = goals2027Tracker;
   const ikeChecked = goals2027Tracker.ikeCheckedMonths || [];
   const cushionChecked = goals2027Tracker.cushionCheckedMonths || [];
 
@@ -426,9 +428,10 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
         }
         const nowIso = data.fetchedAt || new Date().toISOString();
         setEtfLastFetched(nowIso);
-        if (onUpdateGoals2027Tracker && Math.abs(data.price - (goals2027Tracker.ikeLastPrice || 0)) >= 0.01) {
+        const latestTracker = goals2027TrackerRef.current;
+        if (onUpdateGoals2027Tracker && Math.abs(data.price - (latestTracker.ikeLastPrice || 0)) >= 0.01) {
           onUpdateGoals2027Tracker({
-            ...goals2027Tracker,
+            ...latestTracker,
             ikeLastPrice: data.price,
             ikeLastUpdatedAt: nowIso,
           });
@@ -439,7 +442,7 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
     } finally {
       setIsLoadingEtf(false);
     }
-  }, [goals2027Tracker, onUpdateGoals2027Tracker]);
+  }, [onUpdateGoals2027Tracker]);
 
   useEffect(() => {
     fetchEtfQuote();

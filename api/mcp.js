@@ -925,7 +925,7 @@ const MCP_TOOLS = [
   {
     name: 'update_goal_2027',
     description:
-      'Manages 2027 goals and monthly IKE ETFSP500 / financial cushion tracker in TaskHub. Requires MCP_WRITE_API_KEY. Supports dryRun.',
+      'Manages custom 2027 goals in TaskHub. Note: monthly IKE ETFSP500 (set_ike_month) and financial cushion (set_cushion_month) checkmarks are locked to manual-only by Jakub in the TaskHub UI. Requires MCP_WRITE_API_KEY. Supports dryRun.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -4396,23 +4396,19 @@ async function runUpdateGoal2027(args = {}, startedAt) {
     return { updated: true, dryRun: false, goal: updated };
   }
 
-  // Tracker actions: set_ike_month, set_cushion_month, update_ike_stats
+  // Tracker actions: set_ike_month and set_cushion_month are strictly manual-only by Jakub in UI
+  if (action === 'set_ike_month' || action === 'set_cushion_month') {
+    throw new McpValidationError(
+      'Manual-only protection: IKE and Poduszka monthly checkmarks can only be toggled manually by Jakub in the TaskHub UI.'
+    );
+  }
+
   const state = await fetchTaskHubState(['goals_2027_tracker']);
   const tracker = state.get('goals_2027_tracker') && typeof state.get('goals_2027_tracker') === 'object'
     ? { ...state.get('goals_2027_tracker') }
     : { ikeCheckedMonths: [], cushionCheckedMonths: [] };
 
-  if (action === 'set_ike_month' || action === 'set_cushion_month') {
-    const ym = args.month ? String(args.month).trim() : getWarsawToday().ym;
-    if (!isValidMonth(ym)) throw new McpValidationError('"month" must be in YYYY-MM format.');
-    if (typeof args.checked !== 'boolean') throw new McpValidationError('"checked" boolean is required.');
-    const field = action === 'set_ike_month' ? 'ikeCheckedMonths' : 'cushionCheckedMonths';
-    const current = Array.isArray(tracker[field]) ? tracker[field].slice() : [];
-    const next = args.checked
-      ? Array.from(new Set([...current, ym])).sort()
-      : current.filter((m) => m !== ym);
-    tracker[field] = next;
-  } else {
+  {
     if (args.ikeUnits !== undefined) {
       if (typeof args.ikeUnits !== 'number' || !Number.isFinite(args.ikeUnits) || args.ikeUnits < 0) throw new McpValidationError('"ikeUnits" must be >= 0.');
       tracker.ikeUnits = args.ikeUnits;

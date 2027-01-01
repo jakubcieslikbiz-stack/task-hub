@@ -1156,7 +1156,6 @@ export function App() {
   );
 
   const syncGoals2027TrackerToCloud = useCallback(async (updatedTracker: Goals2027Tracker) => {
-    if (isInitialRemoteLoad.current) return;
     try {
       const res = await upsertPrivateState('goals_2027_tracker', updatedTracker);
       if (res.ok) setCloudSynced(true);
@@ -1166,6 +1165,9 @@ export function App() {
   const handleUpdateGoals2027Tracker = useCallback(
     (updatedTracker: Goals2027Tracker) => {
       setGoals2027Tracker(updatedTracker);
+      try {
+        localStorage.setItem('taskhub_goals_2027_tracker', JSON.stringify(updatedTracker));
+      } catch {}
       syncGoals2027TrackerToCloud(updatedTracker);
     },
     [syncGoals2027TrackerToCloud]
