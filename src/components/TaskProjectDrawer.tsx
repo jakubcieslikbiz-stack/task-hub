@@ -150,17 +150,17 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
 
       {/* Main 3-column studio links grid (hidden only for personal errands) */}
       {!isPersonal && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {/* 1. Panel Korekt */}
-          <div className="rounded-xl bg-[#120d0a] border border-[#2a2019] p-3 space-y-2.5 flex flex-col justify-between">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-[#f5ede4] flex items-center gap-1.5">
+          <div className="rounded-xl bg-[#120d0a] border border-[#2a2019] p-3.5 space-y-2.5 flex flex-col justify-between min-w-0 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+              <span className="text-xs font-medium text-[#f5ede4] flex items-center gap-1.5 whitespace-nowrap">
                 <Eye className="w-3.5 h-3.5 text-[#d99b5a] shrink-0" />
                 <span>Panel korekt</span>
               </span>
               {clientReview && (
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[9px] font-mono border shrink-0 ${
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-mono border shrink-0 whitespace-nowrap ${
                     clientReview.status === 'approved'
                       ? 'bg-[#7ec29a]/15 text-[#9ee2b9] border-[#7ec29a]/35'
                       : clientReview.status === 'changes_requested'
@@ -172,7 +172,7 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
                     ? 'Zaakceptowany ✓'
                     : clientReview.status === 'changes_requested'
                     ? `Uwagi (${clientReview.openCommentsCount})`
-                    : `Runda ${clientReview.currentRound} • ${clientReview.shotsCount} ujęć`}
+                    : `R${clientReview.currentRound} • ${clientReview.shotsCount} ujęć`}
                 </span>
               )}
             </div>
@@ -219,11 +219,11 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
           </div>
 
           {/* 2. Dysk Google (Folder główny + 4 podfoldery) */}
-          <div className="rounded-xl bg-[#120d0a] border border-[#2a2019] p-3 space-y-2.5 flex flex-col justify-between">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-[#f5ede4] flex items-center gap-1.5">
-                <FolderOpen className="w-3.5 h-3.5 text-[#7ec29a]" />
-                <span>Dysk Google projektu</span>
+          <div className="rounded-xl bg-[#120d0a] border border-[#2a2019] p-3.5 space-y-2.5 flex flex-col justify-between min-w-0 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+              <span className="text-xs font-medium text-[#f5ede4] flex items-center gap-1.5 whitespace-nowrap">
+                <FolderOpen className="w-3.5 h-3.5 text-[#7ec29a] shrink-0" />
+                <span>Dysk Google</span>
               </span>
               {task.driveFolderUrl && (
                 <a
@@ -325,9 +325,9 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
           </div>
 
           {/* 3. Odbiór materiałów od klienta (/upload) */}
-          <div className="rounded-xl bg-[#120d0a] border border-[#2a2019] p-3 space-y-2.5 flex flex-col justify-between">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-[#f5ede4] flex items-center gap-1.5">
+          <div className="rounded-xl bg-[#120d0a] border border-[#2a2019] p-3.5 space-y-2.5 flex flex-col justify-between min-w-0 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+              <span className="text-xs font-medium text-[#f5ede4] flex items-center gap-1.5 whitespace-nowrap">
                 <UploadCloud className="w-3.5 h-3.5 text-[#7ec29a] shrink-0" />
                 <span>Materiały (/upload)</span>
               </span>

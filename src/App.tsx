@@ -3597,7 +3597,7 @@ export function App() {
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 items-start">
+                <div className="space-y-3">
                   {filteredTasks.map((task) => (
                     <TaskCard
                       key={task.id}
@@ -3642,7 +3642,7 @@ export function App() {
                   Brak zleceń dla wybranego filtra.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 items-start">
+                <div className="space-y-3">
                   {filteredTasks.map((task) => (
                     <TaskCard
                       key={task.id}
