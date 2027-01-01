@@ -35,6 +35,7 @@ interface TaskCardProps {
   onToggleWaitingForFeedback?: (id: string) => void;
   clientReview?: ClientReviewIndexItem;
   onOpenClientReview?: (task: Task) => void;
+  onDeleteClientReview?: (review: ClientReviewIndexItem) => Promise<void> | void;
   apiKey?: string;
   onQuickUpdateTask?: (
     taskId: string,
@@ -117,6 +118,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   onToggleWaitingForFeedback,
   clientReview,
   onOpenClientReview,
+  onDeleteClientReview,
   apiKey,
   onQuickUpdateTask,
   onEnsureDriveFolder,
@@ -654,6 +656,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             task={task}
             clientReview={clientReview}
             onOpenClientReview={onOpenClientReview}
+            onDeleteClientReview={onDeleteClientReview}
             onEdit={onEdit}
             onToggleSubtask={onToggleSubtask}
             apiKey={apiKey}

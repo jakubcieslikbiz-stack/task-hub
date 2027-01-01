@@ -23,12 +23,14 @@ import {
   Link2,
   Sparkles,
   FileText,
+  Trash2,
 } from 'lucide-react';
 
 interface TaskProjectDrawerProps {
   task: Task;
   clientReview?: ClientReviewIndexItem;
   onOpenClientReview?: (task: Task) => void;
+  onDeleteClientReview?: (review: ClientReviewIndexItem) => Promise<void> | void;
   onEdit: (task: Task) => void;
   onToggleSubtask: (taskId: string, subtaskId: string) => void;
   apiKey?: string;
@@ -43,6 +45,7 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
   task,
   clientReview,
   onOpenClientReview,
+  onDeleteClientReview,
   onEdit,
   onToggleSubtask,
   apiKey,
@@ -52,6 +55,19 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
   const [folderError, setFolderError] = useState<string | null>(null);
+  const [confirmDeleteReview, setConfirmDeleteReview] = useState(false);
+  const [isDeletingReview, setIsDeletingReview] = useState(false);
+
+  const handleDeleteReview = async () => {
+    if (!clientReview || !onDeleteClientReview || isDeletingReview) return;
+    setIsDeletingReview(true);
+    try {
+      await onDeleteClientReview(clientReview);
+      setConfirmDeleteReview(false);
+    } finally {
+      setIsDeletingReview(false);
+    }
+  };
 
   const handleEnsureFolder = async () => {
     if (!onEnsureDriveFolder || isCreatingFolder) return;
@@ -172,7 +188,9 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
                     ? 'Zaakceptowany ✓'
                     : clientReview.status === 'changes_requested'
                     ? `Uwagi (${clientReview.openCommentsCount})`
-                    : `R${clientReview.currentRound} • ${clientReview.shotsCount} ujęć`}
+                    : clientReview.shotsCount > 0
+                    ? `R${clientReview.currentRound} • ${clientReview.approvedShotsCount}/${clientReview.shotsCount} ujęć`
+                    : `R${clientReview.currentRound} • 0 ujęć`}
                 </span>
               )}
             </div>
@@ -213,6 +231,43 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
+                  {onDeleteClientReview && (
+                    confirmDeleteReview ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={isDeletingReview}
+                          onClick={handleDeleteReview}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#e07a68]/20 hover:bg-[#e07a68]/30 border border-[#e07a68]/50 text-[10px] font-medium text-[#f5b4a8] transition-colors disabled:opacity-50"
+                          title="Potwierdź usunięcie strony korekt"
+                        >
+                          {isDeletingReview ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3 h-3" />
+                          )}
+                          <span>Usuń?</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isDeletingReview}
+                          onClick={() => setConfirmDeleteReview(false)}
+                          className="px-1.5 py-1 rounded-lg bg-[#1a1410] hover:bg-[#241b15] border border-[#2e231c] text-[10px] text-[#9e8f82] hover:text-[#f5ede4]"
+                        >
+                          Anuluj
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteReview(true)}
+                        className="p-1.5 rounded-lg bg-[#1a1410] hover:bg-[#2a1412] border border-[#2e231c] hover:border-[#e07a68]/45 text-[#8a7c70] hover:text-[#e07a68] transition-colors"
+                        title="Usuń stronę korekt dla tego zlecenia"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )
+                  )}
                 </>
               )}
             </div>

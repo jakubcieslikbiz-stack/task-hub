@@ -18,8 +18,6 @@ import { ClientReviewModal } from './components/ClientReviewModal';
 import { ClientUploadModal } from './components/ClientUploadModal';
 import {
   CLIENT_REVIEWS_INDEX_KEY,
-  createClientReviewForTask,
-  createStandaloneClientReview,
   deleteClientReviewByToken,
   fetchReviewsIndexFromCloud,
   getLocalReviewsIndex,
@@ -2847,6 +2845,12 @@ export function App() {
     }
   }, []);
 
+  const handleDeleteClientReview = useCallback(async (rev: ClientReviewIndexItem) => {
+    const updatedIndex = await deleteClientReviewByToken(rev.token);
+    setClientReviewsIndex(updatedIndex);
+    setReviewModalState((curr) => (curr?.token === rev.token ? null : curr));
+  }, []);
+
   const handleImportReviewCommentsToSubtasks = (taskId: string, comments: string[]) => {
     if (!comments.length) return;
     setTasks((prev) => {
@@ -3287,37 +3291,6 @@ export function App() {
                 window.open(`${window.location.origin}/portfolio`, '_blank');
               }}
               tasks={tasks}
-              clientReviews={clientReviewsIndex}
-              onOpenClientReview={(rev) => openClientReviewByIndex(rev)}
-              onCreateReviewForTask={async (chosenTask) => {
-                const { review: created, index } = await createClientReviewForTask(chosenTask);
-                setClientReviewsIndex(index);
-                setReviewModalState({ task: chosenTask, token: created.token });
-              }}
-              onCreateStandaloneReview={async (projectTitle, clientName) => {
-                const { review: created, index } = await createStandaloneClientReview({
-                  projectTitle,
-                  clientName,
-                });
-                setClientReviewsIndex(index);
-                const placeholderTask: Task = {
-                  id: created.taskId,
-                  title: created.projectTitle,
-                  category: 'work',
-                  priority: 'medium',
-                  status: 'in_progress',
-                  subtasks: [],
-                  createdAt: created.createdAt,
-                };
-                setReviewModalState({ task: placeholderTask, token: created.token });
-              }}
-              onDeleteClientReview={async (rev) => {
-                const updatedIndex = await deleteClientReviewByToken(rev.token);
-                setClientReviewsIndex(updatedIndex);
-                if (reviewModalState?.token === rev.token) {
-                  setReviewModalState(null);
-                }
-              }}
               clientUploads={clientUploadsIndex}
               onOpenClientUpload={(up) => {
                 markClientUploadSeen(up);
@@ -3615,6 +3588,7 @@ export function App() {
                         if (existingRev) markClientReviewSeen(existingRev);
                         setReviewModalState({ task: t, token: existingRev?.token || null });
                       }}
+                      onDeleteClientReview={handleDeleteClientReview}
                       apiKey={apiKey}
                       onQuickUpdateTask={handleQuickUpdateTaskDetails}
                       onEnsureDriveFolder={handleEnsureTaskDriveFolder}
@@ -3660,6 +3634,7 @@ export function App() {
                         if (existingRev) markClientReviewSeen(existingRev);
                         setReviewModalState({ task: t, token: existingRev?.token || null });
                       }}
+                      onDeleteClientReview={handleDeleteClientReview}
                       apiKey={apiKey}
                       onQuickUpdateTask={handleQuickUpdateTaskDetails}
                       onEnsureDriveFolder={handleEnsureTaskDriveFolder}
