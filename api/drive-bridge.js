@@ -470,6 +470,7 @@ export default async function handler(req, res) {
     // Admin-only actions MUST have a valid session JWT from /api/auth
     const ADMIN_DRIVE_ACTIONS = new Set([
       'ping',
+      'ensure_task_folder',
       'sync_task_review_from_drive',
       'sync_all_from_drive',
     ]);
@@ -520,6 +521,147 @@ export default async function handler(req, res) {
       });
 
       return res.status(200).json(result);
+    }
+
+    // 2A. Admin 1-click idempotent creation of the standard Google Drive folder structure for an existing task
+    if (action === 'ensure_task_folder') {
+      const taskId = typeof body.taskId === 'string' ? body.taskId.trim() : '';
+      if (!taskId) {
+        return res.status(400).json({ ok: false, error: 'Brak identyfikatora zlecenia (taskId).' });
+      }
+
+      const driveSettings = await readStateKey(DRIVE_SETTINGS_KEY);
+      if (!driveSettings?.webAppUrl || !driveSettings?.secret) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Dysk Google nie jest jeszcze skonfigurowany w Ustawieniach.',
+        });
+      }
+
+      const tasksRaw = await readStateKey('tasks');
+      const tasksList = Array.isArray(tasksRaw) ? tasksRaw : [];
+      const taskIdx = tasksList.findIndex((t) => t && t.id === taskId);
+      if (taskIdx < 0) {
+        return res.status(404).json({ ok: false, error: 'Nie znaleziono zlecenia.' });
+      }
+
+      const task = tasksList[taskIdx];
+      const existingSubs = task.driveSubfolders && typeof task.driveSubfolders === 'object' ? task.driveSubfolders : {};
+      const hasCompleteSubs = Boolean(
+        existingSubs.dokumentacja &&
+          existingSubs.ujeciaWstepne &&
+          existingSubs.korekty &&
+          existingSubs.ujeciaFinalne
+      );
+
+      if (task.driveFolderUrl && hasCompleteSubs) {
+        return res.status(200).json({
+          ok: true,
+          created: false,
+          alreadyExisted: true,
+          driveFolderUrl: task.driveFolderUrl,
+          driveSubfolders: existingSubs,
+          task,
+        });
+      }
+
+      const clientsRaw = await readStateKey('clients');
+      const clientsList = Array.isArray(clientsRaw) ? clientsRaw : [];
+      const linkedClient = task.clientId ? clientsList.find((c) => c && c.id === task.clientId) : null;
+      const effectiveClientEmail =
+        (typeof task.clientEmail === 'string' && task.clientEmail.trim()) ||
+        (typeof linkedClient?.email === 'string' && linkedClient.email.trim()) ||
+        '';
+      const effectiveClientName =
+        (typeof task.clientName === 'string' && task.clientName.trim()) ||
+        (typeof linkedClient?.name === 'string' && linkedClient.name.trim()) ||
+        '';
+
+      const rootFolderName = driveSettings.rootFolderName || DEFAULT_ROOT_FOLDER;
+      const folderName = sanitizeFolderName(task.title, effectiveClientName, effectiveClientEmail);
+      let existingFolderId = extractFolderIdFromUrl(task.driveFolderUrl || '');
+      let existedOnDrive = Boolean(existingFolderId);
+
+      if (!existingFolderId && folderName) {
+        try {
+          const checkRes = await callAppsScript(driveSettings.webAppUrl, {
+            secret: driveSettings.secret,
+            action: 'list_project_shots',
+            rootFolderName,
+            folderName,
+          });
+          if (checkRes?.ok && checkRes.folderId) {
+            existingFolderId = String(checkRes.folderId);
+            existedOnDrive = true;
+          }
+        } catch {
+          existedOnDrive = false;
+        }
+      }
+
+      const scriptRes = await callAppsScript(driveSettings.webAppUrl, {
+        secret: driveSettings.secret,
+        action: 'init_upload',
+        rootFolderName,
+        folderName,
+        existingFolderId: existingFolderId || '',
+        fileName: '.taskhub_folder_init',
+        mimeType: 'application/octet-stream',
+        fileSize: 1,
+        origin: 'https://task-hub-pied-delta.vercel.app',
+      });
+
+      const resolvedFolderUrl = scriptRes.folderUrl || task.driveFolderUrl || '';
+      const resolvedFolderName = scriptRes.folderName || folderName;
+      const returnedSubs = scriptRes.subfolders && typeof scriptRes.subfolders === 'object' ? scriptRes.subfolders : {};
+      const mergedSubfolders = {
+        ...existingSubs,
+        ...(returnedSubs.dokumentacja ? { dokumentacja: returnedSubs.dokumentacja } : {}),
+        ...(returnedSubs.ujeciaWstepne ? { ujeciaWstepne: returnedSubs.ujeciaWstepne } : {}),
+        ...(returnedSubs.korekty ? { korekty: returnedSubs.korekty } : {}),
+        ...(returnedSubs.ujeciaFinalne ? { ujeciaFinalne: returnedSubs.ujeciaFinalne } : {}),
+      };
+
+      const updatedTask = {
+        ...task,
+        ...(effectiveClientEmail && !task.clientEmail ? { clientEmail: effectiveClientEmail } : {}),
+        ...(resolvedFolderUrl ? { driveFolderUrl: resolvedFolderUrl } : {}),
+        driveSubfolders: mergedSubfolders,
+      };
+      const nextTasks = tasksList.slice();
+      nextTasks[taskIdx] = updatedTask;
+      await upsertStateKey('tasks', nextTasks);
+
+      await emitTaskHubEvent({
+        type: 'drive_folder_ensured',
+        taskId: task.id,
+        projectTitle: task.title,
+        clientName: effectiveClientName || null,
+        driveFolderUrl: resolvedFolderUrl || null,
+        finalsUrl: mergedSubfolders.ujeciaFinalne || null,
+        summary: existedOnDrive
+          ? `Podpięto istniejący folder Dysku Google (${resolvedFolderName}) z panelu TaskHub`
+          : `Utworzono strukturę folderów Dysku Google (${resolvedFolderName}) z panelu TaskHub`,
+        meta: {
+          source: 'panel_ui',
+          created: !existedOnDrive,
+          alreadyExistedOnDrive: existedOnDrive,
+          folderName: resolvedFolderName,
+          driveFolderId: scriptRes.folderId || extractFolderIdFromUrl(resolvedFolderUrl) || null,
+          dokumentacjaFolderId: extractFolderIdFromUrl(mergedSubfolders.dokumentacja || '') || null,
+        },
+      });
+
+      return res.status(200).json({
+        ok: true,
+        created: !existedOnDrive,
+        alreadyExisted: existedOnDrive,
+        folderName: resolvedFolderName,
+        driveFolderId: scriptRes.folderId || extractFolderIdFromUrl(resolvedFolderUrl) || null,
+        driveFolderUrl: resolvedFolderUrl,
+        driveSubfolders: mergedSubfolders,
+        task: updatedTask,
+      });
     }
 
     // 2B. On-demand sync of "Ujęcia wstępne" & "Korekty" from Google Drive into a Task's Client Review

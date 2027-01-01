@@ -11,6 +11,8 @@ import { VoiceTaskDetailsButton } from './VoiceTaskDetailsButton';
 import {
   Eye,
   FolderOpen,
+  FolderPlus,
+  Loader2,
   UploadCloud,
   Copy,
   Check,
@@ -34,6 +36,7 @@ interface TaskProjectDrawerProps {
     taskId: string,
     updates: { price?: number; startDate?: string; dueDate?: string; needsDetails?: boolean }
   ) => void;
+  onEnsureDriveFolder?: (task: Task) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
@@ -44,8 +47,27 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
   onToggleSubtask,
   apiKey,
   onQuickUpdateTask,
+  onEnsureDriveFolder,
 }) => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [isCreatingFolder, setIsCreatingFolder] = useState(false);
+  const [folderError, setFolderError] = useState<string | null>(null);
+
+  const handleEnsureFolder = async () => {
+    if (!onEnsureDriveFolder || isCreatingFolder) return;
+    setIsCreatingFolder(true);
+    setFolderError(null);
+    try {
+      const res = await onEnsureDriveFolder(task);
+      if (res && !res.ok) {
+        setFolderError(res.error || 'Nie udało się utworzyć folderu.');
+      }
+    } catch (err: any) {
+      setFolderError(err?.message || 'Błąd połączenia z Dyskiem Google.');
+    } finally {
+      setIsCreatingFolder(false);
+    }
+  };
 
   const isPersonal = task.category === 'personal';
   const universalUploadUrl = getUniversalUploadPublicUrl();
@@ -277,6 +299,26 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
                     <span>Otwórz folder na Dysku Google</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
+                )}
+              </div>
+            ) : onEnsureDriveFolder ? (
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  disabled={isCreatingFolder}
+                  onClick={handleEnsureFolder}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#7ec29a]/15 hover:bg-[#7ec29a]/25 border border-[#7ec29a]/40 text-[11px] font-medium text-[#9ee2b9] transition-all active:scale-95 disabled:opacity-50"
+                  title="Tworzy na Dysku Google folder projektu oraz 4 podfoldery (Dokumentacja, Ujęcia wstępne, Korekty, Ujęcia finalne)"
+                >
+                  {isCreatingFolder ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <FolderPlus className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isCreatingFolder ? 'Tworzenie...' : 'Utwórz folder na Dysku'}</span>
+                </button>
+                {folderError && (
+                  <p className="text-[10px] text-[#f19b8c]">{folderError}</p>
                 )}
               </div>
             ) : null}

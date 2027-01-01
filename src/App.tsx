@@ -2803,6 +2803,50 @@ export function App() {
     handleSavePortfolio([newItem, ...portfolioProjects]);
   };
 
+  const handleEnsureTaskDriveFolder = useCallback(async (targetTask: Task): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await fetch('/api/drive-bridge', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          action: 'ensure_task_folder',
+          taskId: targetTask.id,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        return { ok: false, error: data?.error || `Błąd serwera (HTTP ${res.status})` };
+      }
+      const nextFolderUrl = data.driveFolderUrl || data.task?.driveFolderUrl;
+      const nextSubfolders = data.driveSubfolders || data.task?.driveSubfolders;
+      const nextEmail = data.task?.clientEmail;
+      if (nextFolderUrl || nextSubfolders) {
+        lastLocalCoreEditAtRef.current = Date.now();
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === targetTask.id
+              ? {
+                  ...t,
+                  ...(nextEmail && !t.clientEmail ? { clientEmail: nextEmail } : {}),
+                  ...(nextFolderUrl ? { driveFolderUrl: nextFolderUrl } : {}),
+                  ...(nextSubfolders ? { driveSubfolders: nextSubfolders } : {}),
+                }
+              : t
+          )
+        );
+      }
+      confetti({
+        particleCount: 45,
+        spread: 60,
+        origin: { y: 0.7 },
+        colors: ['#7ec29a', '#d99b5a', '#f5ede4'],
+      });
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Błąd połączenia z Dyskiem Google.' };
+    }
+  }, []);
+
   const handleImportReviewCommentsToSubtasks = (taskId: string, comments: string[]) => {
     if (!comments.length) return;
     setTasks((prev) => {
@@ -3573,6 +3617,7 @@ export function App() {
                       }}
                       apiKey={apiKey}
                       onQuickUpdateTask={handleQuickUpdateTaskDetails}
+                      onEnsureDriveFolder={handleEnsureTaskDriveFolder}
                     />
                   ))}
                 </div>
@@ -3617,6 +3662,7 @@ export function App() {
                       }}
                       apiKey={apiKey}
                       onQuickUpdateTask={handleQuickUpdateTaskDetails}
+                      onEnsureDriveFolder={handleEnsureTaskDriveFolder}
                     />
                   ))}
                 </div>

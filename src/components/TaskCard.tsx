@@ -39,6 +39,7 @@ interface TaskCardProps {
     taskId: string,
     updates: { price?: number; startDate?: string; dueDate?: string; needsDetails?: boolean }
   ) => void;
+  onEnsureDriveFolder?: (task: Task) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const PRIORITY_CONFIG: Record<Priority, { label: string; color: string; badge: string }> = {
@@ -117,6 +118,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   onOpenClientReview,
   apiKey,
   onQuickUpdateTask,
+  onEnsureDriveFolder,
 }) => {
   const [showSubtasks, setShowSubtasks] = useState(false);
   const [showProjectDrawer, setShowProjectDrawer] = useState(false);
@@ -642,6 +644,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             onToggleSubtask={onToggleSubtask}
             apiKey={apiKey}
             onQuickUpdateTask={onQuickUpdateTask}
+            onEnsureDriveFolder={onEnsureDriveFolder}
           />
         </div>
       )}
