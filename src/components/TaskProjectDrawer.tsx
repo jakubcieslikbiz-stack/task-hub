@@ -133,12 +133,12 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
           <div className="rounded-xl bg-[#120d0a] border border-[#2a2019] p-3 space-y-2.5 flex flex-col justify-between">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-[#f5ede4] flex items-center gap-1.5">
-                <Eye className="w-3.5 h-3.5 text-[#d99b5a]" />
-                <span>Panel korekt klienta</span>
+                <Eye className="w-3.5 h-3.5 text-[#d99b5a] shrink-0" />
+                <span>Panel korekt</span>
               </span>
-              {clientReview ? (
+              {clientReview && (
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[9px] font-mono border ${
+                  className={`px-2 py-0.5 rounded-full text-[9px] font-mono border shrink-0 ${
                     clientReview.status === 'approved'
                       ? 'bg-[#7ec29a]/15 text-[#9ee2b9] border-[#7ec29a]/35'
                       : clientReview.status === 'changes_requested'
@@ -152,8 +152,6 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
                     ? `Uwagi (${clientReview.openCommentsCount})`
                     : `Runda ${clientReview.currentRound} • ${clientReview.shotsCount} ujęć`}
                 </span>
-              ) : (
-                <span className="text-[10px] text-[#7a6b5e]">Brak strony</span>
               )}
             </div>
 
@@ -281,21 +279,16 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
                   </a>
                 )}
               </div>
-            ) : (
-              <p className="text-[11px] text-[#7a6b5e]">
-                Folder utworzy się automatycznie, gdy klient prześle materiały przez link obok.
-              </p>
-            )}
+            ) : null}
           </div>
 
           {/* 3. Odbiór materiałów od klienta (/upload) */}
           <div className="rounded-xl bg-[#120d0a] border border-[#2a2019] p-3 space-y-2.5 flex flex-col justify-between">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-[#f5ede4] flex items-center gap-1.5">
-                <UploadCloud className="w-3.5 h-3.5 text-[#7ec29a]" />
-                <span>Link na materiały (/upload)</span>
+                <UploadCloud className="w-3.5 h-3.5 text-[#7ec29a] shrink-0" />
+                <span>Materiały (/upload)</span>
               </span>
-              <span className="text-[10px] font-mono text-[#8a7c70]">Uniwersalny</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
