@@ -2,17 +2,13 @@ import React, { useState } from 'react';
 import type { Task, Priority, Status, ClientReviewIndexItem } from '../types';
 import { CATEGORIES } from '../data/initialData';
 import { getInitialPreviewsInfo } from '../utils/initialPreviews';
-import { sendTaskReminderEmail, formatScheduledReminder } from '../lib/email';
 import {
   Pencil,
   Trash2,
   Check,
   ChevronDown,
   ChevronRight,
-  Mail,
-  Loader2,
   Plus,
-  Clock,
   MessageSquare,
   RotateCcw,
   Eye,
@@ -144,8 +140,6 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   onQuickUpdateTask,
 }) => {
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
-  const [sendingEmailId, setSendingEmailId] = useState<string | null>(null);
-  const [emailSentStatus, setEmailSentStatus] = useState<Record<string, boolean>>({});
   const now = new Date();
   const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
@@ -178,32 +172,6 @@ export const TaskTable: React.FC<TaskTableProps> = ({
     }
     if (onTogglePaid) {
       onTogglePaid(task.id);
-    }
-  };
-
-  const handleQuickSendEmail = async (task: Task) => {
-    setSendingEmailId(task.id);
-    const res = await sendTaskReminderEmail({
-      title: task.title,
-      dueDate: task.dueDate,
-      dueTime: task.dueTime,
-      reminderTime: task.reminderTime,
-      forceImmediate: true,
-      price: task.price,
-      priority: task.priority,
-      category: task.category,
-      notes: task.notes,
-      description: task.description,
-      subtasks: task.subtasks.map((s) => s.title),
-    });
-    setSendingEmailId(null);
-    if (res.success) {
-      setEmailSentStatus((prev) => ({ ...prev, [task.id]: true }));
-      setTimeout(() => {
-        setEmailSentStatus((prev) => ({ ...prev, [task.id]: false }));
-      }, 3500);
-    } else {
-      alert(`Błąd wysyłki e-mail: ${res.error || 'Nieznany błąd'}`);
     }
   };
 
@@ -606,52 +574,6 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                               }`}
                             >
                               <Eye className="w-3.5 h-3.5" />
-                            </button>
-                          );
-                        })()}
-                        {/* Ikona koperty / zaplanowanego powiadomienia */}
-                        {(() => {
-                          const isScheduled = Boolean(
-                            task.remindByEmail && task.emailReminderScheduledAt && !task.emailReminderSentAt
-                          );
-                          const isSent = Boolean(task.emailReminderSentAt);
-
-                          const tooltip = emailSentStatus[task.id]
-                            ? 'Wysłano przypomnienie e-mail!'
-                            : isScheduled
-                            ? `⏱️ Zaplanowano wysyłkę na: ${formatScheduledReminder(
-                                new Date(task.emailReminderScheduledAt!)
-                              )}. Kliknij, aby wysłać natychmiast.`
-                            : isSent
-                            ? `✓ Przypomnienie e-mail wysłane (${new Date(task.emailReminderSentAt!).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}). Kliknij, aby wysłać ponownie.`
-                            : 'Wyślij przypomnienie e-mail';
-
-                          return (
-                            <button
-                              onClick={() => handleQuickSendEmail(task)}
-                              disabled={sendingEmailId === task.id}
-                              title={tooltip}
-                              className={`p-1.5 rounded-lg transition-all active:scale-90 disabled:opacity-50 ${
-                                emailSentStatus[task.id]
-                                  ? 'bg-[#7ec29a]/20 text-[#7ec29a]'
-                                  : isScheduled
-                                  ? 'bg-[#d99b5a]/15 text-[#d99b5a] hover:bg-[#d99b5a]/25 border border-[#d99b5a]/30'
-                                  : isSent
-                                  ? 'bg-[#7ec29a]/10 text-[#7ec29a] hover:bg-[#7ec29a]/20'
-                                  : 'text-[#9e8f82] hover:text-[#7ec29a] hover:bg-[#251b14]'
-                              }`}
-                            >
-                              {sendingEmailId === task.id ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#d99b5a]" />
-                              ) : emailSentStatus[task.id] ? (
-                                <Check className="w-3.5 h-3.5 text-[#7ec29a]" />
-                              ) : isScheduled ? (
-                                <Clock className="w-3.5 h-3.5 text-[#d99b5a] animate-pulse" />
-                              ) : isSent ? (
-                                <Check className="w-3.5 h-3.5 text-[#7ec29a]" />
-                              ) : (
-                                <Mail className="w-3.5 h-3.5" />
-                              )}
                             </button>
                           );
                         })()}

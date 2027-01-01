@@ -28,7 +28,6 @@ import {
   Volume2,
   VolumeX,
   Mail,
-  Bell,
   Mic,
   FolderOpen,
   ExternalLink,
@@ -38,7 +37,6 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import { RemindersScheduleView } from './RemindersScheduleView';
 import { MonthlyReportModal } from './MonthlyReportModal';
 import { calculateMonthlyBillsSummary, DEFAULT_FIXED_BILLS } from '../data/fixedBills';
 import {
@@ -74,7 +72,6 @@ import {
   backendChangePassword,
   type AuthCredentials,
 } from '../lib/auth';
-import { getAuthHeaders } from '../lib/cloudState';
 import {
   getStoredResendKey,
   setStoredResendKey,
@@ -143,9 +140,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   monthlyBills = {},
   monthlyReports,
   clientsCount = 0,
-  onUpdateTask,
-  onAddTask,
-  onNavigateToPersonal,
+  onUpdateTask: _onUpdateTask,
+  onAddTask: _onAddTask,
+  onNavigateToPersonal: _onNavigateToPersonal,
   onNavigateToClients,
 }) => {
   // Monthly Reports Archive (moved from FinancesView to SettingsView)
@@ -230,14 +227,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showResendKey, setShowResendKey] = useState(false);
   const [recipientEmailInput, setRecipientEmailInput] = useState(() => getStoredRecipientEmail());
   const [isTestingEmail, setIsTestingEmail] = useState(false);
-  const [isSendingBrief, setIsSendingBrief] = useState(false);
-  const [morningBriefEnabled, setMorningBriefEnabled] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('taskhub_morning_brief_enabled') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [morningBriefEnabled] = useState<boolean>(false);
   const [uploadEmailEnabled, setUploadEmailEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem('taskhub_upload_email_enabled') !== 'false';
@@ -439,18 +429,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  const handleToggleMorningBrief = async (enabled: boolean) => {
-    setMorningBriefEnabled(enabled);
-    try {
-      localStorage.setItem('taskhub_morning_brief_enabled', String(enabled));
-    } catch {}
-    syncEmailSettingsToCloud(
-      resendKeyInput.trim() || undefined,
-      recipientEmailInput.trim() || undefined,
-      enabled
-    );
-  };
-
   const handleToggleUploadEmail = (enabled: boolean) => {
     setUploadEmailEnabled(enabled);
     try {
@@ -475,36 +453,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       morningBriefEnabled,
       { uploadEmailEnabled, reviewFeedbackEmailEnabled: enabled }
     );
-  };
-
-  const handleSendMorningBriefNow = async () => {
-    setIsSendingBrief(true);
-    setEmailStatus({ type: null, message: '' });
-    try {
-      const res = await fetch('/api/cron-morning-brief?force=true', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success) {
-        setEmailStatus({
-          type: 'success',
-          message: `Poranny Briefing wysłany na adres: ${data.recipient || recipientEmailInput}!`,
-        });
-      } else {
-        setEmailStatus({
-          type: 'error',
-          message: data.error || `Błąd wysyłki briefingu (HTTP ${res.status})`,
-        });
-      }
-    } catch (err: any) {
-      setEmailStatus({
-        type: 'error',
-        message: err?.message || 'Błąd połączenia z serwerem briefingu.',
-      });
-    } finally {
-      setIsSendingBrief(false);
-    }
   };
 
   const handleSaveEmailSettings = () => {
@@ -1102,45 +1050,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <Check className="w-3.5 h-3.5" />
                   <span>Zapisz e-mail</span>
                 </button>
-              </div>
-
-              {/* Codzienny Poranny Briefing o 8:30 */}
-              <div className="pt-3 mt-3 border-t border-[#261d17] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <span className="block text-[11px] font-mono text-[#d99b5a] uppercase">
-                    ☕ Poranny Briefing — codziennie 8:30
-                  </span>
-                  <p className="text-[11px] text-[#7a6b5e] mt-0.5">
-                    Deadliny, uwagi klientów, zaległe płatności i rachunki prosto na maila
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleSendMorningBriefNow}
-                    disabled={isSendingBrief}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-medium bg-[#1f1712] hover:bg-[#2b2018] text-[#f1c38e] border border-[#3a2c22] transition-colors disabled:opacity-50"
-                  >
-                    {isSendingBrief ? <Loader2 className="w-3 h-3 animate-spin" /> : <Mail className="w-3 h-3" />}
-                    <span>Wyślij teraz</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleMorningBrief(!morningBriefEnabled)}
-                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 transition-colors ${
-                      morningBriefEnabled
-                        ? 'bg-[#7ec29a] border-[#7ec29a]'
-                        : 'bg-[#251b14] border-[#3d2f24]'
-                    }`}
-                    title={morningBriefEnabled ? 'Wyłącz Poranny Briefing e-mail' : 'Włącz Poranny Briefing e-mail'}
-                  >
-                    <span
-                      className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition mt-[2px] ${
-                        morningBriefEnabled ? 'translate-x-5' : 'translate-x-0.5'
-                      }`}
-                    />
-                  </button>
-                </div>
               </div>
 
               {/* Przełączniki wyciszania maili (gdy powiadomienia przejmuje Meta Muse) */}
@@ -1996,29 +1905,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
         </div>
       </div>
-
-      {/* OSOBNA SEKCJA: HARMONOGRAM POWIADOMIEŃ */}
-      {onUpdateTask && onAddTask && (
-        <div className="pt-6 border-t border-[#2e231c]/70 space-y-4">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-[#2a1e16] border border-[#d99b5a]/40 flex items-center justify-center text-[#d99b5a] shadow-sm">
-              <Bell className="w-4 h-4" />
-            </div>
-            <h2 className="text-lg font-light text-[#f5ede4]">
-              Harmonogram Powiadomień
-            </h2>
-          </div>
-
-          <RemindersScheduleView
-            tasks={tasks}
-            fixedBills={fixedBills}
-            monthlyBills={monthlyBills}
-            onUpdateTask={onUpdateTask}
-            onAddTask={onAddTask}
-            onNavigateToPersonal={onNavigateToPersonal}
-          />
-        </div>
-      )}
 
       <MonthlyReportModal
         isOpen={isReportModalOpen}

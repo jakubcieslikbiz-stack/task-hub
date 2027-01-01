@@ -35,7 +35,6 @@ import {
   getLocalUploadsIndex,
   saveLocalUploadsIndex,
 } from './lib/clientUpload';
-import { getUnpaidCompletedOrders } from './lib/paymentReminders';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AiTaskModal } from './components/AiTaskModal';
 import { ConnectPhoneModal } from './components/ConnectPhoneModal';
@@ -470,13 +469,6 @@ export function App() {
       return raw ? JSON.parse(raw) : {};
     } catch {
       return {};
-    }
-  });
-  const [dismissedOverdueBannerDate, setDismissedOverdueBannerDate] = useState<string>(() => {
-    try {
-      return localStorage.getItem('taskhub_dismissed_overdue_banner_date') || '';
-    } catch {
-      return '';
     }
   });
   const [isPhoneModalOpen, setIsPhoneModalOpen] = useState(false);
@@ -2810,13 +2802,6 @@ export function App() {
     handleSavePortfolio([newItem, ...portfolioProjects]);
   };
 
-  const overdueUnpaidOrders = React.useMemo(() => {
-    return getUnpaidCompletedOrders(tasks).filter((u) => u.isOverdue);
-  }, [tasks]);
-  const todayDateKey = new Date().toISOString().slice(0, 10);
-  const showOverduePaymentsBanner =
-    overdueUnpaidOrders.length > 0 && dismissedOverdueBannerDate !== todayDateKey;
-
   const handleImportReviewCommentsToSubtasks = (taskId: string, comments: string[]) => {
     if (!comments.length) return;
     setTasks((prev) => {
@@ -3140,47 +3125,6 @@ export function App() {
                   </div>
                 );
               })}
-            </div>
-          )}
-
-          {/* Overdue Unpaid Orders Alert Banner (Pilnowacz płatności) */}
-          {showOverduePaymentsBanner && currentView !== 'finances' && (
-            <div className="mb-4 p-3.5 sm:p-4 rounded-2xl bg-[#241310]/85 border border-[#e07a68]/40 text-[#f5ede4] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xl animate-in fade-in duration-300">
-              <div className="flex items-start sm:items-center gap-2.5 text-xs min-w-0">
-                <span className="text-base shrink-0">💸</span>
-                <div className="min-w-0">
-                  <span className="font-semibold text-[#f5ede4]">
-                    Pilnowacz płatności: {overdueUnpaidOrders.length}{' '}
-                    {overdueUnpaidOrders.length === 1 ? 'zakończone zlecenie czeka' : 'zakończone zlecenia czekają'} na przelew
-                  </span>
-                  <span className="text-[#f5b4a8] ml-2 font-mono text-[11px] privacy-mask">
-                    ({overdueUnpaidOrders.reduce((s, u) => s + (Number(u.task.price) || 0), 0).toLocaleString('pl-PL')} zł)
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setCurrentView('finances')}
-                  className="px-3.5 py-1.5 rounded-full bg-[#f5ede4] hover:bg-white text-[#120e0a] text-xs font-semibold shadow-sm transition-all active:scale-95"
-                >
-                  Wyślij przypomnienie →
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDismissedOverdueBannerDate(todayDateKey);
-                    try {
-                      localStorage.setItem('taskhub_dismissed_overdue_banner_date', todayDateKey);
-                    } catch {}
-                  }}
-                  className="p-1.5 rounded-lg text-[#9e8f82] hover:text-[#f5ede4] transition-colors"
-                  title="Ukryj na dziś"
-                >
-                  ✕
-                </button>
-              </div>
             </div>
           )}
 

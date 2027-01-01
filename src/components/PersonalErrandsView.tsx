@@ -11,12 +11,6 @@ import {
   getEffectiveBillAmount,
 } from '../data/fixedBills';
 import {
-  sendTaskReminderEmail,
-  calculateReminderTimestamp,
-  extractReminderOffsetFromText,
-  formatScheduledReminder,
-} from '../lib/email';
-import {
   Home,
   Zap,
   Receipt,
@@ -214,7 +208,6 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
   const [newStickyTime, setNewStickyTime] = useState('');
   const [newStickyNotes, setNewStickyNotes] = useState('');
   const [newStickyColor, setNewStickyColor] = useState<StickyNoteColor>('honey');
-  const [newStickyEmailReminder, setNewStickyEmailReminder] = useState(false);
   const [newStickyRecurrence, setNewStickyRecurrence] = useState<TaskRecurrence | ''>('');
 
   // New custom fixed bill modal state
@@ -718,52 +711,12 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
   };
 
   // Add new sticky note
-  const handleCreateStickyNote = async (e: React.FormEvent) => {
+  const handleCreateStickyNote = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newStickyTitle.trim()) return;
 
     const trimmedTitle = newStickyTitle.trim();
     const trimmedNotes = newStickyNotes.trim();
-    const hasReminderPhrase =
-      /przypom/i.test(trimmedNotes) ||
-      /przypom/i.test(trimmedTitle) ||
-      /powiadom/i.test(trimmedNotes) ||
-      extractReminderOffsetFromText(trimmedNotes) !== null ||
-      extractReminderOffsetFromText(trimmedTitle) !== null;
-
-    const shouldRemind = newStickyEmailReminder || hasReminderPhrase;
-    let scheduledIso: string | undefined = undefined;
-    let reminderId: string | undefined = undefined;
-
-    if (shouldRemind) {
-      const todayStr = new Date().toISOString().split('T')[0];
-      const targetDate = calculateReminderTimestamp({
-        dueDate: newStickyDate || todayStr,
-        dueTime: newStickyTime || undefined,
-        notes: trimmedNotes || trimmedTitle,
-      });
-
-      if (targetDate && targetDate.getTime() > Date.now()) {
-        scheduledIso = targetDate.toISOString();
-        try {
-          const res = await sendTaskReminderEmail({
-            title: trimmedTitle,
-            dueDate: newStickyDate || todayStr,
-            dueTime: newStickyTime || undefined,
-            notes: trimmedNotes || undefined,
-            scheduledAt: scheduledIso,
-            category: 'personal',
-          });
-          if (res.success) {
-            reminderId = res.id;
-            setAlertNotice(`Zaplanowano przypomnienie e-mail na ${formatScheduledReminder(targetDate)}!`);
-            setTimeout(() => setAlertNotice(null), 4000);
-          }
-        } catch (err) {
-          console.error('Error scheduling sticky reminder:', err);
-        }
-      }
-    }
 
     onAddTask({
       name: trimmedTitle,
@@ -772,11 +725,8 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
       dueTime: newStickyTime || undefined,
       notes: trimmedNotes || undefined,
       priority: 'medium',
-      remindByEmail: shouldRemind,
       recurrence: newStickyRecurrence || undefined,
       stickyColor: newStickyColor,
-      emailReminderScheduledAt: scheduledIso,
-      emailReminderId: reminderId,
     });
 
     setNewStickyTitle('');
@@ -784,7 +734,6 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
     setNewStickyTime('');
     setNewStickyNotes('');
     setNewStickyColor('honey');
-    setNewStickyEmailReminder(false);
     setNewStickyRecurrence('');
     setIsAddingSticky(false);
   };
@@ -1340,16 +1289,6 @@ export const PersonalErrandsView: React.FC<PersonalErrandsViewProps> = ({
                       );
                     })}
                   </div>
-
-                  <label className="flex items-center gap-1.5 text-[11px] text-[#9e8f82] cursor-pointer hover:text-[#f5ede4]">
-                    <input
-                      type="checkbox"
-                      checked={newStickyEmailReminder}
-                      onChange={(e) => setNewStickyEmailReminder(e.target.checked)}
-                      className="rounded border-[#382b20] bg-[#120e0a] text-[#d99b5a] focus:ring-0"
-                    />
-                    <span>E-mail</span>
-                  </label>
                 </div>
 
                 <div className="flex items-center gap-1.5">

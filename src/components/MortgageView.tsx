@@ -15,7 +15,6 @@ import {
   calculateInstallmentBreakdownHistory,
 } from '../lib/mortgage';
 import confetti from 'canvas-confetti';
-import { sendTaskReminderEmail } from '../lib/email';
 import {
   Landmark,
   Target,
@@ -32,7 +31,6 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Bell,
-  Mail,
 } from 'lucide-react';
 import {
   MORTGAGE_OVERPAYMENT_BILL_ID,
@@ -124,48 +122,12 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  const [isSendingReminder, setIsSendingReminder] = useState(false);
-
   // Sprawdzenie czy dziś jest ostatni dzień miesiąca lub przedostatni
   const isMonthEnd = useMemo(() => {
     const nowDate = new Date();
     const daysInMonth = new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 0).getDate();
     return nowDate.getDate() >= daysInMonth - 1;
   }, []);
-
-  // Ręczne natychmiastowe wysłanie przypomnienia o dyspozycji na e-mail
-  const handleSendReminderEmail = async () => {
-    setIsSendingReminder(true);
-    const nowDate = new Date();
-    const curYear = nowDate.getFullYear();
-    const curMonth = nowDate.getMonth();
-    const daysInMonth = new Date(curYear, curMonth + 1, 0).getDate();
-    const targetOverpayment = config.targetMonthlyOverpayment || 4670;
-
-    try {
-      const res = await sendTaskReminderEmail({
-        title: 'Dyspozycja nadpłaty kredytu (Bank Pekao)',
-        subject: `🏦 [Ważne] Dzisiaj ostatni dzień miesiąca – złóż dyspozycję nadpłaty kredytu!`,
-        dueDate: `${curYear}-${String(curMonth + 1).padStart(2, '0')}-${daysInMonth}`,
-        dueTime: '10:00',
-        description: `Cześć Jakub! Pamiętaj o złożeniu w banku Pekao dyspozycji wcześniejszej częściowej spłaty (nadpłaty) kapitału w kwocie bazowej ok. ${targetOverpayment.toLocaleString('pl-PL')} zł. Rata bankowa (${config.regularInstallment.toLocaleString('pl-PL')} zł) pobierze się automatycznie.`,
-        price: targetOverpayment,
-        category: 'Kredyt & Finanse',
-        notes: 'Złożenie dyspozycji nadpłaty kapitału w aplikacji Pekao24 lub w serwisie internetowym Pekao.',
-        forceImmediate: true,
-      });
-
-      if (res.success) {
-        showToast('Wysłano powiadomienie e-mail o dyspozycji nadpłaty na Twój adres!');
-      } else {
-        showToast(`Błąd wysyłki: ${res.error || 'Nie udało się wysłać'}`);
-      }
-    } catch (e: any) {
-      showToast(`Błąd: ${e.message}`);
-    } finally {
-      setIsSendingReminder(false);
-    }
-  };
 
   // Aktualny miesiąc
   const now = new Date();
@@ -463,18 +425,6 @@ export const MortgageView: React.FC<MortgageViewProps> = ({
                 Złóż dyspozycję w Pekao24 na kwotę <strong className="text-[#7ec29a] font-mono">{baseTarget.toLocaleString('pl-PL')} zł</strong> (baza). Rata stała ({config.regularInstallment.toLocaleString('pl-PL')} zł) pobiera się w tle.
               </p>
             </div>
-          </div>
-          <div className="flex items-center gap-2 self-end md:self-center flex-shrink-0">
-            <button
-              type="button"
-              onClick={handleSendReminderEmail}
-              disabled={isSendingReminder}
-              className="px-3.5 py-2 rounded-2xl bg-[#2a1e16] hover:bg-[#382b20] text-[#f1c38e] text-xs font-mono border border-[#d99b5a]/30 transition-all flex items-center gap-1.5 active:scale-95 disabled:opacity-50"
-              title="Wyślij powiadomienie e-mail na Twój adres"
-            >
-              <Mail className="w-3.5 h-3.5 text-[#d99b5a]" />
-              <span>{isSendingReminder ? 'Wysyłanie...' : 'Wyślij mail teraz'}</span>
-            </button>
           </div>
         </div>
       )}

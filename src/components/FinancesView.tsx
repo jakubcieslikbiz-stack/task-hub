@@ -9,23 +9,12 @@ import {
   ChevronDown,
   FileText,
   Flag,
-  Mail,
-  Copy,
-  Check,
-  AlertCircle,
   Clock,
 } from 'lucide-react';
 import {
   getStoredMonthlyReports,
   POLISH_MONTH_NAMES
 } from '../lib/monthlyReport';
-import {
-  buildPaymentReminderEmail,
-  getPaymentOverdueThreshold,
-  getUnpaidCompletedOrders,
-  setPaymentOverdueThreshold,
-  type PaymentReminderTone,
-} from '../lib/paymentReminders';
 import { MonthlyReportModal } from './MonthlyReportModal';
 import { CloseMonthModal } from './CloseMonthModal';
 
@@ -52,7 +41,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
   onToggleInvoicePaid,
   onSaveCosts: _onSaveCosts,
   onCloseMonth,
-  onTogglePaid,
+  onTogglePaid: _onTogglePaid,
 }) => {
   const now = new Date();
   const [currentYear, setCurrentYear] = useState(now.getFullYear());
@@ -65,12 +54,6 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
   const [activeReport, setActiveReport] = useState<MonthlyReport | null>(null);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [isCloseMonthModalOpen, setIsCloseMonthModalOpen] = useState(false);
-
-  // Payment Reminder Watcher state
-  const [overdueThreshold, setOverdueThreshold] = useState<number>(() => getPaymentOverdueThreshold());
-  const [reminderTaskId, setReminderTaskId] = useState<string | null>(null);
-  const [reminderTone, setReminderTone] = useState<PaymentReminderTone>('polite');
-  const [copiedReminderId, setCopiedReminderId] = useState<string | null>(null);
 
   useEffect(() => {
     if (monthlyReports && monthlyReports.length > 0) {
@@ -197,10 +180,6 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
       ? archivedCosts
       : fallbackCosts;
   const netProfit = Math.round((earnings - totalCosts) * 100) / 100;
-
-  // --- Pilnowacz Płatności (wszystkie zrobione, nieopłacone zlecenia) ---
-  const unpaidCompletedList = getUnpaidCompletedOrders(tasks, overdueThreshold);
-  const overdueUnpaidCount = unpaidCompletedList.filter((u) => u.isOverdue).length;
 
   // Animated counters for KPI boxes
   const animTotalValue = useAnimatedCounter(totalValue, 1000);
@@ -335,205 +314,6 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
           </div>
         </div>
       </div>
-
-      {/* PILNOWACZ PŁATNOŚCI (Zrobione, ale jeszcze nieopłacone zlecenia + 1-klik przypomnienie) */}
-      {unpaidCompletedList.length > 0 && (
-        <div
-          className={`glass-panel rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 border ${
-            overdueUnpaidCount > 0 ? 'border-[#e07a68]/40' : 'border-[#d99b5a]/30'
-          }`}
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#2e231c]">
-            <div className="flex items-center gap-3">
-              <div
-                className={`w-9 h-9 rounded-2xl flex items-center justify-center shrink-0 ${
-                  overdueUnpaidCount > 0
-                    ? 'bg-[#e07a68]/15 border border-[#e07a68]/35 text-[#f19b8c]'
-                    : 'bg-[#d99b5a]/15 border border-[#d99b5a]/35 text-[#d99b5a]'
-                }`}
-              >
-                <AlertCircle className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="text-sm font-semibold text-[#f5ede4] flex items-center gap-2 flex-wrap">
-                  <span>Pilnowacz płatności ({unpaidCompletedList.length})</span>
-                  {overdueUnpaidCount > 0 && (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#e07a68]/20 text-[#f5b4a8] border border-[#e07a68]/40">
-                      {overdueUnpaidCount} po terminie ({overdueThreshold}+ dni)
-                    </span>
-                  )}
-                </h3>
-                <p className="text-[11px] text-[#9e8f82]">
-                  Zlecenia oznaczone jako Gotowe, które nadal czekają na przelew od klienta.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 text-[10px] font-mono self-start sm:self-auto">
-              <span className="text-[#8a7c70]">Alert po:</span>
-              {([7, 14] as const).map((days) => (
-                <button
-                  key={days}
-                  type="button"
-                  onClick={() => {
-                    setOverdueThreshold(days);
-                    setPaymentOverdueThreshold(days);
-                  }}
-                  className={`px-2.5 py-1 rounded-full border transition-colors ${
-                    overdueThreshold === days
-                      ? 'bg-[#d99b5a] border-[#d99b5a] text-[#120d0a] font-bold'
-                      : 'bg-[#1a1410] border-[#2e231c] text-[#9e8f82] hover:text-[#f5ede4]'
-                  }`}
-                >
-                  {days} dniach
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2.5">
-            {unpaidCompletedList.map(({ task, daysSinceCompleted, isOverdue }) => {
-              const isExpanded = reminderTaskId === task.id;
-              const emailDraft = buildPaymentReminderEmail(task, daysSinceCompleted, reminderTone);
-
-              return (
-                <div
-                  key={task.id}
-                  className={`rounded-2xl border p-3.5 transition-all space-y-3 ${
-                    isOverdue
-                      ? 'bg-[#221210]/70 border-[#e07a68]/40'
-                      : 'bg-[#140f0c]/80 border-[#2c221b]'
-                  }`}
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-medium text-[#f5ede4] truncate">{task.title}</span>
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono ${
-                            isOverdue
-                              ? 'bg-[#e07a68]/20 text-[#f5b4a8] border border-[#e07a68]/40 font-semibold'
-                              : 'bg-[#241b14] text-[#d99b5a] border border-[#3a2c22]'
-                          }`}
-                        >
-                          <Clock className="w-2.5 h-2.5" />
-                          {daysSinceCompleted === 0
-                            ? 'Ukończone dziś'
-                            : daysSinceCompleted === 1
-                            ? '1 dzień bez przelewu'
-                            : `${daysSinceCompleted} dni bez przelewu`}
-                        </span>
-                      </div>
-                      <span className="text-[11px] font-mono text-[#9e8f82] privacy-mask mt-0.5 block">
-                        Kwota: <strong className="text-[#f5ede4]">{task.price ? `${task.price.toLocaleString('pl-PL')} zł` : '—'}</strong>
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReminderTaskId(isExpanded ? null : task.id);
-                          setReminderTone(daysSinceCompleted >= 14 ? 'firm' : 'polite');
-                        }}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-all ${
-                          isExpanded
-                            ? 'bg-[#d99b5a] border-[#d99b5a] text-[#120d0a] font-semibold'
-                            : 'bg-[#1f1712] hover:bg-[#2a1f18] border-[#3a2c22] text-[#f1c38e]'
-                        }`}
-                      >
-                        <Mail className="w-3.5 h-3.5" />
-                        <span>Przypomnienie e-mail</span>
-                      </button>
-
-                      {onTogglePaid && (
-                        <button
-                          type="button"
-                          onClick={() => onTogglePaid(task.id)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#7ec29a]/15 hover:bg-[#7ec29a]/25 border border-[#7ec29a]/40 text-xs font-medium text-[#9ee2b9] transition-all"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Opłacone</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {isExpanded && (
-                    <div className="pt-3 border-t border-[#2d221b] space-y-2.5 animate-in fade-in duration-150">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="text-[10px] font-mono uppercase text-[#d99b5a]">
-                          Temat: {emailDraft.subject}
-                        </span>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setReminderTone('polite')}
-                            className={`px-2.5 py-1 rounded-full text-[10px] font-mono ${
-                              reminderTone === 'polite'
-                                ? 'bg-[#f5ede4] text-[#120d0a] font-semibold'
-                                : 'bg-[#1a1410] text-[#9e8f82] border border-[#2e231c]'
-                            }`}
-                          >
-                            Uprzejme
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setReminderTone('firm')}
-                            className={`px-2.5 py-1 rounded-full text-[10px] font-mono ${
-                              reminderTone === 'firm'
-                                ? 'bg-[#f5ede4] text-[#120d0a] font-semibold'
-                                : 'bg-[#1a1410] text-[#9e8f82] border border-[#2e231c]'
-                            }`}
-                          >
-                            Stanowcze
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="p-3 rounded-xl bg-[#0c0907] border border-[#2a211b] text-xs text-[#e5d9cc] whitespace-pre-wrap leading-relaxed">
-                        {emailDraft.body}
-                      </div>
-
-                      <div className="flex items-center justify-end gap-2 flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard.writeText(emailDraft.body);
-                            setCopiedReminderId(task.id);
-                            setTimeout(() => setCopiedReminderId(null), 2500);
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#f5ede4] hover:bg-white text-[#120d0a] text-xs font-semibold transition-all"
-                        >
-                          {copiedReminderId === task.id ? (
-                            <Check className="w-3.5 h-3.5 text-[#1f6a40]" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                          <span>{copiedReminderId === task.id ? 'Skopiowano!' : 'Kopiuj treść'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&su=${encodeURIComponent(
-                              emailDraft.subject
-                            )}&body=${encodeURIComponent(emailDraft.body)}`;
-                            window.open(gmailUrl, '_blank', 'noopener,noreferrer');
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#7ec29a] hover:bg-[#8fd1aa] text-[#09120c] text-xs font-bold transition-all"
-                        >
-                          <Mail className="w-3.5 h-3.5" />
-                          <span>Otwórz w Gmailu →</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
       {/* --- Faktury sprzedażowe (inFakt) --- */}
       {(() => {

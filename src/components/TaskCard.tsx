@@ -1,8 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import type { Task, Priority, Status, ClientReviewIndexItem } from '../types';
-import { CATEGORIES } from '../data/initialData';
 import { getInitialPreviewsInfo } from '../utils/initialPreviews';
-import { sendTaskReminderEmail, formatScheduledReminder } from '../lib/email';
 import {
   Calendar,
   AlertCircle,
@@ -14,10 +12,7 @@ import {
   Edit2,
   ListTodo,
   DollarSign,
-  Mail,
-  Loader2,
   Check,
-  Clock,
   MessageSquare,
   RotateCcw,
   Eye,
@@ -70,8 +65,6 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   const [showSubtasks, setShowSubtasks] = useState(false);
   const [showProjectDrawer, setShowProjectDrawer] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
-  const [isSendingEmail, setIsSendingEmail] = useState(false);
-  const [emailSentStatus, setEmailSentStatus] = useState<string | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Close 3-dots menu when tapping/clicking anywhere outside (works reliably even inside backdrop-filter cards)
@@ -98,7 +91,6 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 
   const isDone = task.status === 'done';
   const isPaid = Boolean(task.isPaid || task.status === 'paid');
-  const category = CATEGORIES.find((c) => c.id === task.category);
   const priority = PRIORITY_CONFIG[task.priority];
 
   const completedSubtasks = task.subtasks.filter((s) => s.completed).length;
@@ -115,31 +107,6 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       });
     }
     onToggleStatus(task.id);
-  };
-
-  const handleQuickSendEmail = async () => {
-    setIsSendingEmail(true);
-    setEmailSentStatus(null);
-    const res = await sendTaskReminderEmail({
-      title: task.title,
-      dueDate: task.dueDate,
-      dueTime: task.dueTime,
-      reminderTime: task.reminderTime,
-      forceImmediate: true,
-      price: task.price,
-      priority: task.priority,
-      category: category?.name,
-      notes: task.notes,
-      description: task.description,
-      subtasks: task.subtasks.map((s) => s.title),
-    });
-    setIsSendingEmail(false);
-    if (res.success) {
-      setEmailSentStatus('Wysłano!');
-      setTimeout(() => setEmailSentStatus(null), 3500);
-    } else {
-      alert(`Błąd wysyłki e-mail: ${res.error || 'Nieznany błąd'}`);
-    }
   };
 
   const isToday = task.dueDate === new Date().toISOString().split('T')[0];
@@ -198,54 +165,8 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           </h3>
         </div>
 
-        {/* Right action buttons: Quick Email & Menu */}
+        {/* Right action buttons: Menu */}
         <div className="flex items-center gap-0.5 relative shrink-0 -mr-1 -mt-1">
-          {(() => {
-            const isScheduled = Boolean(
-              task.remindByEmail && task.emailReminderScheduledAt && !task.emailReminderSentAt
-            );
-            const isSent = Boolean(task.emailReminderSentAt);
-
-            const tooltip = emailSentStatus
-              ? 'Wysłano przypomnienie e-mail!'
-              : isScheduled
-              ? `⏱️ Zaplanowano wysyłkę na: ${formatScheduledReminder(
-                  new Date(task.emailReminderScheduledAt!)
-                )}. Kliknij, aby wysłać natychmiast.`
-              : isSent
-              ? `✓ Wysłano e-mail (${new Date(task.emailReminderSentAt!).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}). Kliknij, aby ponowić.`
-              : 'Wyślij przypomnienie e-mailem';
-
-            return (
-              <button
-                onClick={handleQuickSendEmail}
-                disabled={isSendingEmail}
-                className={`p-2 rounded-full transition-colors ${
-                  emailSentStatus
-                    ? 'bg-[#7ec29a]/20 text-[#7ec29a]'
-                    : isScheduled
-                    ? 'bg-[#d99b5a]/15 text-[#d99b5a] hover:bg-[#d99b5a]/25 border border-[#d99b5a]/30'
-                    : isSent
-                    ? 'bg-[#7ec29a]/10 text-[#7ec29a] hover:bg-[#7ec29a]/20'
-                    : 'text-[#9e8f82] hover:text-[#f5ede4] hover:bg-[#251b14]'
-                }`}
-                title={tooltip}
-              >
-                {isSendingEmail ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#d99b5a]" />
-                ) : emailSentStatus ? (
-                  <Check className="w-4 h-4 text-[#7ec29a]" />
-                ) : isScheduled ? (
-                  <Clock className="w-4 h-4 text-[#d99b5a] animate-pulse" />
-                ) : isSent ? (
-                  <Check className="w-4 h-4 text-[#7ec29a]" />
-                ) : (
-                  <Mail className="w-4 h-4" />
-                )}
-              </button>
-            );
-          })()}
-
           <div ref={menuContainerRef} className="relative">
             <button
               type="button"
@@ -287,18 +208,6 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                     </span>
                   </button>
                 )}
-
-                <button
-                  onClick={() => {
-                    setShowMenu(false);
-                    handleQuickSendEmail();
-                  }}
-                  disabled={isSendingEmail}
-                  className="flex items-center gap-2.5 w-full px-3.5 py-2 hover:bg-[#251b14] text-left transition-colors text-[#d99b5a]"
-                >
-                  <Mail className="w-4 h-4 text-[#d99b5a]" />
-                  <span>Wyślij e-mail</span>
-                </button>
 
                 {onToggleWaitingForFeedback && !isDone && !isPaid && (
                   <button
@@ -611,17 +520,6 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             );
           })()}
         </div>
-
-        {/* Email reminder badge */}
-        {task.remindByEmail && (
-          <span
-            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-medium bg-[#251b14] text-[#d99b5a] border-[#382b20] whitespace-nowrap"
-            title="Powiadomienie e-mail skonfigurowane"
-          >
-            <Mail className="w-3 h-3 text-[#d99b5a]" />
-            Mail
-          </span>
-        )}
 
         {/* Subtask count badge */}
         {totalSubtasks > 0 && (

@@ -1,16 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import type { Task, Priority, Status, Subtask, ClientReviewIndexItem } from '../types';
 import { CATEGORIES } from '../data/initialData';
-import {
-  getStoredRecipientEmail,
-  sendTaskReminderEmail,
-  calculateReminderTimestamp,
-  formatScheduledReminder,
-  cancelScheduledTaskEmail,
-} from '../lib/email';
 import { MiniCalendarPicker } from './MiniCalendarPicker';
 import { getInitialPreviewsInfo } from '../utils/initialPreviews';
-import { X, Plus, Trash, DollarSign, Mail, MessageSquare, Eye } from 'lucide-react';
+import { X, Plus, Trash, DollarSign, MessageSquare, Eye } from 'lucide-react';
 
 interface TaskModalProps {
   isOpen: boolean;
@@ -42,7 +35,6 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [startDate, setStartDate] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [notes, setNotes] = useState('');
-  const [remindByEmail, setRemindByEmail] = useState(false);
   const [subtasks, setSubtasks] = useState<Subtask[]>([]);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
 
@@ -65,7 +57,6 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setStartDate(typeof initialTask.startDate === 'string' ? initialTask.startDate : '');
       setDueDate(typeof initialTask.dueDate === 'string' ? initialTask.dueDate : '');
       setNotes(initialTask.notes || '');
-      setRemindByEmail(Boolean(initialTask.remindByEmail));
       setSubtasks(
         Array.isArray(initialTask.subtasks)
           ? initialTask.subtasks.map((st: any, i: number) => {
@@ -92,7 +83,6 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setStartDate(todayStr);
       setDueDate(todayStr);
       setNotes('');
-      setRemindByEmail(false);
       setSubtasks([]);
     }
     setNewSubtaskTitle('');
@@ -113,67 +103,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     setSubtasks(subtasks.filter((s) => s.id !== id));
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-
-    let emailReminderScheduledAt = initialTask?.emailReminderScheduledAt;
-    let emailReminderSentAt = initialTask?.emailReminderSentAt;
-    let emailReminderId = initialTask?.emailReminderId;
-
-    if (remindByEmail) {
-      const reminderDate = calculateReminderTimestamp({
-        dueDate,
-        dueTime: initialTask?.dueTime,
-        reminderTime: initialTask?.reminderTime,
-        notes: notes || description,
-      });
-      const isFuture = reminderDate && reminderDate.getTime() > Date.now();
-
-      if (isFuture) {
-        if (initialTask?.emailReminderId) {
-          await cancelScheduledTaskEmail(initialTask.emailReminderId);
-        }
-        const schedIso = reminderDate.toISOString();
-        const emailRes = await sendTaskReminderEmail({
-          title: title.trim(),
-          dueDate: dueDate || undefined,
-          scheduledAt: schedIso,
-          price: price.trim() !== '' ? Number(price) : undefined,
-          priority,
-          category,
-          notes: notes.trim() || undefined,
-          description: description.trim() || undefined,
-          subtasks: subtasks.map((s) => s.title),
-        });
-        if (emailRes.success) {
-          emailReminderScheduledAt = schedIso;
-          emailReminderSentAt = undefined;
-          emailReminderId = emailRes.id;
-        }
-      } else if (!emailReminderSentAt) {
-        const emailRes = await sendTaskReminderEmail({
-          title: title.trim(),
-          dueDate: dueDate || undefined,
-          price: price.trim() !== '' ? Number(price) : undefined,
-          priority,
-          category,
-          notes: notes.trim() || undefined,
-          description: description.trim() || undefined,
-          subtasks: subtasks.map((s) => s.title),
-        });
-        if (emailRes.success) {
-          emailReminderSentAt = new Date().toISOString();
-          emailReminderScheduledAt = undefined;
-          emailReminderId = emailRes.id;
-        }
-      }
-    } else if (initialTask?.emailReminderId && !initialTask?.emailReminderSentAt) {
-      await cancelScheduledTaskEmail(initialTask.emailReminderId);
-      emailReminderScheduledAt = undefined;
-      emailReminderSentAt = undefined;
-      emailReminderId = undefined;
-    }
 
     onSave({
       id: initialTask?.id,
@@ -189,10 +121,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       startDate: startDate || undefined,
       dueDate: dueDate || undefined,
       notes: notes.trim() || undefined,
-      remindByEmail,
-      emailReminderScheduledAt,
-      emailReminderSentAt,
-      emailReminderId,
+      remindByEmail: initialTask?.remindByEmail,
+      emailReminderScheduledAt: initialTask?.emailReminderScheduledAt,
+      emailReminderSentAt: initialTask?.emailReminderSentAt,
+      emailReminderId: initialTask?.emailReminderId,
       subtasks,
     });
     onClose();
@@ -506,51 +438,6 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 ))}
               </div>
             )}
-          </div>
-
-          {/* Email Reminder Toggle */}
-          <div className="flex items-center justify-between p-3.5 rounded-2xl bg-[#251b14] border border-[#382b20]">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-xl bg-[#322319] border border-[#423326] flex items-center justify-center text-[#d99b5a]">
-                <Mail className="w-4 h-4" />
-              </div>
-              <div>
-                <span className="text-xs font-medium text-[#f5ede4] block">
-                  Wyślij przypomnienie e-mailem
-                </span>
-                <span className="text-[11px] text-[#9e8f82] block">
-                  Powiadomienie na: {getStoredRecipientEmail()}
-                </span>
-                {remindByEmail && dueDate && (() => {
-                  try {
-                    const target = calculateReminderTimestamp({
-                      dueDate,
-                      dueTime: initialTask?.dueTime,
-                      reminderTime: initialTask?.reminderTime,
-                      notes: notes || description,
-                    });
-                    const formatted = target ? formatScheduledReminder(target) : '';
-                    return (
-                      <span className="text-[10px] text-[#d99b5a] block mt-0.5">
-                        ⏱️ Zostanie zaplanowane na: {formatted || `${dueDate} (godz. 09:00)`}
-                      </span>
-                    );
-                  } catch {
-                    return (
-                      <span className="text-[10px] text-[#d99b5a] block mt-0.5">
-                        ⏱️ Zostanie zaplanowane na: {dueDate}
-                      </span>
-                    );
-                  }
-                })()}
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={remindByEmail}
-              onChange={(e) => setRemindByEmail(e.target.checked)}
-              className="w-5 h-5 rounded-md text-[#d99b5a] focus:ring-0 bg-[#140f0c] border-[#382b20] cursor-pointer accent-[#d99b5a]"
-            />
           </div>
 
           {/* Footer Submit */}

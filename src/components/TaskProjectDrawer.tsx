@@ -1,14 +1,10 @@
 import React, { useState } from 'react';
 import type { ClientReviewIndexItem, Task } from '../types';
 import {
-  copyRichEmailToClipboard,
   getClientReviewLocalUrl,
   getClientReviewPublicUrl,
-  renderClientEmailFormats,
-  REVIEW_LINK_PLACEHOLDER,
 } from '../lib/clientReview';
 import {
-  buildUniversalUploadEmailTemplates,
   getUniversalUploadPublicUrl,
 } from '../lib/clientUpload';
 import { VoiceTaskDetailsButton } from './VoiceTaskDetailsButton';
@@ -63,44 +59,6 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
   const handleCopyText = (key: string, text: string) => {
     navigator.clipboard.writeText(text);
     markCopied(key);
-  };
-
-  const handleSendUploadGmail = async () => {
-    const tpl = buildUniversalUploadEmailTemplates()[0];
-    const bodyWithPlaceholder = `${tpl.bodyBefore}\n👉 ${REVIEW_LINK_PLACEHOLDER}\n\n${tpl.bodyAfter}`;
-    const { html, plain } = renderClientEmailFormats(
-      bodyWithPlaceholder,
-      universalUploadUrl,
-      tpl.linkLabel
-    );
-    await copyRichEmailToClipboard(html, plain);
-    markCopied('upload_gmail');
-    const toParam = task.clientEmail ? `&to=${encodeURIComponent(task.clientEmail)}` : '';
-    window.open(
-      `https://mail.google.com/mail/?view=cm&fs=1${toParam}&su=${encodeURIComponent(tpl.subject)}`,
-      '_blank',
-      'noopener,noreferrer'
-    );
-  };
-
-  const handleSendFinalGmail = async () => {
-    const finalUrl = task.driveSubfolders?.ujeciaFinalne;
-    if (!finalUrl) return;
-    const subject = `Finalne wizualizacje 4K – ${task.title}`;
-    const bodyText = `Dzień dobry,\n\ndziękuję za akceptację projektu „${task.title}”! Poniżej przesyłam link do folderu z gotowymi wizualizacjami w pełnej rozdzielczości:\n👉 ${REVIEW_LINK_PLACEHOLDER}\n\nPozdrawiam,\nJakub Cieślik`;
-    const { html, plain } = renderClientEmailFormats(
-      bodyText,
-      finalUrl,
-      'Pobierz finalne wizualizacje 4K (Dysk Google)'
-    );
-    await copyRichEmailToClipboard(html, plain);
-    markCopied('final_gmail');
-    const toParam = task.clientEmail ? `&to=${encodeURIComponent(task.clientEmail)}` : '';
-    window.open(
-      `https://mail.google.com/mail/?view=cm&fs=1${toParam}&su=${encodeURIComponent(subject)}`,
-      '_blank',
-      'noopener,noreferrer'
-    );
   };
 
   return (
@@ -299,27 +257,16 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
                   </a>
                 )}
                 {task.driveSubfolders?.ujeciaFinalne && (
-                  <>
-                    <a
-                      href={task.driveSubfolders.ujeciaFinalne}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#7ec29a]/15 hover:bg-[#7ec29a]/25 border border-[#7ec29a]/40 text-[10px] font-semibold text-[#9ee2b9]"
-                      title="Ujęcia finalne 4K"
-                    >
-                      <FolderOpen className="w-2.5 h-2.5" />
-                      <span>Finalne</span>
-                    </a>
-                    <button
-                      type="button"
-                      onClick={handleSendFinalGmail}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#7ec29a] hover:bg-[#93d4ae] text-[#09120c] text-[10px] font-bold active:scale-95"
-                      title="Kopiuje gotowego maila z linkiem do Ujęć finalnych i otwiera Gmail"
-                    >
-                      <Mail className="w-2.5 h-2.5" />
-                      <span>{copiedKey === 'final_gmail' ? 'Ctrl+V w Gmailu' : 'Wyślij finały'}</span>
-                    </button>
-                  </>
+                  <a
+                    href={task.driveSubfolders.ujeciaFinalne}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#7ec29a]/15 hover:bg-[#7ec29a]/25 border border-[#7ec29a]/40 text-[10px] font-semibold text-[#9ee2b9]"
+                    title="Ujęcia finalne 4K"
+                  >
+                    <FolderOpen className="w-2.5 h-2.5" />
+                    <span>Finalne</span>
+                  </a>
                 )}
                 {!task.driveSubfolders && (
                   <a
@@ -363,15 +310,6 @@ export const TaskProjectDrawer: React.FC<TaskProjectDrawerProps> = ({
                   <Copy className="w-3 h-3" />
                 )}
                 <span>{copiedKey === 'upload_link' ? 'Skopiowano' : 'Kopiuj link'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleSendUploadGmail}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#7ec29a]/15 hover:bg-[#7ec29a]/25 border border-[#7ec29a]/35 text-[11px] font-medium text-[#9ee2b9]"
-                title="Kopiuje gotowego maila z ukrytym linkiem i otwiera Gmail"
-              >
-                <Mail className="w-3 h-3" />
-                <span>{copiedKey === 'upload_gmail' ? 'Wklej Ctrl+V!' : 'Wyślij w Gmailu'}</span>
               </button>
             </div>
           </div>
